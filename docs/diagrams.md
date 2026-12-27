@@ -1,0 +1,50 @@
+# Drawing anything
+
+Boxes and arrows aren't enough to design something real. Your agent should be able to sketch all of Instagram with you: the parts, the order things happen in, the data, the screens. This is built right after the drawing in [the second build](slice-2.md), on the same foundations.
+
+## What it can draw
+
+| Diagram | What's in it |
+|---|---|
+| Architecture | parts with a fitting shape (person, phone, browser, service, database, queue, cache, storage, cloud), areas around them that can sit inside each other, labelled arrows, one way or both, solid or dashed |
+| Sequence | who takes part, messages in order, replies, "if" and "repeat" areas, notes, somebody calling itself |
+| Data | tables with columns and keys, and how they connect: one to one, one to many, many to many |
+| Flow and states | steps, decisions with a label on each way out, start and end, loops back |
+| Time | a timeline or a row of steps with dates |
+| Screens | a phone or browser frame with bars, buttons, fields, lists, pictures and text |
+| Comparison | a grid, a two by two, a list of pros and cons |
+| Anything else | freehand strokes, curves, polygons, brackets, big arrows, emoji and text, placed freely |
+
+The last row matters most: when no kind of diagram fits, your agent can still draw it.
+
+## How it works
+
+- Your agent says what belongs together, not where every pixel goes. The app does the placing: it lines things up, keeps arrows short and uncrossed where it can, and leaves room for the labels.
+- Your agent can take over when it wants something in a particular spot: "above", "in the same row as", "bigger", or an exact place.
+- It grows while you talk. Adding something moves as little as possible, so you don't lose your bearings. Things that have to move glide there.
+- What you drew or moved stays where you put it. The rest is arranged around it.
+- A big diagram is drawn in parts, each with the sentence that explains it, never all at once in silence.
+- Several diagrams fit on one board, each with a title. "Go back to the first one" moves the view there, and "zoom into the feed service" starts a new one linked to it.
+- Colours mean something and stay the same through a call. Text is readable on a phone when you're zoomed in, in light and dark.
+- Everything is made of ordinary Excalidraw shapes, so you can change all of it by hand and take it with you.
+
+## Changing it
+
+"Split that in two", "swap these", "put a cache in front", "delete everything about payments", "make this async": the agent changes what's there and doesn't start over. An arrow whose end is deleted goes too. Undo for you stays yours.
+
+## Checking it
+
+`look` knows about these diagrams too: a message with no receiver, a table that connects to nothing, a decision with one way out, an area with nothing in it. The agent looks at the picture after each bigger part and fixes what's wrong.
+
+## Done when real Claude can do these on a call
+
+Each one is judged from the picture by a model that didn't draw it, and by a person:
+
+1. Design Instagram: at least 20 parts in areas, posting a photo, the home feed, stories, and a cache and queues where they belong. Then change it: "now make it work for a hundred times more people".
+2. Design TikTok's video upload and its "For You" feed, with a sequence diagram of an upload from phone to playback.
+3. The tables behind Instagram's posts, likes, follows and comments.
+4. The states an order goes through, with a cancelled and a refunded way out.
+5. A sketch of the app's home screen, and what happens when you tap like.
+6. Something odd: a map of a small town, a cat, a pie cut in five.
+
+It passes when nothing overlaps or is cut off, every arrow joins the right things, the names are right, a stranger can explain it back, and Claude never went quiet for more than a few seconds to draw it.
