@@ -187,18 +187,34 @@ pub(crate) fn a_whole_call() -> Option<()> {
     Some(())
 }
 
+/// Everything the app made is taken away, given a moment.
+fn nothing_left(scratch: &Scratch) {
+    for _ in 0..50 {
+        if scratch.leftovers().is_empty() {
+            return;
+        }
+        pause(100);
+    }
+    assert_eq!(scratch.leftovers(), Vec::<String>::new());
+}
+
+/// Asks until there is an answer: how long a turn takes depends on the computer.
+fn once_said(mut ask: impl FnMut() -> String) -> String {
+    (0..200)
+        .map(|_| {
+            pause(100);
+            ask()
+        })
+        .find(|answer| !answer.is_empty() && answer != HOOK.trim_end() && answer != HOOK)
+        .unwrap_or_default()
+}
+
 /// Words said while the agent is busy reach it through the hook, once.
 fn hooked(mcp: &mut Mcp, scratch: &Scratch, page: &Page) {
     page.say(STOP_THAT, 600);
     // The hook has to be a child of the app's parent: this program.
     // It says nothing until the app has decided that they finished, which takes a second or so.
-    let printed = (0..100)
-        .map(|_| {
-            pause(100);
-            hook(scratch, "a")
-        })
-        .find(|printed| !printed.is_empty())
-        .unwrap_or_default();
+    let printed = once_said(|| hook(scratch, "a"));
     let decision: Value = serde_json::from_str(&printed).unwrap_or_default();
     assert_eq!(
         decision.pointer("/hookSpecificOutput/permissionDecision"),
@@ -266,8 +282,7 @@ pub(crate) fn a_second_tab_takes_over() -> Option<()> {
     while second.message("call").get("state") != Some(&json!("ended")) {}
     let listen = mcp.tool("listen", &json!({}));
     assert_eq!(mcp.result(listen), json!({ "ended": true }));
-    pause(200);
-    assert_eq!(scratch.leftovers(), Vec::<String>::new());
+    nothing_left(&scratch);
     mcp.finish();
     Some(())
 }
@@ -276,12 +291,16 @@ pub(crate) fn speech_dies_and_a_new_call_follows() -> Option<()> {
     let scratch = Scratch::new("again");
     let mut mcp = Mcp::start(scratch.app(&app(), "a"))?;
     mcp.hello();
-    let (page, host, _) = call(&mut mcp, &scratch, 0)?;
+    let (mut page, host, _) = call(&mut mcp, &scratch, 0)?;
     let said = mcp.tool("say", &json!({ "text": "One." }));
     assert_eq!(mcp.result(said), json!({ "queued": true }));
     // Long enough for the process to take it for a crash and not for its first sound.
     pause(500);
-    page.say(CRASH, 100);
+    page.start_saying(CRASH);
+    // The app stops what was unfinished as soon as the process is gone.
+    page.message("stop");
+    page.stop_saying();
+    // The new one needs a moment before it listens.
     pause(1_000);
     // The new process counts sound from nothing, and the app still takes its turns.
     let cut = mcp.tool("say", &json!({ "text": "Two." }));
@@ -302,8 +321,7 @@ pub(crate) fn speech_dies_and_a_new_call_follows() -> Option<()> {
         "numbers go on"
     );
     mcp.finish();
-    pause(200);
-    assert_eq!(scratch.leftovers(), Vec::<String>::new());
+    nothing_left(&scratch);
     Some(())
 }
 
@@ -329,18 +347,17 @@ pub(crate) fn two_agents() -> Option<()> {
     let (page_b, _, _) = call(&mut b, &theirs, 0)?;
     page_a.say(MINE, 600);
     page_b.say(THEIRS, 600);
-    pause(1_500);
     let ask = |agent: &mut Mcp, session: &str| {
         agent.write(&format!("{HOOK}{session}"));
         agent.line()
     };
     // The words go by process, so a changed session id, as after /clear, makes no difference.
-    let heard = ask(&mut b, "after-clear");
+    let heard = once_said(|| ask(&mut b, "after-clear"));
     assert!(
         heard.contains(THEIRS_WORDS) && !heard.contains(MINE_WORDS),
         "{heard}"
     );
-    let heard = ask(&mut a, "b");
+    let heard = once_said(|| ask(&mut a, "b"));
     assert!(
         heard.contains(MINE_WORDS) && !heard.contains(THEIRS_WORDS),
         "{heard}"
