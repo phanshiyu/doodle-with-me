@@ -78,3 +78,7 @@ It's ready when:
 2. ~~Pick a name and a logo.~~ Done: doodle-with-me, and the marker tipping its cap.
 3. ~~Draw up the architecture as a contract and have it reviewed.~~ Done.
 4. Build the thinnest real session: talk, hear an answer, see one box drawn, cut in.
+
+## Credits for the video
+
+The board is [Excalidraw](https://github.com/excalidraw/excalidraw) (MIT). Both voices are generated: Claude's with Chatterbox Turbo by Resemble AI, and the person's with ZONOS3-Mini by Zyphra. Nobody real is speaking.
