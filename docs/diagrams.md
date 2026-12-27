@@ -34,7 +34,15 @@ The last row matters most: when no kind of diagram fits, your agent can still dr
 
 ## Checking it
 
-`look` knows about these diagrams too: a message with no receiver, a table that connects to nothing, a decision with one way out, an area with nothing in it. The agent looks at the picture after each bigger part and fixes what's wrong.
+Most of this comes from [Bloodshot](https://github.com/anomalyco/bloodshot) (MIT), a film studio that agents drive with code. It never relies on the agent noticing a mistake in a picture. It checks with plain code first and looks second. We do it in the same order:
+
+1. **Before the pen moves.** The app knows where everything will go, so it checks the plan first: things on top of each other, labels that don't fit, arrows through shapes, loose ends. It fixes what it can by itself. You never see most mistakes, and it costs the agent no time.
+2. **After it's drawn.** The same checks run on what is really on the board, with your changes in it. They also know each kind of diagram: a message with no receiver, a table that connects to nothing, a decision with one way out, an empty area.
+3. **A list that says what to do.** Each problem names the rule, the things involved, where it is and a way to fix it: "Cache and Queue overlap by 40, move Cache right". All of them come at once. No problems means it says "clean".
+4. **Then the picture**, for what code can't judge: does it look right, does it say what was meant? The whole board first, then a close-up of one part: `look { at: "Feed service", picture: true }`.
+5. **What changed.** `look { since: "last" }` lists what is different from the last look, so the agent can tell whether its fix did what it wanted and nothing else.
+
+The agent is also taught to say to itself what it expects to see before it looks, and not to claim it checked something it didn't.
 
 ## Done when real Claude can do these on a call
 
