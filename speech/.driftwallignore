@@ -1,0 +1,3 @@
+# Cargo's build script: it only tells the linker where clang's runtime is, and is no part of the
+# program the contract describes.
+build.rs

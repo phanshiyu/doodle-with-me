@@ -1,0 +1,313 @@
+//! Takes requests from the app, gives each engine a thread and drops what was cancelled.
+
+mod listening;
+mod outbox;
+
+use std::os::unix::net::UnixStream;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Instant;
+
+use doodle_speech_protocol::{Frame, FrameError, ToApp, ToSpeech, read_frame};
+use listening::{Job, Listening};
+use outbox::Outbox;
+
+use crate::ears::{Change, Ear};
+use crate::voice::{Cancel, Speaker, Speech, VoiceError};
+use crate::words::Recogniser;
+
+/// The longest sentence accepted, in characters.
+const MOST_CHARS: usize = 2_000;
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ServerError {
+    #[error("the socket could not be used: {0}")]
+    Socket(#[from] std::io::Error),
+    #[error("the app sent a bad frame: {0}")]
+    Frame(#[from] FrameError),
+    #[error("a worker stopped")]
+    WorkerStopped,
+    #[error("the app stopped reading")]
+    Lost,
+}
+
+/// What the ears thread is told.
+enum Microphone {
+    Sound(Vec<i16>),
+    Taken(u64),
+}
+
+/// What the words thread is told, in the order of the sound.
+enum Heard {
+    Sound(Vec<i16>),
+    Change(Change),
+    Taken(u64),
+}
+
+struct Sentence {
+    number: u64,
+    text: String,
+}
+
+/// The three loaded models and their names.
+pub(crate) struct Engines {
+    pub(crate) ear: Box<dyn Ear>,
+    pub(crate) recogniser: Box<dyn Recogniser>,
+    pub(crate) speaker: Box<dyn Speaker>,
+    pub(crate) ears_name: String,
+    pub(crate) words_name: String,
+    pub(crate) voice_name: String,
+}
+
+impl std::fmt::Debug for Engines {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Engines").finish_non_exhaustive()
+    }
+}
+
+/// Tells the app that loading failed, with a fixed code.
+pub(crate) fn report_failure(socket: UnixStream, what: &str) {
+    match Outbox::new(socket) {
+        Ok(outbox) => outbox.send(&ToApp::Failed {
+            what: what.to_owned(),
+            sentence: None,
+        }),
+        Err(error) => tracing::warn!(%error, "the app could not be told"),
+    }
+}
+
+/// Serves the app until it goes away.
+pub(crate) fn serve(socket: UnixStream, engines: Engines) -> Result<(), ServerError> {
+    let mut reader = std::io::BufReader::new(socket.try_clone()?);
+    let outbox = Arc::new(Outbox::new(socket)?);
+    let cancel = Arc::new(Cancel::default());
+    let (microphone, from_app) = channel();
+    let (to_words, from_ears) = channel();
+    let (to_voice, sentences) = channel();
+
+    let out = Arc::clone(&outbox);
+    let Engines {
+        ear,
+        recogniser,
+        speaker,
+        ears_name,
+        words_name,
+        voice_name,
+    } = engines;
+    spawn("ears", move || listen(ear, &from_app, &to_words, &out))?;
+    let out = Arc::clone(&outbox);
+    spawn("words", move || transcribe(recogniser, &from_ears, &out))?;
+    let (out, stop) = (Arc::clone(&outbox), Arc::clone(&cancel));
+    spawn("voice", move || speak(speaker, &sentences, &stop, &out))?;
+
+    outbox.send(&ToApp::Ready {
+        ears: ears_name,
+        words: words_name,
+        voice: voice_name,
+    });
+    let result = read(&mut reader, &microphone, &to_voice, &cancel, &outbox);
+    // Stop any synthesis; the threads go when the process does.
+    cancel.through(u64::MAX);
+    if outbox.is_lost() {
+        return Err(ServerError::Lost);
+    }
+    result
+}
+
+fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> Result<(), ServerError> {
+    std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(work)?;
+    Ok(())
+}
+
+fn read(
+    reader: &mut impl std::io::Read,
+    microphone: &Sender<Microphone>,
+    voice: &Sender<Sentence>,
+    cancel: &Cancel,
+    outbox: &Outbox,
+) -> Result<(), ServerError> {
+    let gone = |_| ServerError::WorkerStopped;
+    while let Some(frame) = read_frame(reader)? {
+        match frame {
+            Frame::Microphone(samples) => microphone
+                .send(Microphone::Sound(samples))
+                .map_err(|_| ServerError::WorkerStopped)?,
+            Frame::Message(json) => match ToSpeech::parse(&json) {
+                Ok(ToSpeech::Speak { sentence, text }) if text.chars().count() <= MOST_CHARS => {
+                    voice
+                        .send(Sentence {
+                            number: sentence,
+                            text,
+                        })
+                        .map_err(|_| ServerError::WorkerStopped)?;
+                }
+                Ok(ToSpeech::Speak { sentence, .. }) => outbox.send(&ToApp::Failed {
+                    what: "too_long".to_owned(),
+                    sentence: Some(sentence),
+                }),
+                Ok(ToSpeech::Cancel { sentence }) => {
+                    let started = Instant::now();
+                    outbox.cancel(sentence);
+                    cancel.through(sentence);
+                    tracing::info!(us = started.elapsed().as_micros(), "cancelled");
+                }
+                Ok(ToSpeech::Taken { until_ms }) => {
+                    microphone.send(Microphone::Taken(until_ms)).map_err(gone)?;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, bytes = json.len(), "a message was ignored");
+                    outbox.send(&ToApp::Failed {
+                        what: "bad_message".to_owned(),
+                        sentence: None,
+                    });
+                }
+            },
+            // Voice only goes the other way.
+            Frame::Voice { .. } => return Err(FrameError::UnknownKind(2).into()),
+        }
+    }
+    Ok(())
+}
+
+/// The ears thread. It does nothing slow, so `talking` is never held up by a transcription.
+fn listen(
+    mut ear: Box<dyn Ear>,
+    from_app: &Receiver<Microphone>,
+    words: &Sender<Heard>,
+    outbox: &Outbox,
+) {
+    for input in from_app {
+        let sent = match input {
+            Microphone::Taken(until_ms) => words.send(Heard::Taken(until_ms)),
+            Microphone::Sound(samples) => {
+                let changes = ear.hear(&samples);
+                for change in &changes {
+                    outbox.send(&match *change {
+                        Change::Talking { at_ms } => ToApp::Talking { at_ms },
+                        Change::Quiet { at_ms } => ToApp::Quiet { at_ms },
+                    });
+                }
+                words.send(Heard::Sound(samples)).and_then(|()| {
+                    changes
+                        .into_iter()
+                        .try_for_each(|change| words.send(Heard::Change(change)))
+                })
+            }
+        };
+        if sent.is_err() {
+            return;
+        }
+    }
+}
+
+/// The words thread. It takes in everything waiting before it reads partial speech, so a slow
+/// reading never builds a queue of them.
+fn transcribe(mut words: Box<dyn Recogniser>, from_ears: &Receiver<Heard>, outbox: &Outbox) {
+    let mut listening = Listening::default();
+    while let Ok(first) = from_ears.recv() {
+        let mut next = Some(first);
+        while let Some(input) = next {
+            match input {
+                Heard::Sound(samples) => listening.audio(&samples),
+                Heard::Change(Change::Talking { at_ms }) => listening.talking(at_ms),
+                Heard::Change(Change::Quiet { at_ms }) => {
+                    let job = listening.quiet(at_ms);
+                    report(words.as_mut(), &listening, &job, outbox);
+                }
+                Heard::Taken(until_ms) => listening.taken(until_ms),
+            }
+            next = from_ears.try_recv().ok();
+        }
+        if let Some(job) = listening.partial() {
+            report(words.as_mut(), &listening, &job, outbox);
+        }
+    }
+}
+
+fn report(words: &mut dyn Recogniser, listening: &Listening, job: &Job, outbox: &Outbox) {
+    let started = Instant::now();
+    let samples = listening.samples(job);
+    match words.transcribe(samples) {
+        Ok(heard) => {
+            tracing::info!(
+                samples = samples.len(),
+                settled = job.settled,
+                ms = started.elapsed().as_millis(),
+                "transcribed"
+            );
+            outbox.send(&ToApp::Heard {
+                from_ms: job.from_ms,
+                until_ms: job.until_ms,
+                text: heard.text,
+                sure: heard.sure,
+                settled: job.settled,
+            });
+        }
+        Err(error) => {
+            tracing::error!(%error, "transcription failed");
+            outbox.send(&ToApp::Failed {
+                what: "recognition".to_owned(),
+                sentence: None,
+            });
+        }
+    }
+}
+
+/// The voice thread.
+fn speak(
+    mut voice: Box<dyn Speaker>,
+    sentences: &Receiver<Sentence>,
+    cancel: &Cancel,
+    outbox: &Outbox,
+) {
+    let rate = voice.rate();
+    // 100 ms of sound.
+    let frame = usize::try_from(rate / 10).unwrap_or(1);
+    for Sentence { number, text } in sentences {
+        if cancel.is_cancelled(number) {
+            continue;
+        }
+        let started = Instant::now();
+        let made = voice.say(number, &text, cancel, &mut |speech| match speech {
+            Speech::Timing { words, length_ms } => {
+                tracing::info!(ms = started.elapsed().as_millis(), length_ms, "speaking");
+                outbox.send_about(
+                    number,
+                    &ToApp::Voice {
+                        sentence: number,
+                        rate,
+                        words,
+                        length_ms,
+                    },
+                );
+            }
+            Speech::Sound(samples) => outbox.voice(number, &samples, frame),
+        });
+        match made {
+            Ok(()) => outbox.send_about(number, &ToApp::VoiceDone { sentence: number }),
+            Err(error) => {
+                tracing::error!(%error, "synthesis failed");
+                let what = match error {
+                    VoiceError::Phonemes => "phonemes",
+                    VoiceError::TooLong => "too_long",
+                    VoiceError::UnknownAdapter(_)
+                    | VoiceError::Missing(_)
+                    | VoiceError::Load(_)
+                    | VoiceError::Run => "synthesis",
+                };
+                outbox.send_about(
+                    number,
+                    &ToApp::Failed {
+                        what: what.to_owned(),
+                        sentence: Some(number),
+                    },
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

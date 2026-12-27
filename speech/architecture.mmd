@@ -19,22 +19,22 @@ flowchart TB
     protocol["protocol: the messages the app and this process share"]
   end
 
-  main -.-> server
-  main -.-> ears
-  main -.-> words
-  main -.-> voice
-  main -.-> models
+  main --> server
+  main --> ears
+  main --> words
+  main --> voice
+  main --> models
   main -.-> protocol
-  server -.-> ears
-  server -.-> words
-  server -.-> voice
-  server -.-> protocol
-  ears -.-> sound
+  server --> ears
+  server --> words
+  server --> voice
+  server --> protocol
+  ears --> sound
   ears -.-> protocol
-  words -.-> sound
+  words --> sound
   words -.-> protocol
-  voice -.-> sound
-  voice -.-> protocol
+  voice --> sound
+  voice --> protocol
 
   %% order: entry > serve > engines > base
   %% no-cycles
@@ -49,9 +49,9 @@ flowchart TB
   %% map protocol: protocol/src/
   %% packages main: tracing, tracing_subscriber, thiserror
   %% packages server: thiserror, tracing
-  %% packages ears: ort, thiserror, tracing
-  %% packages words: ort, thiserror, tracing
+  %% packages ears: thiserror
+  %% packages words: ort, thiserror
   %% packages voice: ort, thiserror, tracing
-  %% packages models: reqwest, sha2, thiserror, tracing
+  %% packages models: serde, serde_json, sha2, thiserror, tracing
   %% packages sound:
-  %% packages protocol: serde, thiserror
+  %% packages protocol: serde, serde_json, thiserror

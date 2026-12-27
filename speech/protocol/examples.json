@@ -1,0 +1,27 @@
+{
+  "to_speech": [
+    { "type": "speak", "sentence": 7, "text": "The queue sits between the two." },
+    { "type": "cancel", "sentence": 7 },
+    { "type": "taken", "until_ms": 5120 }
+  ],
+  "to_app": [
+    { "type": "ready", "ears": "silero", "words": "sensevoice", "voice": "kokoro-heart" },
+    { "type": "talking", "at_ms": 3200 },
+    { "type": "quiet", "at_ms": 5120 },
+    { "type": "heard", "from_ms": 3200, "until_ms": 5120, "text": "Put a queue there.", "sure": true, "settled": true },
+    {
+      "type": "voice",
+      "sentence": 7,
+      "rate": 24000,
+      "words": [
+        { "text": "The", "start_ms": 180, "end_ms": 290 },
+        { "text": "queue", "start_ms": 290, "end_ms": 620 }
+      ],
+      "length_ms": 1900
+    },
+    { "type": "voice_done", "sentence": 7 },
+    { "type": "cancelled", "sentence": 7 },
+    { "type": "failed", "what": "synthesis", "sentence": 7 },
+    { "type": "failed", "what": "bad_message" }
+  ]
+}

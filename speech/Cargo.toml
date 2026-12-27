@@ -1,0 +1,21 @@
+[package]
+name = "doodle-speech"
+description = "The speech process of doodle-with-me: voice detection, speech to text and text to speech."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+doodle_speech_protocol = { path = "protocol" }
+ort = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[lints]
+workspace = true
