@@ -157,6 +157,8 @@ pub(crate) enum Msg {
     HookDies {
         hook: u64,
     },
+    /// The agent's memory of the call was cut.
+    Forgot,
 }
 
 /// The session's state between messages.

@@ -54,6 +54,7 @@ fn the_words_are_quoted() {
         heard_of_you: String::new(),
         on_board: vec!["erased your \"API\"".to_owned()],
         note: None,
+        board: vec!["\"API\": box, left".to_owned()],
     };
     let reason = reason("say \"hi\"\nnow", &answer).unwrap_or_default();
     assert!(reason.contains("erased your"), "{reason}");

@@ -66,7 +66,7 @@ export type ToPage =
   | { type: "resume"; sentence: number }
   | { type: "stop"; sentence: number }
   | { type: "caption"; who: Who; text: string }
-  | { type: "look"; id: number; only?: string[] }
+  | { type: "look"; id: number; parts?: string[][] }
   | { type: "image"; id: string; data: string };
 
 export type ToApp =
@@ -79,5 +79,5 @@ export type ToApp =
   | { type: "shapes"; changed: WireElement[]; removed: string[] }
   | { type: "drawn"; changed: WireElement[]; removed: string[] }
   | { type: "view"; x: number; y: number; width: number; height: number }
-  | { type: "picture"; id: number | null; png: string }
+  | { type: "picture"; id: number; pngs: string[] }
   | { type: "image"; id: string; data: string };

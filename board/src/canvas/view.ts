@@ -15,6 +15,8 @@ const NARROW = 730;
 const SIDE = 44;
 /** Room kept at the bottom for the captions, whether or not one is showing. */
 const CAPTIONS = 90;
+/** Under the toolbar Excalidraw writes a line of hints. */
+const HINT = 36;
 /** Room around the drawing when it is fitted. */
 const MARGIN = 24;
 const SMALLEST_ZOOM = 0.2;
@@ -52,7 +54,7 @@ export class View {
     const toolbar = this.#host.querySelector(".App-toolbar")?.getBoundingClientRect();
     const dock = document.querySelector(".dock .call:not([hidden])")?.getBoundingClientRect();
     // The toolbar is at the top, or on a phone sometimes at the bottom.
-    const top = toolbar !== undefined && toolbar.top < height / 2 ? toolbar.bottom : 0;
+    const top = toolbar !== undefined && toolbar.top < height / 2 ? toolbar.bottom + HINT : 0;
     let bottom = height;
     if (dock !== undefined) bottom = Math.min(bottom, dock.top - CAPTIONS);
     if (toolbar !== undefined && toolbar.top >= height / 2) bottom = Math.min(bottom, toolbar.top);

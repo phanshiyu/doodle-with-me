@@ -598,3 +598,29 @@ fn the_plan_is_put_right_before_the_pen_moves() {
     assert!(notes.iter().any(|n| n.contains("moved \"C\"")), "{notes:?}");
     assert!(matches!(scene.act("s9"), Some(Act::Draw(m)) if Rect::of(m) == moved));
 }
+
+#[test]
+fn each_thing_starts_on_the_word_that_names_it() {
+    let mut scene = Scene::default();
+    let wants = [thing("API", None), thing("Queue", None)];
+    let text = "The API puts jobs on a queue.";
+    let (planned, notes) = place(&mut scene, 1, text, &wants, numbered());
+    assert_eq!(notes, Vec::<String>::new());
+    let words: Vec<Word> = text
+        .split_whitespace()
+        .zip(0_u64..)
+        .map(|(text, i)| Word {
+            text: text.to_owned(),
+            start_ms: i.saturating_mul(1_000),
+            end_ms: i.saturating_mul(1_000).saturating_add(900),
+        })
+        .collect();
+    let starts: Vec<u64> = strokes(&scene, &planned, &words)
+        .iter()
+        .filter_map(|stroke| match stroke {
+            Stroke::Draw { start_ms, .. } => Some(*start_ms),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts, [1_000, 6_000]);
+}

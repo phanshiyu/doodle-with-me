@@ -72,7 +72,7 @@ export function Canvas({ link, player, store, onReady }: Props) {
           if (first !== undefined) seeing.show(first);
         }
         if (message.type === "image") current.image(message.id, message.data);
-        if (message.type === "look") void current.look(message.id, message.only);
+        if (message.type === "look") void current.look(message.id, message.parts);
       }),
       // What changed while the line was down goes out when it's back.
       link.on("status", (status) => {

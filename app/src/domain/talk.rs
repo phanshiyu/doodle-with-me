@@ -78,14 +78,24 @@ pub(crate) struct Told {
     pub(crate) heard_of_you: String,
 }
 
+/// A picture of part of the board, or all of it, as a PNG in base64.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Picture {
+    /// Where it is and what is in it.
+    pub(crate) line: String,
+    pub(crate) png: String,
+}
+
 /// What the person did on the board since the agent was last told. It travels with what they said.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct News {
     /// In words. Anything quoted in it was written on the board.
     pub(crate) on_board: Vec<String>,
-    /// A PNG in base64, when words can't describe what they did.
-    pub(crate) picture: Option<String>,
+    /// When words can't describe what they did.
+    pub(crate) pictures: Vec<Picture>,
     pub(crate) note: Option<String>,
+    /// The whole board, a line for each thing, when the agent may no longer remember it.
+    pub(crate) board: Vec<String>,
 }
 
 /// One line of what `look` sees.
@@ -149,6 +159,35 @@ pub(crate) struct Problem {
     pub(crate) fix: String,
 }
 
+impl Seen {
+    /// The thing in one short line. Quoted words are board text.
+    pub(crate) fn line(&self) -> String {
+        let quoted = |words: &str| format!("\"{}\"", words.replace('"', "'"));
+        let mut line = format!("{}: {}", quoted(&self.name), self.kind);
+        if let Some([from, to]) = &self.connects {
+            let joined = format!(" {} > {}", quoted(from), quoted(to));
+            line.push_str(&joined);
+        }
+        if let Some(words) = self.board_text.as_ref().filter(|w| **w != self.name) {
+            let reads = format!(" reading {}", quoted(words));
+            line.push_str(&reads);
+        }
+        if !self.around.is_empty() {
+            let names: Vec<String> = self.around.iter().map(|name| quoted(name)).collect();
+            let around = format!(" around {}", names.join(" "));
+            line.push_str(&around);
+        }
+        if self.by_them {
+            line.push_str(", theirs");
+        }
+        if self.connects.is_none() {
+            let at = format!(", {}", self.at);
+            line.push_str(&at);
+        }
+        line
+    }
+}
+
 /// The board as `look` finds it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Look {
@@ -156,6 +195,6 @@ pub(crate) struct Look {
     pub(crate) problems: Vec<Problem>,
     /// What changed since the last look, when that was asked for.
     pub(crate) changed: Option<Vec<String>>,
-    pub(crate) picture: Option<String>,
+    pub(crate) pictures: Vec<Picture>,
     pub(crate) note: Option<String>,
 }

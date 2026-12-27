@@ -1,0 +1,12 @@
+#!/bin/sh
+# Scores one part of doodle-with-me: `scripts/eval NAME`. Each name is a file in scripts/evals/.
+# See docs/evals.md. On a small computer run it as `heavy scripts/eval NAME`.
+set -eu
+here=$(cd "$(dirname "$0")/evals" && pwd)
+if [ $# -lt 1 ] || [ ! -x "$here/$1" ]; then
+  echo "usage: scripts/eval $(ls "$here" | tr '\n' '|' | sed 's/|$//')" >&2
+  exit 2
+fi
+name=$1
+shift
+exec "$here/$name" "$@"

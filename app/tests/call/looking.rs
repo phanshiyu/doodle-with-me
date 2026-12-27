@@ -8,6 +8,8 @@ use crate::scenes::{QUEUE, STOP_THAT, app, call};
 
 /// A PNG's first bytes, in base64: the signature and a header saying 8 by 8.
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAI";
+/// Another, saying 9 by 9.
+const OTHER: &str = "iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJ";
 
 /// Plays the page drawing everything in a `say`: each mark as an element, then finished.
 fn draw(page: &Page, say: &Value) {
@@ -66,7 +68,7 @@ fn problems(look: &Value) -> Vec<String> {
 
 /// The picture in a tool's answer, if one came.
 fn picture(response: &Value) -> Option<&str> {
-    let image = response.pointer("/result/content/1")?;
+    let image = response.pointer("/result/content/2")?;
     assert_eq!(image.get("mimeType"), Some(&json!("image/png")));
     image.get("data")?.as_str()
 }
@@ -111,10 +113,13 @@ pub(crate) fn the_board_is_seen() -> Option<()> {
     draw(&page, &say);
     let seen = mcp.result(looked);
     assert_eq!(seen.get("clean"), Some(&json!(true)), "{seen}");
-    assert_eq!(seen.pointer("/things/0/name"), Some(&json!("API")));
     assert_eq!(
-        seen.pointer("/things/2/connects"),
-        Some(&json!(["API", "Queue"]))
+        seen.pointer("/things/0"),
+        Some(&json!("\"API\": box, left"))
+    );
+    assert_eq!(
+        seen.pointer("/things/2"),
+        Some(&json!("\"API to Queue\": arrow \"API\" > \"Queue\""))
     );
     assert_eq!(seen.get("note"), None);
 
@@ -137,9 +142,9 @@ pub(crate) fn the_board_is_seen() -> Option<()> {
         &json!({ "picture": true, "at": "API", "since": "last" }),
     );
     let asked = page.message("look");
-    assert!(asked.get("only").is_some(), "{asked}");
+    assert!(asked.get("parts").is_some(), "{asked}");
     let id = asked.get("id").cloned().unwrap_or_default();
-    page.send(&json!({ "type": "picture", "id": id, "png": PNG }));
+    page.send(&json!({ "type": "picture", "id": id, "pngs": [PNG] }));
     let response = mcp.response(looked);
     assert_eq!(picture(&response), Some(PNG), "{response}");
     let seen = said(&response);
@@ -161,7 +166,9 @@ pub(crate) fn the_board_is_seen() -> Option<()> {
     // Something that is no PNG is not passed on, and a page that says nothing is not waited for.
     let looked = mcp.tool("look", &json!({ "picture": true }));
     let id = page.message("look").get("id").cloned().unwrap_or_default();
-    page.send(&json!({ "type": "picture", "id": id, "png": "R0lGODlhAQABAAAAACwAAAAAAQABAAAC" }));
+    page.send(
+        &json!({ "type": "picture", "id": id, "pngs": ["R0lGODlhAQABAAAAACwAAAAAAQABAAAC"] }),
+    );
     let response = mcp.response(looked);
     assert_eq!(picture(&response), None);
     assert!(said(&response).get("note").is_some(), "{response}");
@@ -172,6 +179,7 @@ pub(crate) fn the_board_is_seen() -> Option<()> {
     assert!(said(&response).get("note").is_some(), "{response}");
 
     seen_without_words(&mut mcp, &mut page);
+    after_forgetting(&mut mcp, &scratch, &page);
 
     // A pasted image comes back to a page that reloads.
     page.send(&json!({ "type": "image", "id": "f1", "data": "data:image/png;base64,AAAA" }));
@@ -207,12 +215,14 @@ fn seen_without_words(mcp: &mut Mcp, page: &mut Page) {
     page.send(&json!({ "type": "shapes", "removed": [], "changed": [{
         "id": "pen", "type": "freedraw", "version": 1, "x": 900, "y": 200, "points": scribble,
     }] }));
-    page.send(&json!({ "type": "picture", "id": null, "png": PNG }));
+    // Words can't describe it, so the app asks for a picture at once, before any words.
+    let id = page.message("look").get("id").cloned().unwrap_or_default();
+    page.send(&json!({ "type": "picture", "id": id, "pngs": [OTHER] }));
     pause(100);
     let listen = mcp.tool("listen", &json!({}));
     page.say(QUEUE, 600);
     let response = mcp.response(listen);
-    assert_eq!(picture(&response), Some(PNG), "{response}");
+    assert_eq!(picture(&response), Some(OTHER), "{response}");
     assert!(
         said(&response).to_string().contains("drawing by hand"),
         "{response}"
@@ -245,4 +255,32 @@ fn seen_without_words(mcp: &mut Mcp, page: &mut Page) {
             .any(|p| p.contains("\"Store\" is not there")),
         "{seen}"
     );
+}
+
+/// The agent's memory is compacted: the hook tells the app, and the next thing handed over
+/// begins with the whole board, once. So the agent can answer about what it drew before.
+fn after_forgetting(mcp: &mut Mcp, scratch: &Scratch, page: &Page) {
+    let start = json!({
+        "session_id": "a", "hook_event_name": "SessionStart", "source": "compact",
+    });
+    let mut command = std::process::Command::new(app());
+    command.env("TMPDIR", scratch.0.join("tmp"));
+    assert_eq!(
+        crate::agent::hook(command, &start.to_string()),
+        "",
+        "nothing is printed"
+    );
+    pause(200);
+    let listen = mcp.tool("listen", &json!({}));
+    page.say(QUEUE, 600);
+    let heard = mcp.result(listen);
+    let board = heard
+        .get("board_now")
+        .map(Value::to_string)
+        .unwrap_or_default();
+    assert!(board.contains(r#"\"API\": box"#), "{heard}");
+    let listen = mcp.tool("listen", &json!({}));
+    page.say(QUEUE, 600);
+    let heard = mcp.result(listen);
+    assert_eq!(heard.get("board_now"), None, "only once: {heard}");
 }

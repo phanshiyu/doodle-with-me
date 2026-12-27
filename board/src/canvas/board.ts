@@ -78,8 +78,6 @@ export class Board {
   /** How things were before a move or an erase that isn't finished, by stroke. */
   readonly #before = new Map<string, Element[]>();
   #report: ReturnType<typeof setTimeout> | undefined;
-  /** Goes up with each report, so that a picture of an older board is not sent after it. */
-  #reports = 0;
   #disposed = false;
 
   constructor(
@@ -148,7 +146,6 @@ export class Board {
       // The page is ahead: something sent into a dying line never arrived.
       else this.#changes.stale(element.id);
     }
-    this.#write(newer, "app");
     const drawn: string[] = [];
     for (const mark of marks) {
       const members = this.#unit(mark.shape);
@@ -160,6 +157,8 @@ export class Board {
       this.#mark(mark, partly(mark, 1), true);
       drawn.push(mark.shape);
     }
+    // After the agent's, so that what the person put on top of them stays on top.
+    this.#write(newer, "app");
     for (const mark of marks) this.#tie(mark);
     this.#confirm(drawn);
     this.report();
@@ -171,10 +170,12 @@ export class Board {
   }
 
   /** The app asks for a picture. */
-  async look(id: number, only: readonly string[] = []): Promise<void> {
+  async look(id: number, parts: readonly (readonly string[])[] = []): Promise<void> {
     this.#flush();
-    const png = await picture(this.#api, only);
-    if (!this.#disposed) this.#link.send({ type: "picture", id, png });
+    const pngs: string[] = [];
+    for (const only of parts.length === 0 ? [[]] : parts) pngs.push(await picture(this.#api, only));
+    // All or none, so that each stays with its line.
+    if (!this.#disposed) this.#link.send({ type: "picture", id, pngs: pngs.includes("") ? [] : pngs });
   }
 
   /** Something on the board may have changed. Reports go out once the person lets go. */
@@ -218,13 +219,6 @@ export class Board {
     this.#images.send(changed);
     if (!this.#link.send({ type: "shapes", changed, removed })) return;
     this.#changes.sent(scene, report);
-    // Made now that the pen is lifted, so it is there when the words are.
-    const current = ++this.#reports;
-    void picture(this.#api).then((png) => {
-      if (png !== "" && current === this.#reports && !this.#disposed) {
-        this.#link.send({ type: "picture", id: null, png });
-      }
-    });
   }
 
   /** Tells the app how these things of the agent's really are now. */

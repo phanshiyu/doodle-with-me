@@ -24,6 +24,8 @@ pub(crate) enum FromHook {
     Ask,
     /// The words were printed.
     Ack,
+    /// The agent's memory of the call was cut: compacted, cleared or resumed.
+    Forgot,
 }
 
 /// The app's answer to `Ask`.
@@ -38,6 +40,9 @@ pub(crate) struct Answer {
     pub(crate) on_board: Vec<String>,
     #[serde(default)]
     pub(crate) note: Option<String>,
+    /// The whole board, when the agent may no longer remember it.
+    #[serde(default)]
+    pub(crate) board: Vec<String>,
 }
 
 /// The longest line either side accepts.

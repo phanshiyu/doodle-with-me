@@ -31,6 +31,9 @@ pub(super) enum Meaning {
 
 /// A loop goes round at least this far.
 const MOST_OF_A_TURN: f64 = 4.7;
+/// How far from an oval a loop may stray and still be a circle. A rectangle's corners are
+/// further out than this.
+const OFF_ROUND: f64 = 0.3;
 /// Strokes nearer than this belong to the same writing.
 const NEAR: f64 = 36.0;
 
@@ -54,6 +57,14 @@ fn turning(path: &[Point], middle: Point) -> f64 {
     total.abs()
 }
 
+/// Whether every point lies near the oval that fills the bounds.
+fn oval(path: &[Point], rect: Rect) -> bool {
+    let (cx, cy) = rect.centre();
+    let (rx, ry) = (rect.width / 2.0, rect.height / 2.0);
+    path.iter()
+        .all(|(x, y)| (((x - cx) / rx).hypot((y - cy) / ry) - 1.0).abs() < OFF_ROUND)
+}
+
 fn single(path: &[Point]) -> Option<Gesture> {
     let rect = Rect::around(path)?;
     let across = rect.width.hypot(rect.height);
@@ -71,6 +82,7 @@ fn single(path: &[Point]) -> Option<Gesture> {
         && distance(start, end) < across * 0.45
         && long > across * 2.0
         && turning(path, rect.centre()) > MOST_OF_A_TURN
+        && oval(path, rect)
     {
         return Some(Gesture {
             meaning: Meaning::Circle,
@@ -197,5 +209,23 @@ pub(super) fn read(strokes: &[Vec<Point>]) -> Vec<Gesture> {
             None => gestures.push(gesture),
         }
     }
+    within(gestures)
+}
+
+/// A stroke inside a sketch is part of the sketch, whatever it looks like on its own.
+fn within(gestures: Vec<Gesture>) -> Vec<Gesture> {
+    let sketches: Vec<Rect> = gestures
+        .iter()
+        .filter(|g| g.meaning == Meaning::Drawing)
+        .map(|g| g.rect)
+        .collect();
     gestures
+        .into_iter()
+        .filter(|g| {
+            g.meaning == Meaning::Circle
+                || !sketches
+                    .iter()
+                    .any(|sketch| *sketch != g.rect && sketch.grown(4.0).contains(g.rect))
+        })
+        .collect()
 }

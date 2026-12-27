@@ -3,8 +3,9 @@ import { exportToBlob } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { unitOf } from "./changes";
 
-/** The long side of a picture, and a smaller try when that makes too much. */
-const SIZES = [1000, 600];
+/** The most the long side of a picture may be, and a smaller try when that makes too much. A
+ * smaller board or close-up is not blown up: what the agent reads costs by the pixel. */
+const SIZES = [800, 500];
 /** The most base64 characters the app takes. */
 const MOST = 2 * 1024 * 1024;
 
@@ -28,7 +29,10 @@ export async function picture(api: ExcalidrawImperativeAPI, only: readonly strin
         elements,
         files: api.getFiles(),
         mimeType: "image/png",
-        maxWidthOrHeight: size,
+        getDimensions: (width, height) => {
+          const scale = Math.min(1, size / Math.max(width, height));
+          return { width: width * scale, height: height * scale, scale };
+        },
         exportPadding: 16,
         appState: { exportBackground: true, viewBackgroundColor: "#ffffff", exportWithDarkMode: false },
       });

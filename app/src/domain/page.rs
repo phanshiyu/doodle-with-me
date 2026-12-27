@@ -212,9 +212,9 @@ pub(crate) enum ToPage {
     /// Asks for a picture of the board, answered with `picture` and the same number.
     Look {
         id: u64,
-        /// Only these, for a close-up. Empty means the whole board.
+        /// One picture of each of these groups of shapes. None means one of the whole board.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        only: Vec<String>,
+        parts: Vec<Vec<String>>,
     },
     /// A pasted image's file, as a data URL. Sent before the `board` that shows it.
     Image {
@@ -262,11 +262,11 @@ pub(crate) enum FromPage {
         width: i32,
         height: i32,
     },
-    /// A PNG of the whole board in base64, or nothing when it could not be made. `id` answers a
-    /// `look`; without one, the person has just changed something.
+    /// The answer to `look`: a PNG in base64 for each part asked for. None when they could not
+    /// be made.
     Picture {
-        id: Option<u64>,
-        png: String,
+        id: u64,
+        pngs: Vec<String>,
     },
     /// The file of an image the person pasted, as a data URL.
     Image {
@@ -283,6 +283,8 @@ const MOST_ID: usize = 128;
 const MOST_FINISHED: usize = 64;
 /// The longest picture, in base64 characters.
 pub(crate) const MOST_PICTURE: usize = 2 << 20;
+/// The most pictures one answer may carry.
+const MOST_PARTS: usize = 3;
 /// The longest pasted image, as a data URL.
 pub(crate) const MOST_IMAGE: usize = 3 << 20;
 
@@ -300,7 +302,9 @@ impl FromPage {
                     && changed.iter().all(|element| id(&element.id))
                     && removed.iter().all(id)
             }
-            Self::Picture { png, .. } => png.len() <= MOST_PICTURE,
+            Self::Picture { pngs, .. } => {
+                pngs.len() <= MOST_PARTS && pngs.iter().all(|png| png.len() <= MOST_PICTURE)
+            }
             Self::Image { id: file, data } => {
                 id(file) && data.len() <= MOST_IMAGE && data.starts_with("data:image/")
             }

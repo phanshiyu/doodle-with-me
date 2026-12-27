@@ -703,6 +703,17 @@ impl<N: FnMut() -> String> Plan<'_, N> {
     }
 }
 
+/// The words a sentence is likely to name a new thing with.
+fn naming(wanted: &Wanted) -> Option<String> {
+    match wanted {
+        Wanted::Thing { label, .. } => Some(label.clone()),
+        Wanted::Link { label, to, .. } => Some(if label.is_empty() { to } else { label }.clone()),
+        Wanted::Ring { around, .. } => around.first().cloned(),
+        Wanted::Move { target, .. } | Wanted::Erase { target } => Some(target.clone()),
+        Wanted::Path { name, .. } => name.clone(),
+    }
+}
+
 /// Checks the plan before the pen moves, and puts right what it can among the new things: an
 /// arrow that ran into something drawn after it, a shape that landed on another.
 fn mend(scene: &mut Scene, planned: &[Planned], notes: &mut Vec<String>) {
@@ -795,7 +806,12 @@ pub(crate) fn place(
         plan.want(&want.wanted);
         notes.append(&mut plan.notes);
         let made = plan.made;
-        let word = want.on_word.as_deref().and_then(|wanted| {
+        // Without a word of the agent's choosing, the one that names it.
+        let named = want
+            .on_word
+            .clone()
+            .or_else(|| naming(&want.wanted).filter(|name| find(&words, name).is_some()));
+        let word = named.as_deref().and_then(|wanted| {
             let found = find(&words, wanted);
             if found.is_none() {
                 notes.push(format!(
@@ -807,7 +823,7 @@ pub(crate) fn place(
         planned.extend(made.into_iter().map(|shape| Planned {
             shape,
             word,
-            on_word: want.on_word.clone(),
+            on_word: named.clone(),
         }));
     }
     mend(scene, &planned, &mut notes);
@@ -841,7 +857,8 @@ fn takes(act: &Act) -> u64 {
             Kind::Ring => 550,
             Kind::Path => 800,
         },
-        Act::Move { .. } => 600,
+        // Slow enough to follow with the eye.
+        Act::Move { .. } => 900,
         Act::Erase { .. } => 350,
     }
 }
@@ -881,5 +898,9 @@ pub(crate) fn strokes(scene: &Scene, planned: &[Planned], words: &[Word]) -> Vec
         .collect()
 }
 
+#[cfg(test)]
+mod eval_checking;
+#[cfg(test)]
+mod eval_drawing;
 #[cfg(test)]
 mod tests;

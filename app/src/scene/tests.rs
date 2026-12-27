@@ -204,7 +204,12 @@ fn what_the_page_never_drew_is_missing() {
         mark("s4", Kind::Box, 900, 260, 180, 90, "Store"),
         2,
     );
-    assert!(has(&scene, "\"Store\" is not there: it is not drawn yet"));
+    assert_eq!(scene.undrawn(), ["Store"]);
+    assert_eq!(
+        problems(&scene),
+        Vec::<String>::new(),
+        "not a fault while the pen is at it"
+    );
     scene.finish(&["s4".to_owned()]);
     assert!(has(
         &scene,
@@ -261,7 +266,7 @@ fn a_circle_round_two_boxes() {
     let (lines, picture) = told(vec![pen("c", &loop_around(540.0, 305.0, 300.0, 110.0))]);
     assert_eq!(
         lines,
-        ["drew a circle around your \"API\" and your \"Queue\""]
+        ["drew a circle around your \"API\" and your \"Queue\" (guess)"]
     );
     assert!(!picture);
 }
@@ -271,13 +276,19 @@ fn an_arrow_drawn_by_hand_in_one_stroke_and_in_two() {
     let mut one = straight((390.0, 360.0), (500.0, 495.0));
     one.extend(straight((500.0, 495.0), (478.0, 488.0)));
     let (lines, _) = told(vec![pen("a", &one)]);
-    assert_eq!(lines, ["drew an arrow from your \"API\" to your \"Cache\""]);
+    assert_eq!(
+        lines,
+        ["drew an arrow from your \"API\" to your \"Cache\" (guess)"]
+    );
     let head = [(478.0, 488.0), (500.0, 495.0), (498.0, 470.0)];
     let (lines, _) = told(vec![
         pen("a", &straight((390.0, 360.0), (500.0, 495.0))),
         pen("h", &head),
     ]);
-    assert_eq!(lines, ["drew an arrow from your \"API\" to your \"Cache\""]);
+    assert_eq!(
+        lines,
+        ["drew an arrow from your \"API\" to your \"Cache\" (guess)"]
+    );
 }
 
 #[test]
@@ -296,13 +307,13 @@ fn a_cross_over_something() {
         pen("x", &straight((610.0, 265.0), (770.0, 345.0))),
         pen("y", &straight((770.0, 265.0), (610.0, 345.0))),
     ]);
-    assert_eq!(lines, ["crossed out your \"Queue\""]);
+    assert_eq!(lines, ["crossed out your \"Queue\" (guess)"]);
 }
 
 #[test]
 fn a_line_under_something() {
     let (lines, _) = told(vec![pen("u", &straight((310.0, 362.0), (470.0, 364.0)))]);
-    assert_eq!(lines, ["underlined your \"API\""]);
+    assert_eq!(lines, ["underlined your \"API\" (guess)"]);
 }
 
 #[test]
@@ -320,7 +331,10 @@ fn handwriting_is_a_drawing_and_wants_a_picture() {
         pen("h2", &scribble(836.0)),
         pen("h3", &scribble(870.0)),
     ]);
-    assert_eq!(lines, ["made a drawing by hand next to your \"Queue\""]);
+    assert_eq!(
+        lines,
+        ["made a drawing by hand next to your \"Queue\" (guess)"]
+    );
     assert!(picture);
 }
 
@@ -451,11 +465,15 @@ fn a_close_up_lists_the_thing_and_its_neighbours() {
 #[test]
 fn what_changed_since_the_last_look() {
     let (mut scene, ..) = tidy();
-    assert_eq!(scene.since_last_look(), ["this is your first look"]);
-    assert_eq!(scene.since_last_look(), Vec::<String>::new());
+    assert_eq!(scene.since_last_look().lines, ["this is your first look"]);
+    assert_eq!(scene.since_last_look().lines, Vec::<String>::new());
     scene.person(Vec::new(), &["s2".to_owned()]);
     theirs(&mut scene, rectangle("s1", 300, 500, 180, 90, "red"));
-    let changed = scene.since_last_look();
+    let since = scene.since_last_look();
+    let changed = since.lines.clone();
+    // An answer that never arrived loses nothing.
+    scene.unlook(since.before);
+    assert_eq!(scene.since_last_look().lines, changed);
     assert!(
         changed.contains(&"your \"Queue\" is gone".to_owned()),
         "{changed:?}"
@@ -464,4 +482,116 @@ fn what_changed_since_the_last_look() {
         changed.contains(&"their \"API\" has been changed by them".to_owned()),
         "{changed:?}"
     );
+}
+
+#[test]
+fn many_small_edits_are_one_line() {
+    let (mut scene, ..) = tidy();
+    add(
+        &mut scene,
+        mark("s4", Kind::Box, 900, 260, 180, 90, "Store"),
+        2,
+    );
+    fake_page::draw(&mut scene);
+    theirs(&mut scene, rectangle("s1", 400, 260, 180, 90, "red"));
+    theirs(&mut scene, rectangle("s2", 700, 260, 180, 90, "red"));
+    theirs(&mut scene, rectangle("s4", 1_000, 262, 180, 90, "red"));
+    assert_eq!(
+        scene.tell().lines,
+        ["moved 3 things to the right: your \"API\", your \"Queue\" and your \"Store\""]
+    );
+    scene.person(
+        Vec::new(),
+        &["s1".to_owned(), "s2".to_owned(), "s4".to_owned()],
+    );
+    assert_eq!(
+        scene.tell().lines,
+        ["erased 3 things: their \"API\", their \"Queue\" and their \"Store\""]
+    );
+}
+
+/// A board of 40 things: 20 boxes in rows of five, joined one to the next.
+fn forty() -> Scene {
+    let mut scene = Scene::default();
+    let mut last: Option<Mark> = None;
+    for n in 0..20_i32 {
+        let x = (n % 5).saturating_mul(280);
+        let y = (n / 5).saturating_mul(180);
+        let shape = mark(
+            &format!("b{n}"),
+            Kind::Box,
+            x,
+            y,
+            180,
+            90,
+            &format!("Service {n}"),
+        );
+        add(&mut scene, shape.clone(), 1);
+        if let Some(before) = last.replace(shape.clone()) {
+            add(&mut scene, arrow(&format!("a{n}"), &before, &shape), 1);
+        }
+    }
+    add(
+        &mut scene,
+        mark("t", Kind::Text, 0, 800, 120, 32, "notes"),
+        1,
+    );
+    fake_page::draw(&mut scene);
+    scene
+}
+
+/// What it costs to tell and to look, printed for the record. Words wait for `tell` only.
+#[test]
+fn telling_and_looking_at_forty_things_are_quick_and_small() {
+    let mut scene = forty();
+    theirs(&mut scene, rectangle("b0", 40, 0, 180, 90, "red"));
+    let began = std::time::Instant::now();
+    let told = scene.tell();
+    let telling = began.elapsed();
+    let began = std::time::Instant::now();
+    let (things, problems, _) = scene.look(None);
+    let looking = began.elapsed();
+    assert_eq!(things.len(), 40, "{problems:?}");
+    assert_eq!(told.lines.len(), 1);
+    let note = format!(
+        "tell: {telling:?}, {} characters; look at 40 things: {looking:?}",
+        told.lines.concat().len()
+    );
+    assert!(std::io::Write::write_all(&mut std::io::stderr(), note.as_bytes()).is_ok());
+    assert!(told.lines.concat().len() < 120, "{:?}", told.lines);
+    assert!(
+        telling.as_millis() < 100 && looking.as_millis() < 500,
+        "{note}"
+    );
+}
+
+#[test]
+fn pictures_show_only_what_changed_and_what_it_is_part_of() {
+    let mut scene = forty();
+    // Two changes far apart are two small pictures, each with its line.
+    let parts = scene.parts(&["b0".to_owned(), "b19".to_owned()]);
+    assert_eq!(parts.len(), 2, "{parts:?}");
+    let first = parts.first().map(|p| (p.only.clone(), p.line.clone()));
+    let (only, line) = first.unwrap_or_default();
+    assert!(
+        only.contains(&"b0".to_owned()) && only.len() < 8,
+        "{only:?}"
+    );
+    assert!(
+        line.starts_with("Picture of the top left: your \"Service 0\""),
+        "{line}"
+    );
+    // An arrow brings what it joins.
+    let arrow = scene.parts(&["a7".to_owned()]);
+    let only = arrow.first().map(|p| p.only.clone()).unwrap_or_default();
+    assert!(
+        only.contains(&"b6".to_owned()) && only.contains(&"b7".to_owned()),
+        "{only:?}"
+    );
+    // Changes all over are one picture of everything, and nothing is nothing.
+    let all: Vec<String> = (0..20).map(|n| format!("b{n}")).collect();
+    assert_eq!(scene.parts(&all).first().map(|p| p.only.len()), Some(0));
+    assert_eq!(scene.parts(&all).len(), 1);
+    scene.person(Vec::new(), &["b3".to_owned()]);
+    assert_eq!(scene.parts(&["b3".to_owned()]), Vec::new());
 }

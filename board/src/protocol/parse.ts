@@ -140,7 +140,7 @@ const toPage: Read<ToPage> = (value) => {
     case "caption":
       return { type, who: oneOf("you", "agent")(f["who"]), text: text(f["text"]) };
     case "look":
-      return { type, id: count(f["id"]), ...(f["only"] === undefined ? {} : { only: list(text)(f["only"]) }) };
+      return { type, id: count(f["id"]), ...(f["parts"] === undefined ? {} : { parts: list(list(text))(f["parts"]) }) };
     case "image":
       return { type, id: text(f["id"]), data: text(f["data"]) };
   }
@@ -183,7 +183,7 @@ const toApp: Read<ToApp> = (value) => {
     case "view":
       return { type, x: number(f["x"]), y: number(f["y"]), width: size(f["width"]), height: size(f["height"]) };
     case "picture":
-      return { type, id: f["id"] === null ? null : count(f["id"]), png: text(f["png"]) };
+      return { type, id: count(f["id"]), pngs: list(text)(f["pngs"]) };
     case "image":
       return { type, id: text(f["id"]), data: text(f["data"]) };
   }

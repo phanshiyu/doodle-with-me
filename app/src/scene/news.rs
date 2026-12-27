@@ -16,6 +16,12 @@ const AT_END: f64 = 60.0;
 const NEXT_TO: f64 = 160.0;
 /// How far a thing has to go to have been moved.
 const MOVED: f64 = 24.0;
+/// This many moves or erasures, or more, are told in one line.
+const MERGED: usize = 3;
+/// The most names one line lists.
+const MOST_NAMED: usize = 4;
+/// Said after anything read from a freehand stroke.
+const GUESS: &str = " (guess)";
 
 /// The things the person touched, each as it was when the agent was last told.
 #[derive(Debug, Clone, Default)]
@@ -31,6 +37,8 @@ pub(crate) struct Told {
     pub(crate) needs_picture: bool,
     /// To put it back, if it never reached the agent.
     pub(crate) held: Changes,
+    /// What changed and is still there, for a picture of it.
+    pub(crate) changed: Vec<String>,
 }
 
 /// Board text, quoted so that it can't be taken for anything else.
@@ -184,6 +192,37 @@ fn lined(things: &[Thing], from: Point, to: Point, rect: Rect, but: &[String]) -
         return format!("struck a line through {}", called(thing));
     }
     joining(things, "a line", ends.0, ends.1, rect, but)
+}
+
+/// "your "A", your "B" and 3 more".
+fn some_of(things: &[&Thing]) -> String {
+    let mut names: Vec<String> = things.iter().take(MOST_NAMED).map(|t| called(t)).collect();
+    if things.len() > MOST_NAMED {
+        let more = things.len().saturating_sub(MOST_NAMED);
+        names.push(format!("{more} more"));
+    }
+    listed(&names)
+}
+
+/// The way all of these went, when it was the same way.
+fn way(moves: &[(&Thing, &Thing)]) -> &'static str {
+    let ways: Vec<&str> = moves
+        .iter()
+        .map(|(was, now)| {
+            let (from, to) = (was.rect.centre(), now.rect.centre());
+            let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+            match (dx.abs() > dy.abs(), dx > 0.0, dy > 0.0) {
+                (true, true, _) => " to the right",
+                (true, false, _) => " to the left",
+                (false, _, true) => " down",
+                (false, _, false) => " up",
+            }
+        })
+        .collect();
+    match ways.first() {
+        Some(first) if ways.iter().all(|way| way == first) => first,
+        _ => "",
+    }
 }
 
 fn gestured(things: &[Thing], gesture: &Gesture, but: &[String]) -> (String, bool) {
@@ -361,10 +400,21 @@ impl Scene {
         let new_ids: Vec<String> = new.iter().map(|thing| thing.id.clone()).collect();
         let mut lines = Vec::new();
         let mut needs_picture = false;
+        let (mut moves, mut erased) = (Vec::new(), Vec::new());
         for (id, was) in &held.touched {
             match (was, now(id)) {
-                (Some(was), None) => lines.push(format!("erased {}", called(was))),
-                (Some(was), Some(is)) => lines.extend(altered(&things, was, is)),
+                (Some(was), None) => erased.push(was),
+                (Some(was), Some(is)) => {
+                    let only_shifted = was.text == is.text
+                        && (was.rect.width - is.rect.width).abs() <= MOVED
+                        && (was.rect.height - is.rect.height).abs() <= MOVED;
+                    let (from, goal) = (was.rect.centre(), is.rect.centre());
+                    if only_shifted && (from.0 - goal.0).hypot(from.1 - goal.1) > MOVED {
+                        moves.push((was, is));
+                    } else {
+                        lines.extend(altered(&things, was, is));
+                    }
+                }
                 (None, Some(is)) if is.kind != ThingKind::Drawing => {
                     let (line, picture) = added(&things, is, std::slice::from_ref(id));
                     needs_picture |= picture;
@@ -372,6 +422,30 @@ impl Scene {
                 }
                 _ => {}
             }
+        }
+        if moves.len() >= MERGED {
+            let went: Vec<&Thing> = moves.iter().map(|(was, _)| *was).collect();
+            lines.push(format!(
+                "moved {} things{}: {}",
+                went.len(),
+                way(&moves),
+                some_of(&went)
+            ));
+        } else {
+            lines.extend(
+                moves
+                    .iter()
+                    .filter_map(|(was, is)| altered(&things, was, is)),
+            );
+        }
+        if erased.len() >= MERGED {
+            lines.push(format!(
+                "erased {} things: {}",
+                erased.len(),
+                some_of(&erased)
+            ));
+        } else {
+            lines.extend(erased.iter().map(|was| format!("erased {}", called(was))));
         }
         let strokes: Vec<Vec<Point>> = new
             .iter()
@@ -381,7 +455,8 @@ impl Scene {
         for gesture in gesture::read(&strokes) {
             let (line, picture) = gestured(&things, &gesture, &new_ids);
             needs_picture |= picture;
-            lines.push(line);
+            // Freehand is always a reading of what they meant.
+            lines.push(format!("{line}{GUESS}"));
         }
         // A sketch of several bare shapes is more than a list of them says.
         let bare = new
@@ -395,10 +470,12 @@ impl Scene {
             lines.push(format!("and {more} more changes"));
             needs_picture = true;
         }
+        let changed: Vec<String> = held.touched.iter().map(|(id, _)| id.clone()).collect();
         Told {
             lines,
             needs_picture,
             held,
+            changed,
         }
     }
 

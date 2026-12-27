@@ -16,14 +16,23 @@ const MOST_THINGS: usize = 200;
 const NEARBY: f64 = 160.0;
 
 /// Each thing as it was at a look, by id.
-pub(super) type Snapshot = BTreeMap<String, Thing>;
+pub(crate) type Snapshot = BTreeMap<String, Thing>;
+
+/// What changed since the last look.
+#[derive(Debug)]
+pub(crate) struct Since {
+    pub(crate) lines: Vec<String>,
+    pub(crate) changed: Vec<String>,
+    /// What had been seen before, to put back.
+    pub(crate) before: Option<Snapshot>,
+}
 
 const fn meaning(meaning: &Meaning) -> &'static str {
     match meaning {
-        Meaning::Circle => "circle drawn by hand",
-        Meaning::Arrow { .. } => "arrow drawn by hand",
-        Meaning::Line { .. } => "line drawn by hand",
-        Meaning::Cross => "cross drawn by hand",
+        Meaning::Circle => "drawing (guess: circle)",
+        Meaning::Arrow { .. } => "drawing (guess: arrow)",
+        Meaning::Line { .. } => "drawing (guess: line)",
+        Meaning::Cross => "drawing (guess: cross)",
         Meaning::Drawing => "drawing",
     }
 }
@@ -132,15 +141,13 @@ impl Scene {
         let things = self.real();
         let mut absent = self.missed.clone();
         for item in &self.items {
-            if things.iter().any(|t| t.id == item.mark.shape) {
+            // What the pen has yet to draw is not a fault.
+            if things.iter().any(|t| t.id == item.mark.shape)
+                || self.pending.iter().any(|p| p.id == item.mark.shape)
+            {
                 continue;
             }
-            let why = if self.pending.iter().any(|p| p.id == item.mark.shape) {
-                "it is not drawn yet"
-            } else {
-                "the page did not draw it"
-            };
-            absent.push((item.name.clone(), why.to_owned()));
+            absent.push((item.name.clone(), "the page did not draw it".to_owned()));
         }
         let problems = check(&things, self.view, &absent)
             .into_iter()
@@ -159,42 +166,64 @@ impl Scene {
         }
     }
 
-    /// What is different from the last time this was called, whoever changed it.
-    pub(crate) fn since_last_look(&mut self) -> Vec<String> {
+    /// The names of what the pen has still to draw.
+    pub(crate) fn undrawn(&self) -> Vec<String> {
+        self.items
+            .iter()
+            .filter(|item| self.pending.iter().any(|p| p.id == item.mark.shape))
+            .map(|item| item.name.clone())
+            .collect()
+    }
+
+    /// What is different from the last time this was called, whoever changed it: in words, the
+    /// ids of what is new or different, and how to take this call of it back.
+    pub(crate) fn since_last_look(&mut self) -> Since {
         let now: Snapshot = self
             .real()
             .into_iter()
             .map(|thing| (thing.id.clone(), thing))
             .collect();
-        let Some(before) = self.looked.replace(now.clone()) else {
-            return vec!["this is your first look".to_owned()];
+        let before = self.looked.replace(now.clone());
+        let Some(was) = &before else {
+            return Since {
+                lines: vec!["this is your first look".to_owned()],
+                changed: now.into_keys().collect(),
+                before,
+            };
         };
-        let gone = before
+        let mut lines: Vec<String> = was
             .iter()
             .filter(|(id, _)| !now.contains_key(*id))
-            .map(|(_, was)| format!("{} is gone", called(was)));
-        let changed = now.iter().filter_map(|(id, is)| {
-            let Some(was) = before.get(id) else {
-                return Some(format!("{} is new", called(is)));
-            };
+            .map(|(_, was)| format!("{} is gone", called(was)))
+            .collect();
+        let mut changed = Vec::new();
+        for (id, is) in &now {
             let name = called(is);
-            if was.mine != is.mine {
-                Some(format!("{name} has been changed by them"))
-            } else if was.text != is.text {
-                Some(format!("{name} has new words"))
-            } else if was.rect != is.rect {
-                let how = if (was.rect.width - is.rect.width).abs() > 1.0
-                    || (was.rect.height - is.rect.height).abs() > 1.0
-                {
-                    "changed size"
-                } else {
-                    "moved"
-                };
-                Some(format!("{name} {how}"))
-            } else {
-                None
-            }
-        });
-        gone.chain(changed).take(MOST_THINGS).collect()
+            let line = match was.get(id) {
+                None => format!("{name} is new"),
+                Some(old) if old.mine != is.mine => format!("{name} has been changed by them"),
+                Some(old) if old.text != is.text => format!("{name} has new words"),
+                Some(old) if old.rect != is.rect => {
+                    let resized = (old.rect.width - is.rect.width).abs() > 1.0
+                        || (old.rect.height - is.rect.height).abs() > 1.0;
+                    let how = if resized { "changed size" } else { "moved" };
+                    format!("{name} {how}")
+                }
+                Some(_) => continue,
+            };
+            lines.push(line);
+            changed.push(id.clone());
+        }
+        lines.truncate(MOST_THINGS);
+        Since {
+            lines,
+            changed,
+            before,
+        }
+    }
+
+    /// The agent never got that answer, so what it last saw is what it saw before.
+    pub(crate) fn unlook(&mut self, before: Option<Snapshot>) {
+        self.looked = before;
     }
 }

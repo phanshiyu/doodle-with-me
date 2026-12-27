@@ -9,7 +9,7 @@
     {"type": "resume", "sentence": 7},
     {"type": "stop", "sentence": 7},
     {"type": "caption", "who": "you", "text": "Put a queue there."},
-    {"type": "look", "id": 3}
+    {"type": "look", "id": 3, "parts": [["s1", "s3"]]}
   ],
   "to_app": [
     {"type": "join"},
@@ -21,8 +21,7 @@
     {"type": "shapes", "changed": [{"id": "p1", "type": "ellipse", "version": 4, "x": 420, "y": 200, "width": 120, "height": 80}], "removed": ["s1"]},
     {"type": "drawn", "changed": [{"id": "s2", "type": "rectangle", "version": 2, "x": 520, "y": 200, "width": 180, "height": 90}], "removed": []},
     {"type": "view", "x": 0, "y": 0, "width": 1280, "height": 640},
-    {"type": "picture", "id": 3, "png": "iVBORw0KGgo="},
-    {"type": "picture", "id": null, "png": ""},
+    {"type": "picture", "id": 3, "pngs": ["iVBORw0KGgo="]},
     {"type": "image", "id": "f1", "data": "data:image/png;base64,iVBORw0KGgo="}
   ]
 }

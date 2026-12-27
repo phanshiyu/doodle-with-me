@@ -7,8 +7,8 @@ use tokio::sync::oneshot;
 
 use crate::app::turns::Input;
 use crate::domain::page::{FromPage, ToPage};
-use crate::domain::talk::{Look, Looking, News};
-use crate::scene::{Changes, Rect};
+use crate::domain::talk::{Look, Looking, News, Picture, Seen};
+use crate::scene::{Changes, Part, Rect, Snapshot};
 
 use super::{Looked, Outside, PageOut, Session};
 
@@ -20,6 +20,15 @@ const PICTURE_MS: u64 = 3_000;
 const MOST_PIXELS: u32 = 1_024;
 /// How many tellings can be taken back.
 const MOST_GIVEN: usize = 4;
+/// How many pictures are remembered, so that none is sent twice.
+const MOST_SENT: usize = 6;
+/// After this many changes since the agent last had the whole board, it gets it again, in case it
+/// has been forgetting.
+const MANY_CHANGES: usize = 30;
+/// The most lines of a board sent unasked.
+const MOST_RECAPPED: usize = 60;
+/// Where the numbers of the pictures the app asks for on its own begin, clear of the calls'.
+const OWN: u64 = 1 << 40;
 
 /// Who was told what the person did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +45,8 @@ struct Waiting {
     reply: oneshot::Sender<Looked>,
     /// When to stop waiting for the pen, or for the picture once it is asked for.
     until_ms: u64,
-    asked: bool,
+    /// The pictures asked of the page, when they have been.
+    asked: Option<Vec<Part>>,
 }
 
 #[derive(Debug, Default)]
@@ -46,11 +56,43 @@ pub(super) struct Seeing {
     cut_looks: Vec<(u64, oneshot::Sender<Looked>)>,
     /// The agent was stopped and hasn't been told.
     untold_cut: bool,
-    /// What was told and might not arrive.
-    given: VecDeque<(Asker, Changes)>,
+    /// What was told and might not arrive, and whether the whole board went with it.
+    given: VecDeque<(Asker, Changes, bool)>,
+    /// The agent's memory was cut, so the board goes with the next thing it is told.
+    forgotten: bool,
+    /// Changes since the agent last had the whole board.
+    changes: usize,
+    /// The number and the parts of the pictures of the person's change that were asked for last.
+    wanted: (u64, Vec<Part>),
+    /// The pictures the agent was given lately.
+    sent: VecDeque<String>,
+    /// How to take back what a `look` marked as seen, by call.
+    looked: VecDeque<(u64, Option<Snapshot>)>,
 }
 
 impl Seeing {
+    /// The pictures the agent has not been given yet, which it now is.
+    fn fresh(&mut self, pictures: &[Picture]) -> Vec<Picture> {
+        pictures
+            .iter()
+            .filter(|picture| {
+                let new = !self.sent.contains(&picture.png);
+                if new {
+                    if self.sent.len() >= MOST_SENT {
+                        self.sent.pop_front();
+                    }
+                    self.sent.push_back(picture.png.clone());
+                }
+                new
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub(super) const fn changed(&mut self, by: usize) {
+        self.changes = self.changes.saturating_add(by);
+    }
+
     pub(super) const fn cut(&mut self) {
         self.untold_cut = true;
     }
@@ -126,6 +168,28 @@ pub(super) fn is_picture(png: &str) -> bool {
     bytes.starts_with(b"\x89PNG\r\n\x1a\n") && fits(number(16)) && fits(number(20))
 }
 
+/// What the page is asked to draw: nothing named means the whole board.
+fn wanted(parts: &[Part]) -> Vec<Vec<String>> {
+    parts
+        .iter()
+        .map(|part| part.only.clone())
+        .filter(|only| !only.is_empty())
+        .collect()
+}
+
+/// The page's pictures with their lines, leaving out any that is no picture.
+fn pictured(parts: &[Part], pngs: Vec<String>) -> Vec<Picture> {
+    parts
+        .iter()
+        .zip(pngs)
+        .filter(|(_, png)| is_picture(png))
+        .map(|(part, png)| Picture {
+            line: part.line.clone(),
+            png,
+        })
+        .collect()
+}
+
 impl<O: Outside> Session<O> {
     /// What the person did since the agent was last told, for whoever is being told now.
     pub(super) fn news(&mut self, asker: Asker) -> News {
@@ -133,40 +197,81 @@ impl<O: Outside> Session<O> {
         let Some(live) = &mut self.live else {
             return News::default();
         };
-        if told.lines.is_empty() {
+        live.seeing.changed(told.lines.len());
+        let recap = live.seeing.forgotten || live.seeing.changes >= MANY_CHANGES;
+        if told.lines.is_empty() && !recap {
             return News::default();
+        }
+        let mut board: Vec<String> = Vec::new();
+        if recap {
+            board = self.scene.look(None).0.iter().map(Seen::line).collect();
+            board.truncate(MOST_RECAPPED);
+            live.seeing.forgotten = false;
+            live.seeing.changes = 0;
         }
         if live.seeing.given.len() >= MOST_GIVEN {
             live.seeing.given.pop_front();
         }
-        live.seeing.given.push_back((asker, told.held));
-        let picture = told
-            .needs_picture
-            .then(|| self.scene.picture().map(str::to_owned))
-            .flatten();
-        let note = (told.needs_picture && picture.is_none())
+        live.seeing.given.push_back((asker, told.held, recap));
+        let ready = if told.needs_picture {
+            self.scene.pictures()
+        } else {
+            &[]
+        };
+        let note = (told.needs_picture && ready.is_empty())
             .then(|| "Words can't say it all; call look with picture true to see it.".to_owned());
+        let pictures = live.seeing.fresh(ready);
         News {
             on_board: told.lines,
-            picture,
+            pictures,
             note,
+            board,
         }
+    }
+
+    /// The agent's memory of the call was cut.
+    pub(super) fn forgot(&mut self) {
+        let Some(live) = &mut self.live else { return };
+        live.seeing.forgotten = true;
+        live.seeing.sent.clear();
+        self.scene.unlook(None);
+    }
+
+    /// When words will not do for what the person has just done, asks the page for pictures of
+    /// those parts, so that they are there when their words are.
+    pub(super) fn want_picture(&mut self) {
+        let told = self.scene.tell();
+        let (needed, changed) = (told.needs_picture, told.changed);
+        self.scene.untell(told.held);
+        if !needed {
+            return;
+        }
+        let parts = self.scene.parts(&changed);
+        let Some(live) = &mut self.live else { return };
+        if parts.is_empty() {
+            return;
+        }
+        let id = live.seeing.wanted.0.max(OWN).saturating_add(1);
+        let asked = wanted(&parts);
+        live.seeing.wanted = (id, parts);
+        live.send(PageOut::Message(ToPage::Look { id, parts: asked }));
     }
 
     /// The telling never arrived.
     pub(super) fn untell(&mut self, asker: Asker) {
         let Some(live) = &mut self.live else { return };
-        let Some(at) = live.seeing.given.iter().position(|(a, _)| *a == asker) else {
+        let Some(at) = live.seeing.given.iter().position(|(a, ..)| *a == asker) else {
             return;
         };
-        if let Some((_, held)) = live.seeing.given.remove(at) {
+        if let Some((_, held, recap)) = live.seeing.given.remove(at) {
+            live.seeing.forgotten |= recap;
             self.scene.untell(held);
         }
     }
 
     pub(super) fn told_for_good(&mut self, asker: Asker) {
         if let Some(live) = &mut self.live {
-            live.seeing.given.retain(|(a, _)| *a != asker);
+            live.seeing.given.retain(|(a, ..)| *a != asker);
         }
     }
 
@@ -193,24 +298,74 @@ impl<O: Outside> Session<O> {
             what,
             reply,
             until_ms: now.saturating_add(DRAWING_MS),
-            asked: false,
+            asked: None,
         });
     }
 
-    /// What a look finds, and which things to draw in a close-up.
-    fn see(&mut self, what: &Looking, picture: Option<String>, note: Option<&str>) -> Look {
-        let (things, problems, only) = self.scene.look(what.at.as_deref());
+    /// The pictures a look should be given: of a thing, of what changed, or of everything.
+    fn parts_for(&mut self, what: &Looking) -> Vec<Part> {
+        let (_, _, near) = self.scene.look(what.at.as_deref());
+        if what.since_last && near.is_empty() {
+            // Only worked out here: it counts as seen when the answer goes.
+            let since = self.scene.since_last_look();
+            self.scene.unlook(since.before);
+            return self.scene.parts(&since.changed);
+        }
+        vec![Part {
+            only: near,
+            line: what.at.as_ref().map_or_else(
+                || "The whole board.".to_owned(),
+                |name| format!("Close up on \"{name}\"."),
+            ),
+        }]
+    }
+
+    /// Answers one look, and counts what it showed as seen only if the answer goes.
+    fn answer(&mut self, look: Waiting, pictures: Vec<Picture>, note: Option<&str>) {
+        let what = &look.what;
+        let (things, problems, near) = self.scene.look(what.at.as_deref());
         let unknown =
-            what.at.as_ref().filter(|_| only.is_empty()).map(|name| {
+            what.at.as_ref().filter(|_| near.is_empty()).map(|name| {
                 format!("There is nothing called \"{name}\", so this is the whole board.")
             });
-        let changed = self.scene.since_last_look();
-        Look {
+        let since = self.scene.since_last_look();
+        let undrawn = self.scene.undrawn();
+        let still = (!undrawn.is_empty()).then(|| {
+            format!(
+                "Still being drawn, so not listed yet: {}. Look again in a moment.",
+                undrawn.join(", ")
+            )
+        });
+        let notes: Vec<String> = [note.map(str::to_owned), unknown, still]
+            .into_iter()
+            .flatten()
+            .collect();
+        let found = Look {
             things,
             problems,
-            changed: what.since_last.then_some(changed),
-            picture,
-            note: note.map(str::to_owned).or(unknown),
+            changed: what.since_last.then_some(since.lines),
+            pictures,
+            note: (!notes.is_empty()).then(|| notes.join(" ")),
+        };
+        if look.reply.send(Looked::Saw(found)).is_err() {
+            self.scene.unlook(since.before);
+        } else if let Some(live) = &mut self.live {
+            live.seeing.changes = 0;
+            if live.seeing.looked.len() >= MOST_GIVEN {
+                live.seeing.looked.pop_front();
+            }
+            live.seeing.looked.push_back((look.call, since.before));
+        }
+    }
+
+    /// The agent gave up on a `look` whose answer had already left.
+    pub(super) fn unsee(&mut self, call: u64) {
+        let Some(live) = &mut self.live else { return };
+        let Some(at) = live.seeing.looked.iter().position(|(c, _)| *c == call) else {
+            return;
+        };
+        if let Some((_, before)) = live.seeing.looked.remove(at) {
+            self.scene.unlook(before);
         }
     }
 
@@ -237,34 +392,37 @@ impl<O: Outside> Session<O> {
         let mut waiting = Vec::new();
         for mut look in std::mem::take(&mut live.seeing.looks) {
             let late = now >= look.until_ms;
-            if look.asked {
+            if look.asked.is_some() {
                 if late || !joined {
                     let note = "The picture didn't come in time, so this is the list alone.";
-                    let seen = self.see(&look.what, None, Some(note));
-                    look.reply.send(Looked::Saw(seen)).ok();
+                    self.answer(look, Vec::new(), Some(note));
                     continue;
                 }
             } else if !drawing || late || !joined {
-                if look.what.picture && joined {
-                    let (_, _, only) = self.scene.look(look.what.at.as_deref());
-                    if let Some(live) = &mut self.live {
-                        live.send(PageOut::Message(ToPage::Look {
-                            id: look.call,
-                            only,
-                        }));
-                    }
-                    look.asked = true;
-                    look.until_ms = now.saturating_add(PICTURE_MS);
+                let parts = if look.what.picture && joined {
+                    self.parts_for(&look.what)
                 } else {
+                    Vec::new()
+                };
+                if parts.is_empty() {
                     let note = if joined {
-                        drawing.then_some("Some of it is still being drawn.")
+                        look.what
+                            .picture
+                            .then_some("Nothing has changed that a picture could show.")
                     } else {
                         Some("Nobody is on the board, so this is how it was left.")
                     };
-                    let seen = self.see(&look.what, None, note);
-                    look.reply.send(Looked::Saw(seen)).ok();
+                    self.answer(look, Vec::new(), note);
                     continue;
                 }
+                if let Some(live) = &mut self.live {
+                    live.send(PageOut::Message(ToPage::Look {
+                        id: look.call,
+                        parts: wanted(&parts),
+                    }));
+                }
+                look.asked = Some(parts);
+                look.until_ms = now.saturating_add(PICTURE_MS);
             }
             waiting.push(look);
         }
@@ -296,27 +454,33 @@ impl<O: Outside> Session<O> {
                     tracing::warn!(bytes = data.len(), "an image was not kept");
                 }
             }
-            FromPage::Picture { id: None, png } => {
-                self.scene.set_picture(is_picture(&png).then_some(png));
+            FromPage::Picture { id, pngs } if id > OWN => {
+                // Ones asked for before their latest change show an older board.
+                let Some(live) = &self.live else { return };
+                if live.seeing.wanted.0 == id {
+                    let pictures = pictured(&live.seeing.wanted.1, pngs);
+                    self.scene.set_pictures(pictures);
+                }
             }
-            FromPage::Picture {
-                id: Some(id), png, ..
-            } => {
+            FromPage::Picture { id, pngs } => {
                 let Some(live) = &mut self.live else { return };
                 let Some(at) = live
                     .seeing
                     .looks
                     .iter()
-                    .position(|look| look.asked && look.call == id)
+                    .position(|look| look.asked.is_some() && look.call == id)
                 else {
                     return;
                 };
                 let look = live.seeing.looks.remove(at);
-                let good = is_picture(&png);
-                let note = (!good)
+                let made = pictured(look.asked.as_deref().unwrap_or_default(), pngs);
+                // Asked for, so sent even if it is one the agent had: it may have forgotten.
+                // Remembered, so that it isn't sent again unasked.
+                live.seeing.fresh(&made);
+                let note = made
+                    .is_empty()
                     .then_some("The page couldn't make a picture, so this is the list alone.");
-                let seen = self.see(&look.what, good.then_some(png), note);
-                look.reply.send(Looked::Saw(seen)).ok();
+                self.answer(look, made, note);
             }
             _ => {}
         }

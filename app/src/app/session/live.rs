@@ -132,6 +132,7 @@ impl<O: Outside> Session<O> {
                     live.says.remove(&call);
                     live.seeing.cancel(call);
                     self.untell(Asker::Call(call));
+                    self.unsee(call);
                     self.turn(Input::Cancel { call });
                 }
             }
@@ -175,6 +176,7 @@ impl<O: Outside> Session<O> {
                     reply.send(None).ok();
                 }
             },
+            Msg::Forgot => self.forgot(),
             Msg::HookAcks { hook } => {
                 self.told_for_good(Asker::Hook(hook));
                 self.turn(Input::HookAcks { hook });
@@ -391,6 +393,7 @@ impl<O: Outside> Session<O> {
             FromPage::Shapes { changed, removed } => {
                 self.scene.person(changed, &removed);
                 self.save_board();
+                self.want_picture();
             }
             FromPage::Drawn { changed, removed } => {
                 self.scene.drawn(changed, &removed);
@@ -631,6 +634,7 @@ impl<O: Outside> Session<O> {
                 *shapes = shapes.saturating_add(1);
                 format!("s{shapes}")
             });
+        live.seeing.changed(strokes.len());
         live.call.speech.speak(sentence, &asked.text);
         step("say_received", asked.at_ms, Some(sentence));
         if live.voicing.len() >= MOST_VOICING {

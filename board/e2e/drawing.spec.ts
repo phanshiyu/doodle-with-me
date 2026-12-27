@@ -295,21 +295,30 @@ onCall("undo takes back only the person's changes", async (page, app) => {
   expect(elements(app).get("s2")).toBeDefined();
 });
 
-onCall("a picture is made when the person lifts the pen, and when asked", async (page, app) => {
-  app.send({ type: "look", id: 5 });
-  await waitFor(app, "picture");
-  expect(received(app, "picture")[0]).toEqual({ type: "picture", id: 5, png: "" });
-  await drawn(app, draws([api]));
+onCall("a picture is made when asked, no larger than it needs to be", async (page, app) => {
+  const size = async (id: number, only?: string[]): Promise<[number, number, number]> => {
+    const began = Date.now();
+    app.send({ type: "look", id, ...(only === undefined ? {} : { parts: [only] }) });
+    await expect.poll(() => received(app, "picture").some((m) => m.id === id)).toBe(true);
+    const png = Buffer.from(received(app, "picture").find((m) => m.id === id)?.pngs[0] ?? "", "base64");
+    if (png.length === 0) return [0, 0, 0];
+    expect(png.subarray(1, 4).toString()).toBe("PNG");
+    const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)];
+    console.log(`picture ${String(width)}x${String(height)}, ${String(png.length)} bytes, ${String(Date.now() - began)} ms`);
+    return [width, height, png.length];
+  };
+  expect(await size(5)).toEqual([0, 0, 0]);
+  await drawn(app, draws([api, mark("far", "box", 1500, 900, { label: "Far" })]));
+  const [width, height] = await size(6);
+  expect(Math.max(width, height)).toBe(800);
+  // A close-up of one box is its own size, not blown up.
+  const [close, tall] = await size(7, ["s1"]);
+  expect([close, tall]).toEqual([212, 122]);
+  // Nothing was sent that nobody asked for.
   await tool(page, "p");
   await drag(page, [700, 400], [760, 460]);
-  await expect.poll(() => received(app, "picture").filter((m) => m.id === null).length).toBeGreaterThan(0);
-  app.send({ type: "look", id: 6 });
-  await expect.poll(() => received(app, "picture").some((m) => m.id === 6)).toBe(true);
-  const png = Buffer.from(received(app, "picture").find((m) => m.id === 6)?.png ?? "", "base64");
-  expect(png.subarray(1, 4).toString()).toBe("PNG");
-  const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)];
-  expect(Math.max(width, height)).toBeLessThanOrEqual(1000);
-  expect(Math.max(width, height)).toBeGreaterThan(400);
+  await settle(page);
+  expect(received(app, "picture")).toHaveLength(3);
 });
 
 onCall("a pasted image reaches the app, and comes back after a reload", async (page, app) => {

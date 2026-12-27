@@ -107,6 +107,10 @@ impl Handle {
         self.send(Msg::HookDies { hook }).await;
     }
 
+    pub(crate) async fn forgot(&self) {
+        self.send(Msg::Forgot).await;
+    }
+
     /// Ends the call, if there is one, and then the session.
     pub(crate) async fn shutdown(&self) {
         let (done, ended) = oneshot::channel();

@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::page::{Element, Json, Mark, Shape};
+use crate::domain::talk::Picture;
 
 mod check;
 #[cfg(test)]
@@ -15,11 +16,14 @@ mod geometry;
 mod gesture;
 mod look;
 mod news;
+mod parts;
 mod things;
 
 pub(crate) use check::check;
 pub(crate) use geometry::{Point, Rect, cross, length, path_of, pixel};
+pub(crate) use look::Snapshot;
 pub(crate) use news::Changes;
+pub(crate) use parts::Part;
 pub(crate) use things::{Thing, ThingKind};
 
 /// The most shapes of the person's that are kept.
@@ -92,10 +96,10 @@ pub(crate) struct Scene {
     missed: Vec<(String, String)>,
     /// What the person changed since the agent was last told.
     news: Changes,
-    /// The last picture the page made, while it still shows the board.
-    picture: Option<String>,
+    /// The pictures of the person's change, while they still show the board: each with its line.
+    pictures: Vec<Picture>,
     /// How each thing was at the agent's last look.
-    looked: Option<look::Snapshot>,
+    looked: Option<Snapshot>,
 }
 
 fn text_of<'a>(element: &'a Element, field: &str) -> Option<&'a str> {
@@ -281,18 +285,18 @@ impl Scene {
         self.view = Some(view);
     }
 
-    pub(crate) fn set_picture(&mut self, picture: Option<String>) {
-        self.picture = picture;
+    pub(crate) fn set_pictures(&mut self, pictures: Vec<Picture>) {
+        self.pictures = pictures;
     }
 
-    pub(crate) fn picture(&self) -> Option<&str> {
-        self.picture.as_deref()
+    pub(crate) fn pictures(&self) -> &[Picture] {
+        &self.pictures
     }
 
     /// What the person changed. A thing of the agent's becomes the person's.
     pub(crate) fn person(&mut self, changed: Vec<Element>, removed: &[String]) {
-        // The last picture shows the board before this.
-        self.picture = None;
+        // The last pictures show the board before this.
+        self.pictures.clear();
         for element in &changed {
             let unit = unit_of(element).to_owned();
             self.news_about(&unit);
@@ -510,5 +514,7 @@ fn follow(mark: &mut Mark, element: &Element) {
     mark.points = points;
 }
 
+#[cfg(test)]
+mod eval_seeing;
 #[cfg(test)]
 mod tests;

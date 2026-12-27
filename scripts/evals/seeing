@@ -1,0 +1,6 @@
+#!/bin/sh
+# Scores seeing. The cases are fixed and need no model.
+set -eu
+cd "$(dirname "$0")/../.."
+cargo test --locked -q -p doodle-with-me eval_seeing -- --nocapture 2>&1 |
+  grep -v ' INFO \| WARN \|^ *Compiling\|^running\|^test \|^$'

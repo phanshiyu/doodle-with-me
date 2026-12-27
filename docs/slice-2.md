@@ -34,7 +34,7 @@ A television or other people talking nearby will still get through, because they
 
 ## Drawing
 
-`say` takes `draw`, a list of up to six things, drawn one after another as the sentence is spoken. It replaces `boxes`.
+`say` takes `draw`, a list of at most three things, usually one or two. It replaces `boxes`. They are drawn one after another, each starting on the word that names it, so the board grows as the talk does. Anything past three is not drawn, and the answer says to put it in the next sentences. The agent says what a thing is and why while drawing it, and neither draws ahead nor explains afterwards. A move glides slowly enough to follow.
 
 | Kind | What it needs |
 |---|---|
@@ -62,12 +62,14 @@ A television or other people talking nearby will still get through, because they
 
 The agent should know what is on the board without having to remember to ask.
 
-- When the person has changed the board since the agent was last told, `listen`, a `say` that was cut in on and the hook carry `on_board`: what the person did, such as "drew a circle around your \"Queue\" and your \"Worker\"", "drew an arrow from your \"API\" to their \"Cache\"", "crossed out your \"Queue\"" or "wrote \"retry here\" next to your \"Worker\"". "Your" means the agent drew it, "their" means the person did. When in doubt it says "made a drawing by hand next to ...". A drawing with no words said waits for their next words, or comes with `nothing_yet`.
-- When words can't say it (handwriting, a freehand sketch, a pasted image, several unlabelled shapes), `listen` and a cut-in `say` also carry a picture. The page makes it when the person lifts the pen, so nothing waits for it. If it isn't ready, or for the hook, which carries only text, a note says to call `look` with `picture`.
+- When the person has changed the board since the agent was last told, `listen`, a `say` that was cut in on and the hook carry `on_board`: what the person did, such as "drew a circle around your \"Queue\" and your \"Worker\"", "drew an arrow from your \"API\" to their \"Cache\"", "crossed out your \"Queue\"" or "wrote \"retry here\" next to your \"Worker\"". "Your" means the agent drew it, "their" means the person did. When in doubt it says "made a drawing by hand next to ...". A drawing with no words said waits for their next words, or comes with `nothing_yet`. Anything read from a freehand stroke ends in "(guess)", and the agent asks briefly when it matters.
+- `on_board` holds only what changed since the agent was last told, at most 12 short lines. Three or more moves, or erasures, are one line: "moved 6 things to the right: ...".
+- When words can't say it (handwriting, a freehand sketch, a pasted image, several unlabelled shapes), `listen` and a cut-in `say` also carry pictures of what changed. Each shows a changed part with what it touches, points at or sits inside: up to three small ones when the changes are far apart, or the whole board once if they would cover more than half of it. Each comes with a line saying where it is and what is in it. Something deleted can only be said in words. The app asks the page for it as soon as the person lifts the pen. Words never wait for it: if it isn't there, or for the hook, which carries only text, a note says to call `look` with `picture`.
 - The checks are plain code, one function over the board, run twice. First on the plan, before the pen moves: the app puts right what it can among the new things, and `say`'s `notes` say in a few words what it changed. Then, when the agent calls `look`, on what the page says it really drew.
-- `look { picture?, at?, since? }` returns every thing with its name, kind, who drew it, rough place, what each arrow joins and what each drawing or ring surrounds. Then `clean: true`, or `problems`, worst first and at most 40. Each has its `rule`, `severity`, the `names` involved, `where`, `what` is wrong and a `fix` the agent can do with its tools. The rules find things on top of each other, words that don't fit or are missing, arrows with a loose end or running through a shape, things out of the person's view, and anything asked for that isn't there.
-- With `picture: true` it also returns a PNG on a light background, at most 1,000 pixels on the long side: the whole board, or with `at: NAME` a close-up of that thing and its neighbours. The app checks it is a PNG and not too large, and after 3 s answers with the list alone and a note. The picture is never written to disk.
-- With `since: "last"` it also says what changed since the agent's last look, whoever changed it.
+- `look { picture?, at?, since? }` returns one short line for each thing: name, kind, what an arrow joins, what a drawing or ring surrounds, rough place, and "theirs" if the person drew it. No coordinates. Then `clean: true`, or `problems`, worst first and at most 40. Each has its `rule`, `severity`, the `names` involved, `where`, `what` is wrong and a `fix` the agent can do with its tools. The rules find things on top of each other, words that don't fit or are missing, arrows with a loose end or running through a shape, things out of the person's view, and anything asked for that isn't there. What the pen is still drawing is not a problem; a note names it.
+- With `picture: true` it also returns a PNG on a light background, at most 800 pixels on the long side and never blown up (a picture costs about one token for every 750 pixels): the whole board, with `at: NAME` a close-up of that thing and its neighbours, or with `since: "last"` only the parts that changed, by the same rule as above. The app checks it is a PNG and not too large, and after 3 s answers with the list alone and a note. The same picture is never sent twice, and it is never written to disk.
+- With `since: "last"` it also says what changed since the agent's last look, whoever changed it. What counts as seen only moves on when the answer really reaches the agent, so a cancelled call loses nothing.
+- The agent's memory of the call can be cut: Claude Code shortens a long talk, and `/clear` or a resumed session drops it. So `look {}` and `look { picture: true }` always give the whole board. `doodle-with-me hook` also handles Claude Code's `SessionStart` event when its source is `compact`, `clear`, `resume` or `fork`: it tells its app, and the next thing handed over comes with `board_now`, a short list of the whole board, once. As a safety net the list also comes again after 30 changes without one.
 - `look` first waits until everything queued has been drawn, up to 10 s. If the person cuts in meanwhile, it returns what they said instead, as `say` does.
 - The agent looks after a finished diagram or a bigger change, fixes what is wrong, and doesn't talk about the check.
 - Pasted images are sent to the app and saved with the board, so they are still there after a reload.
@@ -95,19 +97,19 @@ A **stroke** is one thing the pen does, with `start_ms` and `end_ms`, in place o
 - `{ act: "move", shape, mark, also }`: the thing goes to where `mark` says, or grows to it. `also` is what changes with it: what is inside, and arrows and rings on it.
 - `{ act: "erase", shape, targets }`
 
-A stroke's `shape` (for a drawing, its mark's) is what `finished` lists. A sentence may have any number of strokes; the limit of six is the tool's.
+A stroke's `shape` (for a drawing, its mark's) is what `finished` lists. A sentence may have any number of strokes; the limit of three is the tool's.
 
 App to page, new or changed:
 
 - `board { shapes }`: the person's shapes as Excalidraw elements, and the agent's things as marks.
-- `look { id, only? }`: make a picture, of the whole board or of only these shapes.
+- `look { id, parts? }`: make a picture of each group of shapes in `parts`, or without it one of the whole board.
 - `image { id, data }`: a pasted image's file as a data URL, sent before the `board` that shows it.
 
 Page to app, new:
 
 - `drawn { changed, removed }`: elements the page itself put or changed on the agent's word, as they really are, including the person's arrows that followed something the agent moved. The app's `problems` are worked out from these.
 - `view { x, y, width, height }`: the part of the board the person can see, clear of the bars, in board coordinates.
-- `picture { id, png }`: a PNG in base64, or empty if none could be made. With the `look`'s `id` it answers it; with `id: null` it is sent after the person changes something.
+- `picture { id, pngs }`: the answer to `look`, a PNG in base64 for each part, or an empty list if they could not be made.
 - `image { id, data }`: the file of an image the person pasted, at most 3 MiB.
 
 `shapes` is still only what the person changed. An arrow that follows a thing the person drags stays the agent's and comes as `drawn`.
