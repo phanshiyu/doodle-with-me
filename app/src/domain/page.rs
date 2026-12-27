@@ -30,6 +30,35 @@ pub(crate) struct Element {
     pub(crate) rest: BTreeMap<String, Json>,
 }
 
+impl Json {
+    /// About how many bytes it takes to keep.
+    fn weight(&self) -> usize {
+        let held = match self {
+            Self::Null | Self::Bool(_) | Self::Int(_) | Self::Float(_) => 0,
+            Self::Text(text) => text.len(),
+            Self::List(list) => list.iter().map(Self::weight).fold(0, usize::saturating_add),
+            Self::Map(map) => weight_of(map),
+        };
+        held.saturating_add(size_of::<Self>())
+    }
+}
+
+fn weight_of(map: &BTreeMap<String, Json>) -> usize {
+    map.iter()
+        .map(|(key, value)| key.len().saturating_add(value.weight()))
+        .fold(0, usize::saturating_add)
+}
+
+impl Element {
+    /// About how many bytes it takes to keep.
+    pub(crate) fn weight(&self) -> usize {
+        self.id
+            .len()
+            .saturating_add(self.kind.len())
+            .saturating_add(weight_of(&self.rest))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Colour {

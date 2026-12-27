@@ -95,3 +95,21 @@ fn a_label_is_found_on_either_hand() {
     assert_eq!(scene.labelled("queue").map(|r| r.x), Some(900));
     assert_eq!(scene.labelled("nothing"), None);
 }
+
+#[test]
+fn a_page_cannot_fill_the_memory() {
+    let mut scene = Scene::default();
+    let big = format!(r#""text":"{}""#, "x".repeat(1 << 20));
+    for n in 0..80 {
+        scene.person(vec![element(&format!("e{n}"), &big)], &[]);
+    }
+    let kept = scene.shapes().len();
+    assert!((60..64).contains(&kept), "{kept}");
+    scene.person(Vec::new(), &["e0".to_owned()]);
+    scene.person(vec![element("after", &big)], &[]);
+    assert_eq!(
+        scene.shapes().len(),
+        kept,
+        "room that is freed is used again"
+    );
+}

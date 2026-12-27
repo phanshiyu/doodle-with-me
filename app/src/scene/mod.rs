@@ -6,6 +6,8 @@ use crate::domain::page::{Boxed, Element, Json, Shape};
 
 /// The most shapes of the person's that are kept.
 const MOST_ELEMENTS: usize = 5_000;
+/// The most room they may take: a board of long freehand lines fits many times over.
+const MOST_WEIGHT: usize = 64 << 20;
 /// The most boxes of the agent's that are kept.
 const MOST_BOXES: usize = 500;
 
@@ -58,6 +60,8 @@ pub(crate) struct Scene {
     boxes: Vec<Drawn>,
     /// The person's shapes, and the agent's that the person has changed.
     elements: BTreeMap<String, Element>,
+    /// The room `elements` take.
+    weight: usize,
 }
 
 impl Scene {
@@ -126,14 +130,30 @@ impl Scene {
     pub(crate) fn person(&mut self, changed: Vec<Element>, removed: &[String]) {
         for element in changed {
             self.boxes.retain(|drawn| drawn.boxed.shape != element.id);
-            if self.elements.len() < MOST_ELEMENTS || self.elements.contains_key(&element.id) {
-                self.elements.insert(element.id.clone(), element);
-            }
+            self.keep(element);
         }
         for id in removed {
             self.boxes.retain(|drawn| drawn.boxed.shape != *id);
-            self.elements.remove(id);
+            self.forget(id);
         }
+    }
+
+    fn forget(&mut self, id: &str) {
+        if let Some(old) = self.elements.remove(id) {
+            self.weight = self.weight.saturating_sub(old.weight());
+        }
+    }
+
+    /// Keeps the person's shape, unless the board is already as large as it may be.
+    fn keep(&mut self, element: Element) {
+        let new = !self.elements.contains_key(&element.id);
+        self.forget(&element.id);
+        let weight = self.weight.saturating_add(element.weight());
+        if weight > MOST_WEIGHT || (new && self.elements.len() >= MOST_ELEMENTS) {
+            return;
+        }
+        self.weight = weight;
+        self.elements.insert(element.id.clone(), element);
     }
 
     /// The pen finished these.
