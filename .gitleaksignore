@@ -1,0 +1,2 @@
+# The example key printed in the WebSocket standard (RFC 6455), used by a test. It opens nothing.
+2fad730b4260410f751ac0eb9059376e05683139:app/tests/call/page.rs:generic-api-key:120
