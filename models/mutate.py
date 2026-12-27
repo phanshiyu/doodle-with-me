@@ -9,12 +9,17 @@ HERE = pathlib.Path(__file__).parent / "turns"
 SPEC, CONFIG = (HERE / "Turns.tla").read_text(), (HERE / "Turns.cfg").read_text()
 SMALL = CONFIG.replace("MaxSentences = 3", "MaxSentences = 2").replace("MaxRemarks = 3", "MaxRemarks = 2")
 CASES = [
-    ("a nod after the agent finished is dropped", '(floor = "ducked" /\\ Live) THEN waiting', 'floor = "ducked" THEN waiting', "NoAnswerIsLost"),
+    ("a nod after the agent finished is dropped", 'final = "none" \\/ Live THEN waiting', 'final = "none" \\/ floor = "ducked" THEN waiting', "NoAnswerIsLost"),
     ("the page plays a sentence that was stopped", "(IF m.n > pageDead THEN Append(line, m.n) ELSE line)", "Append(line, m.n)", "StoppedStaysStopped"),
     ("stop leaves the queue alone", "line' = SelectSeq(line, LAMBDA n : n > m.n)", "line' = line", "StoppedStaysStopped"),
     ("say hands over what a hook is showing", '/\\ agent = "away" /\\ hook = {} /\\ Ready # {}\n  /\\ HandOver(Ready)', '/\\ agent = "away" /\\ waiting # {}\n  /\\ HandOver(waiting)', "NothingToldTwice"),
-    ("say talks over the person", '/\\ (person = "quiet" \\/ floor = "ducked")', "", "NeverTalksOverThem"),
-    ("a nod stops the agent", '(w = "real" \\/', '(w # "none" \\/', "NodNeverStops"),
+    ("say talks over the person", '/\\ (person = "quiet" \\/ floor = "ducked" \\/ Noise)', "", "NeverTalksOverThem"),
+    ("a nod stops the agent", '/\\ (w = "sure" \\/', '/\\ (w \\in {"sure", "nod"} \\/', "NodNeverStops"),
+    ("sound without words stops the agent", '/\\ (w = "sure" \\/', "/\\ (w = \"sure\" \\/ (w = \"none\" /\\ ticks' = Patience) \\/", "SoundNeverStops"),
+    ("unsure words stop at the first reading", '(w \\in Doubt /\\ w = words))\n          THEN', "w \\in Doubt)\n          THEN", "UnsureNeverStopsAlone"),
+    ("sure words over noise do not stop", ' \\/ Live) /\\ (w', ') /\\ (w', "SureWordsStop"),
+    ("the voice stays ducked under noise", "/\\ ticks' = Patience\n               THEN floor' = \"free\" /\\ Post", "/\\ FALSE\n               THEN floor' = \"free\" /\\ Post", "SoundGivesVoiceBack"),
+    ("a remark without words is handed over", 'IF final = "none" \\/ Live THEN waiting', "IF Live THEN waiting", "OnlyWordsAreTold"),
     ("a nod never hands the floor back", 'Post([kind |-> "resume", n |-> sentence])\n     ELSE', "UNCHANGED chan\n     ELSE", "PageAgrees"),
     ("words given to a dying hook are forgotten", "/\\ deaths' = deaths + 1 /\\ hook' = {}\n  /\\ UNCHANGED <<speech,",
      "/\\ deaths' = deaths + 1 /\\ hook' = {} /\\ waiting' = waiting \\ hook\n  /\\ UNCHANGED <<person, ticks, words, remark,", "AllWordsArrive"),

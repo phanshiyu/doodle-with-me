@@ -4,7 +4,10 @@ Interruptions are easy to get wrong, so we wrote the rules down in `turns/Turns.
 
 - your agent hears everything you say, once
 - a stopped sentence never comes back
-- "mm-hm" never stops your agent
+- "mm-hm" never stops your agent, and neither does sound with no words in it
+- words speech isn't sure of don't stop it until two readings in a row agree
+- noise that goes on gives the agent its voice back
+- your agent is only told about remarks that have words
 - your agent never starts talking over you
 - if you say "yeah" just as it finishes, that counts as an answer
 - nothing gets stuck on quiet
@@ -16,8 +19,8 @@ cd models/turns && java -cp tla2tools.jar tlc2.TLC -workers auto Turns.tla
 python3 models/mutate.py java tla2tools.jar
 ```
 
-The first takes about a minute. The second breaks the rules on purpose, one at a time, and complains if TLC doesn't notice.
+The first takes about five minutes. The second breaks the rules on purpose, one at a time, and complains if TLC doesn't notice.
 
-If you change the rules, also run the first one with `-config Full.cfg`. It tries longer conversations and took 50 minutes on a busy Mac mini: 2,229,864 situations, no problems (27 December 2026).
+If you change the rules, also run the first one with `-config Full.cfg`. It tries longer conversations and took 50 minutes on a busy Mac mini: 2,229,864 situations, no problems (27 December 2026). That was before the rules about noise, which have only had the first, shorter check: 390,640 situations, no problems.
 
 It doesn't check timing, what the words mean or how the drawing looks.
