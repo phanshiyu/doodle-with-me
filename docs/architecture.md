@@ -42,7 +42,7 @@ You never have to repeat yourself, and your agent never hears the same thing twi
 ## Staying safe
 
 - The page works on your computer only. Its link works once, and it loads nothing from the internet.
-- Your voice is never saved. Your words are, in `.doodle-with-me/` inside your project, and git ignores that folder.
+- Your voice is never saved. Your words, the board and the notes are, in `.doodle-with-me/` inside your project. The folder has its own `.gitignore` that hides everything in it, so nothing gets committed by accident and we never touch yours.
 - The app writes nowhere else. Your agent writes the plan itself and asks permission the way it always does.
 - Your agent is told which words are yours and which text was just sitting on the board, so a pasted note can't boss it around.
 - Speech models come from fixed addresses, and we check every file before using it.
