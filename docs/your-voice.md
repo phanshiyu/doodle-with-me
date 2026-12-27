@@ -29,3 +29,12 @@ What it learns is kept in memory and forgotten when the call ends. It's never sa
 ## Proof
 
 Count on clips with two people, a television and the agent's own voice, before and after: strangers let through, and the person's own words lost, by length. Your own words lost must stay under 1 in 100 for anything longer than a second.
+
+## What we learned from Hex
+
+[Hex](https://github.com/anomalyco/hex) is an open source dictation app that hears people well. We read its code (MIT) in December 2026.
+
+- **You hold a key while you speak.** That is most of why it copes with noise: it never listens to an empty room. So we add **Hold to talk** to the call bar, for noisy places: hold the button, or the space bar when you aren't typing on the board. Letting go also means you've finished, so your agent answers sooner. The open line stays the normal way.
+- **It checks for speech before it asks for words**, because speech models make things up when they hear noise. It asks for at least 160 ms of speech, which still keeps a short "OK".
+- **It uses a stronger speech model.** For English it recommends Parakeet Unified English. We'll measure a Parakeet model against SenseVoice on our own clips: wrong words, words made up from noise, time and memory. It only becomes the default if it wins and fits in 8 GB next to everything else.
+- **It tells meeting speakers apart with 3D-Speaker CAM++**, a 28 MB model under Apache 2.0. By its own notes it takes about 12 ms for two seconds of sound, and 1.5 seconds of clear speech is enough to start with. It keeps voices in memory only, as we will. That's the model we'll try first.
