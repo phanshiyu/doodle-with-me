@@ -112,6 +112,7 @@ export async function startFakeApp({ port = 0 } = {}) {
   const sounds = [];
   /** @type {import("node:stream").Duplex | undefined} */
   let socket;
+  let deaf = false;
 
   const server = createServer((request, response) => {
     const path = new URL(request.url ?? "/", "http://localhost").pathname;
@@ -140,7 +141,7 @@ export async function startFakeApp({ port = 0 } = {}) {
     duplex.on(
       "data",
       reader((opcode, payload) => {
-        if (opcode === 1) messages.push(asMessage(JSON.parse(payload.toString("utf8"))));
+        if (opcode === 1 && !deaf) messages.push(asMessage(JSON.parse(payload.toString("utf8"))));
         else if (opcode === 2) sounds.push({ bytes: payload.length, kind: payload.readUInt8(0), at: performance.now() });
         else if (opcode === 8) duplex.end(frame(8, payload));
       }),
@@ -179,6 +180,10 @@ export async function startFakeApp({ port = 0 } = {}) {
     sounds,
     send,
     voice,
+    /** While deaf, what the page sends is lost, as into a dying socket. */
+    deafen: (/** @type {boolean} */ on) => {
+      deaf = on;
+    },
     /** Cuts the line, as a dying app would. */
     drop: () => {
       socket?.destroy();
