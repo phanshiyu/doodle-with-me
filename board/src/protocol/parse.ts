@@ -1,0 +1,152 @@
+import { MAX_RATE, MIN_RATE } from "./binary";
+import type { Box, Stroke, ToApp, ToPage, WireElement, Word } from "./messages";
+
+type Fields = Readonly<Record<string, unknown>>;
+type Read<T> = (value: unknown) => T;
+
+class Invalid extends Error {}
+
+const fail = (what: string): never => {
+  throw new Invalid(what);
+};
+
+const isFields = (value: unknown): value is Fields =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const fields: Read<Fields> = (value) => (isFields(value) ? value : fail("object"));
+const text: Read<string> = (value) => (typeof value === "string" ? value : fail("string"));
+const flag: Read<boolean> = (value) => (typeof value === "boolean" ? value : fail("boolean"));
+const number: Read<number> = (value) =>
+  typeof value === "number" && Number.isFinite(value) ? value : fail("number");
+const count: Read<number> = (value) => {
+  const n = number(value);
+  return Number.isSafeInteger(n) && n >= 0 ? n : fail("count");
+};
+const size: Read<number> = (value) => {
+  const n = number(value);
+  return n >= 0 ? n : fail("size");
+};
+const rate: Read<number> = (value) => {
+  const n = count(value);
+  return n >= MIN_RATE && n <= MAX_RATE ? n : fail("rate");
+};
+const list =
+  <T>(read: Read<T>): Read<T[]> =>
+  (value) =>
+    Array.isArray(value) ? value.map((item: unknown) => read(item)) : fail("list");
+const oneOf =
+  <T extends string>(...allowed: readonly T[]): Read<T> =>
+  (value) =>
+    allowed.find((item) => item === value) ?? fail("choice");
+
+const word: Read<Word> = (value) => {
+  const f = fields(value);
+  return { text: text(f["text"]), start_ms: size(f["start_ms"]), end_ms: size(f["end_ms"]) };
+};
+
+const box: Read<Box> = (value) => {
+  const f = fields(value);
+  return {
+    shape: text(f["shape"]),
+    kind: oneOf("box")(f["kind"]),
+    x: number(f["x"]),
+    y: number(f["y"]),
+    width: size(f["width"]),
+    height: size(f["height"]),
+    label: text(f["label"]),
+    colour: oneOf("blue", "green", "yellow", "red", "plain")(f["colour"]),
+  };
+};
+
+const stroke: Read<Stroke> = (value) => {
+  const f = fields(value);
+  return { ...box(value), start_ms: size(f["start_ms"]), end_ms: size(f["end_ms"]) };
+};
+
+const element: Read<WireElement> = (value) => {
+  const f = fields(value);
+  return { ...f, id: text(f["id"]), type: text(f["type"]), version: count(f["version"]) };
+};
+
+const shape: Read<WireElement | Box> = (value) =>
+  "kind" in fields(value) ? box(value) : element(value);
+
+const toPage: Read<ToPage> = (value) => {
+  const f = fields(value);
+  const type = oneOf<ToPage["type"]>(
+    "board",
+    "call",
+    "say",
+    "say_done",
+    "duck",
+    "resume",
+    "stop",
+    "caption",
+  )(f["type"]);
+  switch (type) {
+    case "board":
+      return { type, shapes: list(shape)(f["shapes"]) };
+    case "call":
+      return { type, state: oneOf("waiting", "open", "ended")(f["state"]) };
+    case "say":
+      return {
+        type,
+        sentence: count(f["sentence"]),
+        rate: rate(f["rate"]),
+        words: list(word)(f["words"]),
+        length_ms: size(f["length_ms"]),
+        strokes: list(stroke)(f["strokes"]),
+      };
+    case "say_done":
+    case "duck":
+    case "resume":
+    case "stop":
+      return { type, sentence: count(f["sentence"]) };
+    case "caption":
+      return { type, who: oneOf("you", "agent")(f["who"]), text: text(f["text"]) };
+  }
+};
+
+const toApp: Read<ToApp> = (value) => {
+  const f = fields(value);
+  const type = oneOf<ToApp["type"]>(
+    "join",
+    "mute",
+    "hang_up",
+    "progress",
+    "played",
+    "stopped",
+    "shapes",
+  )(f["type"]);
+  switch (type) {
+    case "join":
+    case "hang_up":
+      return { type };
+    case "mute":
+      return { type, on: flag(f["on"]) };
+    case "progress":
+    case "stopped":
+      return {
+        type,
+        sentence: count(f["sentence"]),
+        played_ms: size(f["played_ms"]),
+        finished: list(text)(f["finished"]),
+      };
+    case "played":
+      return { type, sentence: count(f["sentence"]) };
+    case "shapes":
+      return { type, changed: list(element)(f["changed"]), removed: list(text)(f["removed"]) };
+  }
+};
+
+const attempt = <T>(read: Read<T>, value: unknown): T | undefined => {
+  try {
+    return read(value);
+  } catch (error) {
+    if (error instanceof Invalid) return undefined;
+    throw error;
+  }
+};
+
+/** The message in `value`, or undefined if it isn't one. */
+export const parseToPage = (value: unknown): ToPage | undefined => attempt(toPage, value);
+export const parseToApp = (value: unknown): ToApp | undefined => attempt(toApp, value);

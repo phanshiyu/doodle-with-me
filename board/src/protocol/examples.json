@@ -1,0 +1,43 @@
+{
+  "to_page": [
+    {
+      "type": "board",
+      "shapes": [
+        { "shape": "s1", "kind": "box", "x": 120, "y": 200, "width": 190, "height": 92, "label": "API", "colour": "blue" },
+        { "id": "p1", "type": "ellipse", "version": 3, "x": 400, "y": 200, "width": 120, "height": 80 }
+      ]
+    },
+    { "type": "call", "state": "open" },
+    {
+      "type": "say",
+      "sentence": 7,
+      "rate": 24000,
+      "words": [
+        { "text": "The", "start_ms": 180, "end_ms": 290 },
+        { "text": "queue", "start_ms": 290, "end_ms": 620 }
+      ],
+      "length_ms": 1900,
+      "strokes": [
+        { "shape": "s2", "kind": "box", "x": 520, "y": 200, "width": 190, "height": 92, "label": "Queue", "colour": "yellow", "start_ms": 290, "end_ms": 1500 }
+      ]
+    },
+    { "type": "say_done", "sentence": 7 },
+    { "type": "duck", "sentence": 7 },
+    { "type": "resume", "sentence": 7 },
+    { "type": "stop", "sentence": 7 },
+    { "type": "caption", "who": "you", "text": "Put a queue there." }
+  ],
+  "to_app": [
+    { "type": "join" },
+    { "type": "mute", "on": true },
+    { "type": "hang_up" },
+    { "type": "progress", "sentence": 7, "played_ms": 800, "finished": [] },
+    { "type": "played", "sentence": 7 },
+    { "type": "stopped", "sentence": 7, "played_ms": 900, "finished": ["s2"] },
+    {
+      "type": "shapes",
+      "changed": [{ "id": "p1", "type": "ellipse", "version": 4, "x": 420, "y": 200, "width": 120, "height": 80 }],
+      "removed": ["s1"]
+    }
+  ]
+}
