@@ -648,6 +648,7 @@ pub(super) async fn ask(session: &Handle, call: u64, asked: Asked) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::talk::{Look, Seen};
 
     #[test]
     fn only_a_path_may_be_over_something() {
@@ -658,6 +659,25 @@ mod tests {
         };
         assert!(matches!(over("box"), Err(Misuse::Over)));
         assert!(over("path").is_ok());
+    }
+
+    #[test]
+    fn a_long_list_says_how_many_it_left_out() {
+        let thing = Seen {
+            name: "a".to_owned(),
+            kind: "box",
+            by_them: false,
+            at: "middle",
+            board_text: None,
+            connects: None,
+            around: Vec::new(),
+        };
+        let look = Look {
+            things: vec![thing; MOST_LISTED + 3],
+            ..Look::default()
+        };
+        let told = looked(Looked::Saw(look)).to_string();
+        assert!(told.contains("and 3 more"), "{told}");
     }
 
     #[test]

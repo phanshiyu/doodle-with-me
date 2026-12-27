@@ -779,3 +779,13 @@ fn an_arrow_inside_a_hand_drawn_outline_is_still_said() {
     let (lines, _) = told(vec![pen("o", &around), pen("a", &arrow)]);
     assert!(lines.iter().any(|l| l.contains("arrow")), "{lines:?}");
 }
+
+#[test]
+fn a_look_in_the_middle_names_the_moves_and_erasures_still_to_come() {
+    let (mut scene, api, _) = tidy();
+    let mut moved = api;
+    moved.y = 600;
+    scene.change("m1".to_owned(), 2, moved, Vec::new());
+    scene.erase("e1".to_owned(), 2, vec!["s2".to_owned()]);
+    assert_eq!(scene.undrawn(), ["the move of API", "erasing Queue"]);
+}
