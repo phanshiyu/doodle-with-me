@@ -22,7 +22,7 @@ store.subscribe(dress);
 dress();
 
 link.on("status", (line) => {
-  store.set({ line });
+  store.set(line === "moved" ? { line, call: "ended" } : { line });
   // The app may have been restarted or the tab forgotten: say again that somebody is here.
   if (line === "open" && store.get().joined) {
     link.send({ type: "join" });

@@ -1,6 +1,10 @@
 import { decodeVoice, encodeMicrophone, parseToPage, type ToApp, type ToPage, type Voice } from "../protocol";
 
-export type Status = "connecting" | "open" | "lost";
+/** `moved`: another tab has the call now, so this one stops dialling. */
+export type Status = "connecting" | "open" | "lost" | "moved";
+
+/** The close code the app uses for that. */
+const MOVED = 4001;
 
 interface Events {
   message: ToPage;
@@ -43,9 +47,14 @@ export class Link {
     socket.addEventListener("message", (event: MessageEvent<unknown>) => {
       this.#receive(event.data);
     });
-    socket.addEventListener("close", () => {
+    socket.addEventListener("close", (event) => {
       this.#socket = undefined;
       if (this.#closed) return;
+      if (event.code === MOVED) {
+        this.#closed = true;
+        this.#emit("status", "moved");
+        return;
+      }
       this.#emit("status", "lost");
       this.#retry = setTimeout(() => {
         this.connect();

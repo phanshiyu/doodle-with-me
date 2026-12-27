@@ -403,3 +403,16 @@ onCall("on a phone, Hang up stays on screen whatever the bar says", async (page,
   // Redialling a closed door is noisy, as it should be.
   problems.length = 0;
 });
+
+onCall("a tab that lost the call to another tab stops, and doesn't redial", async (page, app) => {
+  await waitFor(app, "join");
+  app.hangUp(4001);
+  await expect(page.getByText("The call moved to another tab.")).toBeVisible();
+  // The first redial would come after half a second.
+  await page.waitForTimeout(1500);
+  expect(received(app, "join")).toHaveLength(1);
+  const live = await page.evaluate(() =>
+    window.streams.some((stream) => stream.getTracks().some((track) => track.readyState === "live")),
+  );
+  expect(live).toBe(false);
+});

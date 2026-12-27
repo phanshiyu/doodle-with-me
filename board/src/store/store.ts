@@ -7,7 +7,7 @@ export interface Caption {
 }
 
 export interface State {
-  line: "connecting" | "open" | "lost";
+  line: "connecting" | "open" | "lost" | "moved";
   call: CallState;
   joined: boolean;
   microphone: "off" | "asking" | "on" | "refused" | "missing" | "failed" | "lost";

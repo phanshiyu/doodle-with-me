@@ -70,7 +70,11 @@ export function CallBar({ link, microphone, player, store }: Props) {
         <div className="call" role="group" aria-label="Call" hidden={asking}>
           <span className={`dot ${state.line === "open" && !ended ? "on" : ""}`} aria-hidden="true" />
           {ended ? (
-            <span role="status">That&apos;s a wrap. You can close this tab.</span>
+            <span role="status">
+              {state.line === "moved"
+                ? "The call moved to another tab. You can close this one."
+                : "That's a wrap. You can close this tab."}
+            </span>
           ) : (
             <Live state={state} onJoin={join} onReconnect={reconnect} onMute={mute} onHangUp={hangUp} />
           )}

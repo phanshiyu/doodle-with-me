@@ -113,6 +113,7 @@ export async function startFakeApp({ port = 0 } = {}) {
   /** @type {import("node:stream").Duplex | undefined} */
   let socket;
   let deaf = false;
+  let closing = false;
 
   const server = createServer((request, response) => {
     const path = new URL(request.url ?? "/", "http://localhost").pathname;
@@ -138,12 +139,14 @@ export async function startFakeApp({ port = 0 } = {}) {
         `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
     );
     socket = duplex;
+    closing = false;
     duplex.on(
       "data",
       reader((opcode, payload) => {
         if (opcode === 1 && !deaf) messages.push(asMessage(JSON.parse(payload.toString("utf8"))));
         else if (opcode === 2) sounds.push({ bytes: payload.length, kind: payload.readUInt8(0), at: performance.now() });
-        else if (opcode === 8) duplex.end(frame(8, payload));
+        // A close is answered once, and not at all when we began it.
+        else if (opcode === 8) duplex.end(closing ? undefined : frame(8, payload));
       }),
     );
     duplex.on("error", () => duplex.destroy());
@@ -183,6 +186,13 @@ export async function startFakeApp({ port = 0 } = {}) {
     /** While deaf, what the page sends is lost, as into a dying socket. */
     deafen: (/** @type {boolean} */ on) => {
       deaf = on;
+    },
+    /** Closes the line with a code of the app's own. */
+    hangUp: (/** @type {number} */ code) => {
+      closing = true;
+      const payload = Buffer.alloc(2);
+      payload.writeUInt16BE(code, 0);
+      socket?.write(frame(8, payload));
     },
     /** Cuts the line, as a dying app would. */
     drop: () => {
