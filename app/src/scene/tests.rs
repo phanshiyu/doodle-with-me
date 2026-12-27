@@ -554,11 +554,17 @@ fn telling_and_looking_at_forty_things_are_quick_and_small() {
     assert_eq!(things.len(), 40, "{problems:?}");
     assert_eq!(told.lines.len(), 1);
     let note = format!(
-        "tell: {telling:?}, {} characters; look at 40 things: {looking:?}",
-        told.lines.concat().len()
+        "tell: {telling:?}, {} characters; look at 40 things: {looking:?}, {} characters",
+        told.lines.concat().len(),
+        things.iter().map(|t| t.line().len()).sum::<usize>()
     );
     assert!(std::io::Write::write_all(&mut std::io::stderr(), note.as_bytes()).is_ok());
     assert!(told.lines.concat().len() < 120, "{:?}", told.lines);
+    // One short line a thing: about 2,000 characters, or 500 tokens, at the most.
+    assert!(
+        things.iter().map(|t| t.line().len()).sum::<usize>() < 2_000,
+        "{note}"
+    );
     assert!(
         telling.as_millis() < 100 && looking.as_millis() < 500,
         "{note}"
