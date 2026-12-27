@@ -5,7 +5,7 @@ Three contracts hold the design, and `driftwall lint` checks the code against th
 ## Processes
 
 - **App.** The coding agent starts it as its MCP server, over stdio. It stays idle until the agent calls `start`, which opens the page and the speech process. When the agent's session closes the pipe, the app shuts everything down.
-- **Speech.** Holds the speech models. The app talks to it over a pipe and restarts it if it dies. The call and the board carry on meanwhile, with a note on screen.
+- **Speech.** Holds the speech models. Each one is picked by name and can be swapped without touching the app or the board. The app talks to it over a pipe and restarts it if it dies. The call and the board carry on meanwhile, with a note on screen.
 - **Hook.** Runs for a moment before each of the agent's tool calls, asks the app whether the person has said something, and exits. If there's no whiteboard open, it does nothing. It never blocks `listen` or `end`.
 
 ## Starting a call

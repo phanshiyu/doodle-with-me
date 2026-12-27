@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Breaks one guard of the turn-taking model at a time. The checker must object to every one.
+
+usage: mutate.py JAVA TLA2TOOLS_JAR
+"""
+import pathlib, subprocess, sys, tempfile
+
+HERE = pathlib.Path(__file__).parent / "turns"
+SPEC, CONFIG = (HERE / "Turns.tla").read_text(), (HERE / "Turns.cfg").read_text()
+SMALL = CONFIG.replace("MaxSentences = 3", "MaxSentences = 2").replace("MaxRemarks = 3", "MaxRemarks = 2")
+CASES = [
+    ("a nod after the agent finished is dropped", '(floor = "ducked" /\\ Live) THEN waiting', 'floor = "ducked" THEN waiting', "NoAnswerIsLost"),
+    ("the page plays a sentence that was stopped", "(IF m.n > pageDead THEN Append(line, m.n) ELSE line)", "Append(line, m.n)", "StoppedStaysStopped"),
+    ("stop leaves the queue alone", "line' = SelectSeq(line, LAMBDA n : n > m.n)", "line' = line", "StoppedStaysStopped"),
+    ("say hands over what a hook is showing", '/\\ agent = "away" /\\ hook = {} /\\ Ready # {}\n  /\\ HandOver(Ready)', '/\\ agent = "away" /\\ waiting # {}\n  /\\ HandOver(waiting)', "NothingToldTwice"),
+    ("say talks over the person", '/\\ (person = "quiet" \\/ floor = "ducked")', "", "NeverTalksOverThem"),
+    ("a nod stops the agent", '(w = "real" \\/', '(w # "none" \\/', "NodNeverStops"),
+    ("a nod never hands the floor back", 'Post([kind |-> "resume", n |-> sentence])\n     ELSE', "UNCHANGED chan\n     ELSE", "PageAgrees"),
+    ("words given to a dying hook are forgotten", "/\\ deaths' = deaths + 1 /\\ hook' = {}\n  /\\ UNCHANGED <<speech,",
+     "/\\ deaths' = deaths + 1 /\\ hook' = {} /\\ waiting' = waiting \\ hook\n  /\\ UNCHANGED <<person, ticks, words, remark,", "AllWordsArrive"),
+]
+java, jar = sys.argv[1:]
+bad = 0
+for name, old, new, rule in CASES:
+    if SPEC.count(old) != 1:
+        raise SystemExit(f"{name}: the guard is no longer in the model")
+    with tempfile.TemporaryDirectory() as folder:
+        d = pathlib.Path(folder)
+        (d / "Turns.tla").write_text(SPEC.replace(old, new))
+        head = SMALL.split("INVARIANTS")[0]
+        section = "PROPERTIES" if rule in CONFIG.split("PROPERTIES")[1] else "INVARIANTS"
+        (d / "Turns.cfg").write_text(f"{head}{section}\n  {rule}\nCHECK_DEADLOCK FALSE\n")
+        run = subprocess.run([java, "-Xmx1g", "-XX:+UseParallelGC", "-cp", jar, "tlc2.TLC", "-workers", "4", "Turns.tla"],
+                             cwd=d, capture_output=True, text=True, timeout=900)
+    caught = f"Invariant {rule} is violated" in run.stdout or "Temporal properties were violated" in run.stdout
+    bad += not caught
+    print("caught" if caught else "MISSED", "-", name, f"({rule})", "" if caught else run.stdout[-400:])
+sys.exit(bool(bad))

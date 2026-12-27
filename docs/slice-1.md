@@ -24,7 +24,7 @@ Each frame is `kind: u8`, `length: u32` little endian, then the payload. A paylo
 |---|---|---|
 | 0 | both | one JSON message, tagged by `type` in snake_case |
 | 1 | app to speech | microphone sound: 16-bit little endian mono at 16 kHz |
-| 2 | speech to app | voice: `sentence: u64` little endian, then 16-bit little endian mono at 24 kHz |
+| 2 | speech to app | voice: `sentence: u64` little endian, then 16-bit little endian mono at the rate its `voice` message gave |
 
 Times called `at_ms` count microphone sound received since the connection opened, so no two clocks have to agree.
 
@@ -36,13 +36,25 @@ App to speech:
 
 Speech to app:
 
-- `ready {}`: models are loaded.
+- `ready { ears, words, voice }`: models are loaded, with the name of each.
 - `talking { at_ms }`: somebody started to talk. Sent within 150 ms of their first sound.
 - `quiet { at_ms }`: 200 ms without speech. `at_ms` is where the speech ended.
 - `heard { from_ms, until_ms, text, sure, settled }`: the words since the last `taken`. After each `quiet` one comes with `settled: true`. While somebody keeps talking, one with `settled: false` comes about every 300 ms.
-- `voice { sentence, words: [{ text, start_ms, end_ms }], length_ms }`: comes before the first sound of the sentence. The times are estimates.
+- `voice { sentence, rate, words: [{ text, start_ms, end_ms }], length_ms }`: comes before the first sound of the sentence. `rate` is samples per second and depends on the voice model. The times may be estimates.
 - `voice_done { sentence }`, `cancelled { sentence }`
 - `failed { what, sentence? }`: `what` is a fixed code, never text from the call.
+
+## Swapping models
+
+Hearing speech start and stop (`ears`), sound to text (`words`) and text to sound (`voice`) are three slots. Each slot has one small interface, and every model is an adapter behind it, in its own file. Nothing outside the adapter knows the model's sample rate, file names or quirks.
+
+- `speech/models.json` lists the models: name, slot, adapter, files with their SHA-256, licence, and settings such as the voice's name. A second voice for the same adapter is a new entry and needs no code.
+- `doodle-speech --ears NAME --words NAME --voice NAME` picks them. The defaults are in `models.json`.
+- An adapter may run the model itself or talk to another program that does.
+- Every adapter passes the same tests for its slot: it cancels in time, says what it can't do, and never sends sound after a cancel.
+- An unknown name, a missing file or a wrong hash stops the start with a message that names the model. It never falls back to another model in silence.
+
+The model that does the thinking is whichever one your agent runs, so there's nothing to swap here.
 
 ## App and board page
 
@@ -52,9 +64,11 @@ App to page:
 
 - `board { shapes }`: what is on the board. Sent on connecting.
 - `call { state }`: `waiting`, `open` or `ended`.
-- `say { sentence, words, length_ms, strokes }`: a sentence is about to play. Its sound follows.
+- `say { sentence, rate, words, length_ms, strokes }`: a sentence is about to play. Its sound follows.
 - `say_done { sentence }`: all its sound has been sent.
-- `duck { sentence }`, `resume { sentence }`: drop the voice to a fifth and pause the pen, or carry on.
+
+  Sentences line up in the page. It never holds back a later message, such as `resume` or `stop`, because one is still playing.
+- `duck { sentence }`, `resume { sentence }`: drop the voice to a fifth and pause the pen, or carry on. They apply to everything the page plays from then on, not only to that sentence. The voice goes on quietly while ducked, so a sentence can end, and the pen catches up on `resume`.
 - `stop { sentence }`: stop this sentence and drop everything belonging to it or an earlier one, including what arrives later.
 - `caption { who, text }`: `who` is `you` or `agent`.
 
@@ -79,12 +93,14 @@ Page to app:
 
 ## The rules for turns
 
+[A formal model](../models/turns/Turns.tla) checks these.
+
 1. The person has finished after 600 ms of quiet. If the words end in a way that nobody ends a sentence ("and", "but", "the"), it's 1.6 s.
 2. While the agent is talking, `talking` ducks at once.
-3. A `heard` with only listening noises ("mm-hm", "yeah", "right", "okay", "I see") or no words, followed by quiet, resumes. Any other words stop. "Stop", "wait", "hold on", "no" and "hello" stop at the first `heard`.
+3. A `heard` with only listening noises ("mm-hm", "yeah", "right", "okay", "I see") or no words, followed by quiet, resumes and is dropped. If the agent's last sentence ended before that quiet, a nod is an answer and is kept. Any other words stop. "Stop", "wait", "hold on", "no" and "hello" stop at the first `heard`.
 4. After 700 ms of steady speech with no words yet, stop anyway.
 5. After a stop, queued sentences are dropped, and `listen` waits for the person to finish.
-6. What the person said is given to the agent exactly once.
+6. What the person said is given to the agent exactly once. A hook is shown the words, prints them, and then acknowledges; until then nothing else hands them over.
 7. Nothing from a stopped sentence is ever played or drawn afterwards.
 
 ## The page
