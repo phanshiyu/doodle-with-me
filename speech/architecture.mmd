@@ -6,7 +6,7 @@ flowchart TB
     main["main: arguments, and stops when the app goes away"]
   end
   subgraph serve["2 Serving"]
-    server["server: takes requests from the app over a pipe and drops cancelled ones"]
+    server["server: takes requests from the app over a socket and drops cancelled ones"]
   end
   subgraph engines["3 Engines, each on its own thread"]
     ears["ears: hears within a moment that somebody started or stopped talking"]
@@ -24,15 +24,12 @@ flowchart TB
   main --> words
   main --> voice
   main --> models
-  main -.-> protocol
   server --> ears
   server --> words
   server --> voice
   server --> protocol
   ears --> sound
-  ears -.-> protocol
   words --> sound
-  words -.-> protocol
   voice --> sound
   voice --> protocol
 

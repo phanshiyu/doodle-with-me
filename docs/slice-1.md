@@ -16,7 +16,7 @@ The app logs when each step happens, never what was said.
 
 ## App and speech process
 
-The app listens on a Unix socket in a new folder only the user can open, starts `doodle-speech <socket path>`, and the child connects. Messages never go over stdout, because the speech libraries like to print there.
+The app listens on a Unix socket in a new folder only the user can open, starts `doodle-speech <socket path> --models <folder>`, and the child connects. Messages never go over stdout, because the speech libraries like to print there.
 
 Each frame is `kind: u8`, `length: u32` little endian, then the payload. A payload over 1 MiB ends the connection.
 
@@ -39,10 +39,14 @@ Speech to app:
 - `ready { ears, words, voice }`: models are loaded, with the name of each.
 - `talking { at_ms }`: somebody started to talk. Sent within 150 ms of their first sound.
 - `quiet { at_ms }`: 200 ms without speech. `at_ms` is where the speech ended.
-- `heard { from_ms, until_ms, text, sure, settled }`: the words since the last `taken`. After each `quiet` one comes with `settled: true`. While somebody keeps talking, one with `settled: false` comes about every 300 ms.
-- `voice { sentence, rate, words: [{ text, start_ms, end_ms }], length_ms }`: comes before the first sound of the sentence. `rate` is samples per second and depends on the voice model. The times may be estimates.
+- `heard { from_ms, until_ms, text, sure, settled }`: the words since the last `taken`. After each `quiet` one comes with `settled: true`. While somebody keeps talking, one with `settled: false` comes about every 300 ms. One of those can still arrive just after a `quiet`; the settled one always follows. `sure` is true or false.
+- `voice { sentence, rate, words: [{ text, start_ms, end_ms }], length_ms }`: comes before the first sound of the sentence. `rate` is samples per second and depends on the voice model. The times and `length_ms` may be estimates.
 - `voice_done { sentence }`, `cancelled { sentence }`
-- `failed { what, sentence? }`: `what` is a fixed code, never text from the call.
+- `failed { what, sentence? }`: `what` is a fixed code, never text from the call: `models`, `recognition`, `synthesis`, `phonemes`, `too_long` or `bad_message`.
+
+Speech keeps only the last 30 seconds that weren't `taken`. So the app takes each settled `heard`, keeps the words itself and adds the next ones to them until the person has finished. A long story then loses nothing.
+
+If the speech process dies, the app starts it again and says the unfinished sentences are stopped. After three deaths in a minute it gives up, and the agent's tools say why.
 
 ## Swapping models
 
@@ -92,6 +96,27 @@ Page to app:
 - `end {}`
 
 `heard_of_you` is the part of the agent's last sentences that was really played, in words.
+
+## Starting it, and staying private
+
+- The agent starts `doodle-with-me` as an MCP server over stdin and stdout. Only MCP messages go to stdout; the log goes to stderr.
+- Nothing else starts until the agent calls `start`: no page, no speech process, no files.
+- The page is on 127.0.0.1, on a port the computer picks. The link has a random code that works once and is swapped for a cookie. Every request needs the cookie, the right `Host`, and for the WebSocket the right `Origin`. A second tab replaces the first.
+- The page may load nothing from elsewhere (`Content-Security-Policy`).
+- `end`, a hang up, or the agent quitting stops the speech process, the page and the microphone. Nothing is left running.
+- What was said goes to the agent marked as the person's words. Text that was on the board is marked as board text, never as something they said.
+
+## The hook
+
+`doodle-with-me hook` runs before each of the agent's tool calls, except for our own tools. It finds the app of its own session and asks whether the person said something. If not, or if there's no call, it prints nothing and the tool runs. It takes 50 ms at most, and any fault of its own lets the tool run.
+
+If the person did say something, the tool call is held back and the agent gets the words instead. It can run the tool again if it still wants to.
+
+Two sessions open at once must never hear each other's words. If the hook can't tell which app is its own, it stays quiet; `listen` hands the words over later.
+
+## What's saved
+
+Each call gets a folder in `.doodle-with-me/` in the project: `board.json` and `words.jsonl`, written as things happen. `.doodle-with-me/.gitignore` holds `*`. We never touch the project's own `.gitignore`, and never save sound. If the folder can't be written, the call goes on and `start` says so.
 
 ## The rules for turns
 
