@@ -1,0 +1,1 @@
+node_modules/.bin/esbuild film.jsx --bundle --format=esm --splitting --outdir=dist --jsx=automatic --define:process.env.NODE_ENV='"production"' --define:process.env.IS_PREACT='"false"' --loader:.woff2=file --external:/fonts/* --conditions=production --log-level=warning

@@ -1,0 +1,97 @@
+%% doodle-with-me, the local app (Rust). The agent starts it as its MCP server, and it serves the board page.
+%% Arrows are the only allowed dependencies. Dotted means planned: it turns solid when the code lands.
+%% The app layer reaches the outside only through the ports in `domain`, and gets the time as data,
+%% so it runs in tests with no model, page, agent or real clock.
+flowchart TB
+  subgraph entry["1 Entry"]
+    main["main: arguments, wiring and shutdown"]
+  end
+  subgraph edge["2 Edge: who talks to us"]
+    agent["agent: the MCP tools start, listen, say, draw, point, look, note and end"]
+    cut-in["cut-in: tells the agent's hook what was said while the agent was busy"]
+    page["page: serves the board page and its socket, on this computer only"]
+  end
+  subgraph alone["2 Edge: commands that run by themselves"]
+    hook["hook: the command the agent runs before each tool call; asks cut-in and exits"]
+    setup["setup: adds the skill, the MCP server and the hook, and has the models fetched"]
+  end
+  subgraph app["3 App: the call"]
+    session["session: one call from hello to plan; keeps voice, pen and board in step"]
+    turns["turns: whose turn it is, and what the agent has already been told; a pure state machine"]
+    pen["pen: turns 'a box called Queue, right of API' into strokes with places and times"]
+    notes["notes: decided, rejected and open"]
+  end
+  subgraph state["4 Board"]
+    scene["scene: what is on the board, who drew it, and what 'this' points at"]
+  end
+  subgraph infra["5 Outside world"]
+    speech["speech: starts the speech process, talks to it and restarts it"]
+    files["files: keeps the session in .doodle-with-me as it happens"]
+  end
+  subgraph core["6 Core"]
+    domain["domain: shared types and the ports the app layer calls"]
+  end
+
+  main -.-> agent
+  main -.-> cut-in
+  main -.-> page
+  main -.-> hook
+  main -.-> setup
+  main -.-> session
+  main -.-> speech
+  main -.-> files
+  main -.-> domain
+  agent -.-> session
+  agent -.-> domain
+  cut-in -.-> session
+  cut-in -.-> domain
+  page -.-> session
+  page -.-> domain
+  hook -.-> domain
+  setup -.-> speech
+  setup -.-> domain
+  session -.-> turns
+  session -.-> pen
+  session -.-> notes
+  session -.-> scene
+  session -.-> domain
+  turns -.-> domain
+  pen -.-> scene
+  pen -.-> domain
+  notes -.-> domain
+  scene -.-> domain
+  speech -.-> domain
+  files -.-> domain
+
+  %% order: entry > edge > app > state > infra > core
+  %% order: entry > alone > infra > core
+  %% no-cycles
+  %% tests: isolated
+  %% map main: src/main.rs
+  %% map agent: src/edge/agent/
+  %% map cut-in: src/edge/cut_in/
+  %% map page: src/edge/page/
+  %% map hook: src/alone/hook/
+  %% map setup: src/alone/setup/
+  %% map session: src/app/session/
+  %% map turns: src/app/turns/
+  %% map pen: src/app/pen/
+  %% map notes: src/app/notes/
+  %% map scene: src/scene/
+  %% map speech: src/infra/speech/
+  %% map files: src/infra/files/
+  %% map domain: src/domain/
+  %% packages main: tokio, tracing, tracing_subscriber, thiserror
+  %% packages agent: tokio, serde, serde_json, thiserror, tracing
+  %% packages cut-in: tokio, serde, serde_json, thiserror, tracing
+  %% packages page: tokio, axum, include_dir, serde, serde_json, getrandom, subtle, thiserror, tracing
+  %% packages hook: serde, serde_json, thiserror
+  %% packages setup: serde, serde_json, thiserror
+  %% packages session: tokio, thiserror, tracing
+  %% packages turns:
+  %% packages pen:
+  %% packages notes:
+  %% packages scene:
+  %% packages speech: tokio, doodle_speech_protocol, thiserror, tracing
+  %% packages files: tokio, serde, serde_json, thiserror, tracing
+  %% packages domain: serde, thiserror, ts_rs

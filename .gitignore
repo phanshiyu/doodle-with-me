@@ -1,0 +1,13 @@
+/target/
+node_modules/
+dist/
+.DS_Store
+
+# made by the film and the latency tests
+timeline.json
+mix.wav
+stills/
+docs/concept/latency/log-*
+docs/concept/latency/result-*
+docs/concept/latency/flag-*
+docs/concept/latency/hook.sh

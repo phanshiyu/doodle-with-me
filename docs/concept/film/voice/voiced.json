@@ -1,0 +1,517 @@
+{
+ "p4": {
+  "id": "p4",
+  "who": "you",
+  "text": "Mm-hm.",
+  "seconds": 0.893,
+  "sentences": [
+   {
+    "words": 1,
+    "start": 0.03,
+    "end": 0.843,
+    "times": [
+     0.03
+    ]
+   }
+  ]
+ },
+ "p7": {
+  "id": "p7",
+  "who": "you",
+  "text": "Yeah, go for it.",
+  "seconds": 1.8,
+  "sentences": [
+   {
+    "words": 4,
+    "start": 0.03,
+    "end": 1.75,
+    "times": [
+     0.03,
+     0.693,
+     1.07,
+     1.409
+    ]
+   }
+  ]
+ },
+ "p6": {
+  "id": "p6",
+  "who": "you",
+  "text": "Okay, read it back to me?",
+  "seconds": 1.8,
+  "sentences": [
+   {
+    "words": 6,
+    "start": 0.03,
+    "end": 1.75,
+    "times": [
+     0.03,
+     0.642,
+     0.884,
+     1.035,
+     1.312,
+     1.462
+    ]
+   }
+  ]
+ },
+ "p3": {
+  "id": "p3",
+  "who": "you",
+  "text": "Wait, hold on. What if the worker dies halfway through?",
+  "seconds": 4.4,
+  "sentences": [
+   {
+    "words": 3,
+    "start": 0.03,
+    "end": 1.251,
+    "times": [
+     0.03,
+     0.521,
+     0.869
+    ]
+   },
+   {
+    "words": 7,
+    "start": 1.871,
+    "end": 4.35,
+    "times": [
+     1.871,
+     2.099,
+     2.243,
+     2.398,
+     2.865,
+     3.272,
+     3.823
+    ]
+   }
+  ]
+ },
+ "p1": {
+  "id": "p1",
+  "who": "you",
+  "text": "So right now, the API calls the worker directly. And when traffic spikes, everything falls over.",
+  "seconds": 8.5,
+  "sentences": [
+   {
+    "words": 9,
+    "start": 0.03,
+    "end": 4.351,
+    "times": [
+     0.03,
+     0.466,
+     0.825,
+     1.659,
+     1.851,
+     2.478,
+     2.94,
+     3.107,
+     3.555
+    ]
+   },
+   {
+    "words": 7,
+    "start": 4.976,
+    "end": 8.45,
+    "times": [
+     4.976,
+     5.181,
+     5.425,
+     6.002,
+     6.758,
+     7.399,
+     7.899
+    ]
+   }
+  ]
+ },
+ "p5": {
+  "id": "p5",
+  "who": "you",
+  "text": "Hmm, not sure. Say three for now, but keep it open.",
+  "seconds": 5.39,
+  "sentences": [
+   {
+    "words": 3,
+    "start": 0.03,
+    "end": 1.499,
+    "times": [
+     0.03,
+     0.694,
+     1.013
+    ]
+   },
+   {
+    "words": 8,
+    "start": 2.095,
+    "end": 5.34,
+    "times": [
+     2.095,
+     2.568,
+     2.938,
+     3.168,
+     4.114,
+     4.331,
+     4.65,
+     4.816
+    ]
+   }
+  ]
+ },
+ "p2": {
+  "id": "p2",
+  "who": "you",
+  "text": "Yeah, exactly. So I was thinking, we put a queue in, right here.",
+  "seconds": 5.97,
+  "sentences": [
+   {
+    "words": 2,
+    "start": 0.03,
+    "end": 1.603,
+    "times": [
+     0.03,
+     0.577
+    ]
+   },
+   {
+    "words": 11,
+    "start": 2.187,
+    "end": 5.92,
+    "times": [
+     2.187,
+     2.556,
+     2.721,
+     3.008,
+     3.677,
+     3.896,
+     4.128,
+     4.265,
+     4.689,
+     5.03,
+     5.387
+    ]
+   }
+  ]
+ },
+ "a1": {
+  "id": "a1",
+  "who": "agent",
+  "text": "Right, I had a look at that code. So you've got the API here, and the worker here, and every request waits on this arrow.",
+  "seconds": 7.44,
+  "sentences": [
+   {
+    "words": 8,
+    "start": 0.02,
+    "end": 1.79,
+    "times": [
+     0.02,
+     0.666,
+     0.747,
+     0.885,
+     0.99,
+     1.168,
+     1.265,
+     1.442
+    ]
+   },
+   {
+    "words": 17,
+    "start": 2.24,
+    "end": 7.39,
+    "times": [
+     2.24,
+     2.511,
+     2.712,
+     2.933,
+     3.094,
+     3.625,
+     4.097,
+     4.228,
+     4.338,
+     4.729,
+     5.172,
+     5.352,
+     5.663,
+     6.226,
+     6.536,
+     6.678,
+     6.928
+    ]
+   }
+  ]
+ },
+ "a2": {
+  "id": "a2",
+  "who": "agent",
+  "text": "Between those two. Okay, let me move the worker over.",
+  "seconds": 3.29,
+  "sentences": [
+   {
+    "words": 3,
+    "start": 0.03,
+    "end": 1.1,
+    "times": [
+     0.03,
+     0.404,
+     0.696
+    ]
+   },
+   {
+    "words": 7,
+    "start": 1.52,
+    "end": 3.24,
+    "times": [
+     1.52,
+     1.945,
+     2.107,
+     2.244,
+     2.439,
+     2.55,
+     2.899
+    ]
+   }
+  ]
+ },
+ "a3": {
+  "id": "a3",
+  "who": "agent",
+  "text": "So the API drops a job in the queue and answers straight away. The worker picks jobs up when it's free. Then we could add a second queue, for the urgent jobs, and give it its own worker.",
+  "seconds": 9.96,
+  "sentences": [
+   {
+    "words": 13,
+    "start": 0.03,
+    "end": 3.02,
+    "times": [
+     0.03,
+     0.226,
+     0.36,
+     0.775,
+     1.081,
+     1.192,
+     1.482,
+     1.654,
+     1.654,
+     1.922,
+     2.078,
+     2.384,
+     2.667
+    ]
+   },
+   {
+    "words": 8,
+    "start": 3.47,
+    "end": 5.64,
+    "times": [
+     3.47,
+     3.602,
+     3.987,
+     4.322,
+     4.717,
+     4.88,
+     5.021,
+     5.224
+    ]
+   },
+   {
+    "words": 17,
+    "start": 6.09,
+    "end": 9.91,
+    "times": [
+     6.09,
+     6.325,
+     6.446,
+     6.629,
+     6.769,
+     6.856,
+     7.239,
+     7.604,
+     7.874,
+     7.874,
+     8.195,
+     8.7,
+     8.84,
+     9.014,
+     9.101,
+     9.266,
+     9.457
+    ]
+   }
+  ]
+ },
+ "a4": {
+  "id": "a4",
+  "who": "agent",
+  "text": "Good question. The job goes back in the queue, and it runs again. So every job has to be safe to run twice.",
+  "seconds": 5.91,
+  "sentences": [
+   {
+    "words": 13,
+    "start": 0.05,
+    "end": 2.97,
+    "times": [
+     0.05,
+     0.209,
+     0.974,
+     1.068,
+     1.335,
+     1.531,
+     1.733,
+     1.885,
+     1.885,
+     2.239,
+     2.333,
+     2.434,
+     2.659
+    ]
+   },
+   {
+    "words": 10,
+    "start": 3.42,
+    "end": 5.86,
+    "times": [
+     3.42,
+     3.777,
+     4.066,
+     4.338,
+     4.508,
+     4.738,
+     4.738,
+     5.018,
+     5.146,
+     5.367
+    ]
+   }
+  ]
+ },
+ "a5": {
+  "id": "a5",
+  "who": "agent",
+  "text": "How many tries before we give up on one?",
+  "seconds": 2.23,
+  "sentences": [
+   {
+    "words": 9,
+    "start": 0.03,
+    "end": 2.18,
+    "times": [
+     0.03,
+     0.266,
+     0.531,
+     0.933,
+     1.248,
+     1.385,
+     1.562,
+     1.728,
+     1.885
+    ]
+   }
+  ]
+ },
+ "a6": {
+  "id": "a6",
+  "who": "agent",
+  "text": "Three for now. I'll mark that as open.",
+  "seconds": 2.81,
+  "sentences": [
+   {
+    "words": 3,
+    "start": 0.03,
+    "end": 0.68,
+    "times": [
+     0.03,
+     0.274,
+     0.399
+    ]
+   },
+   {
+    "words": 5,
+    "start": 1.12,
+    "end": 2.76,
+    "times": [
+     1.12,
+     1.418,
+     1.791,
+     2.015,
+     2.238
+    ]
+   }
+  ]
+ },
+ "a7": {
+  "id": "a7",
+  "who": "agent",
+  "text": "We're putting a queue between the API and the worker. Jobs have to be safe to run twice. We dropped the second queue. Still open: how many retries. Shall I write that up?",
+  "seconds": 11.56,
+  "sentences": [
+   {
+    "words": 10,
+    "start": 0.03,
+    "end": 2.62,
+    "times": [
+     0.03,
+     0.205,
+     0.506,
+     0.612,
+     0.855,
+     1.194,
+     1.34,
+     1.932,
+     2.048,
+     2.154
+    ]
+   },
+   {
+    "words": 8,
+    "start": 3.05,
+    "end": 5.6,
+    "times": [
+     3.05,
+     3.508,
+     3.724,
+     4.045,
+     4.045,
+     4.434,
+     4.605,
+     4.914
+    ]
+   },
+   {
+    "words": 5,
+    "start": 6.05,
+    "end": 7.34,
+    "times": [
+     6.05,
+     6.193,
+     6.494,
+     6.601,
+     6.984
+    ]
+   },
+   {
+    "words": 5,
+    "start": 7.78,
+    "end": 9.94,
+    "times": [
+     7.78,
+     8.148,
+     8.807,
+     9.019,
+     9.262
+    ]
+   },
+   {
+    "words": 5,
+    "start": 10.39,
+    "end": 11.51,
+    "times": [
+     10.39,
+     10.654,
+     10.798,
+     11.062,
+     11.256
+    ]
+   }
+  ]
+ }
+}

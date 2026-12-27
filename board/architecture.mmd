@@ -1,0 +1,69 @@
+%% doodle-with-me, the board page (TypeScript, React, the Excalidraw editor). It shows and plays what the app sends,
+%% and reports what the person does and how far playback got. It decides nothing about turns.
+%% Sound, strokes and stop go straight between `link` and playback, never through `store`, so React can't delay them.
+%% Arrows are the only allowed dependencies. Dotted means planned: it turns solid when the code lands.
+flowchart TB
+  subgraph entry["1 Entry"]
+    main["main: puts the page together"]
+  end
+  subgraph screen["2 Screen"]
+    canvas["canvas: the Excalidraw editor, both cursors, and the person's edits"]
+    call-bar["call-bar: join, time, who is talking, mute, hang up"]
+    notes-panel["notes-panel: decided, rejected, open, and the plan at the end"]
+  end
+  subgraph playback["3 Playback"]
+    player["player: plays voice and pen strokes on one clock, drops or stops both together, says how far it got"]
+    microphone["microphone: asks for it, cancels echo, sends sound"]
+  end
+  subgraph base["4 Base"]
+    link["link: sends and hands out messages, and reconnects"]
+    store["store: what the page knows right now"]
+    protocol["protocol: the messages, generated from the app's types"]
+  end
+
+  main -.-> canvas
+  main -.-> call-bar
+  main -.-> notes-panel
+  main -.-> player
+  main -.-> microphone
+  main -.-> link
+  main -.-> store
+  main -.-> protocol
+  canvas -.-> player
+  canvas -.-> link
+  canvas -.-> store
+  canvas -.-> protocol
+  call-bar -.-> player
+  call-bar -.-> microphone
+  call-bar -.-> link
+  call-bar -.-> store
+  notes-panel -.-> store
+  player -.-> link
+  player -.-> store
+  player -.-> protocol
+  microphone -.-> link
+  microphone -.-> store
+  link -.-> protocol
+  store -.-> protocol
+
+  %% order: entry > screen > playback > base
+  %% no-cycles
+  %% tests: isolated
+  %% map main: src/main.tsx
+  %% map canvas: src/canvas/
+  %% map call-bar: src/call-bar/
+  %% map notes-panel: src/notes-panel/
+  %% map player: src/player/
+  %% map microphone: src/microphone/
+  %% map link: src/link/
+  %% map store: src/store/
+  %% map protocol: src/protocol/
+  %% packages main: react, react-dom
+  %% packages canvas: react, @excalidraw/excalidraw
+  %% packages call-bar: react
+  %% packages notes-panel: react
+  %% packages player:
+  %% packages microphone:
+  %% packages link:
+  %% packages store:
+  %% packages protocol:

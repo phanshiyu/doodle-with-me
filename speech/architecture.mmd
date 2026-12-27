@@ -1,0 +1,57 @@
+%% doodle-with-me, the speech process (Rust). It holds the speech models and nothing else, so a crash in one of them
+%% can't take the call or the board with it, and closing it gives all their memory back.
+%% Arrows are the only allowed dependencies. Dotted means planned: it turns solid when the code lands.
+flowchart TB
+  subgraph entry["1 Entry"]
+    main["main: arguments, and stops when the app goes away"]
+  end
+  subgraph serve["2 Serving"]
+    server["server: takes requests from the app over a pipe and drops cancelled ones"]
+  end
+  subgraph engines["3 Engines, each on its own thread"]
+    ears["ears: hears within a moment that somebody started or stopped talking"]
+    words["words: sound to text"]
+    voice["voice: text to sound, with the time of each word"]
+  end
+  subgraph base["4 Base"]
+    models["models: downloads the pinned models, checks them, then puts them in place"]
+    sound["sound: sample rates and levels"]
+    protocol["protocol: the messages the app and this process share"]
+  end
+
+  main -.-> server
+  main -.-> ears
+  main -.-> words
+  main -.-> voice
+  main -.-> models
+  main -.-> protocol
+  server -.-> ears
+  server -.-> words
+  server -.-> voice
+  server -.-> protocol
+  ears -.-> sound
+  ears -.-> protocol
+  words -.-> sound
+  words -.-> protocol
+  voice -.-> sound
+  voice -.-> protocol
+
+  %% order: entry > serve > engines > base
+  %% no-cycles
+  %% tests: isolated
+  %% map main: src/main.rs
+  %% map server: src/server/
+  %% map ears: src/ears/
+  %% map words: src/words/
+  %% map voice: src/voice/
+  %% map models: src/models/
+  %% map sound: src/sound/
+  %% map protocol: protocol/src/
+  %% packages main: tracing, tracing_subscriber, thiserror
+  %% packages server: thiserror, tracing
+  %% packages ears: ort, thiserror, tracing
+  %% packages words: ort, thiserror, tracing
+  %% packages voice: ort, thiserror, tracing
+  %% packages models: reqwest, sha2, thiserror, tracing
+  %% packages sound:
+  %% packages protocol: serde, thiserror

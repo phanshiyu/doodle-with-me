@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <!-- Goofy 4 (light): Chatterbox Marker Pen Tipping Its Cap -->
+  <!-- Off-register mint-green fill for chunky bent marker barrel -->
+  <path
+    fill="#48D69B"
+    d="M 66 25
+       C 78 25, 92 34, 98 46
+       C 91 63, 79 77, 64 87
+       C 51 84, 40 75, 36 64
+       C 45 50, 55 37, 66 25 Z"
+  />
+  <!-- Off-register coral-orange fill for felt tip -->
+  <path
+    fill="#FF6B4A"
+    d="M 35 69 L 52 84 L 29 94 Z"
+  />
+  <!-- Off-register coral-orange fill for squared-off popped marker cap -->
+  <path
+    fill="#FF6B4A"
+    d="M 82 14 L 104 9 L 112 24 L 88 31 Z"
+  />
+
+  <!-- Speech-waveform scribble shooting straight out of the felt tip -->
+  <path
+    d="M 27 94
+       C 14 98, 13 112, 26 111
+       C 34 110, 38 102, 43 105
+       C 48 108, 50 116, 55 113
+       C 61 109, 63 91, 69 94
+       C 75 97, 74 119, 82 115
+       C 89 111, 91 98, 98 101
+       C 104 104, 107 110, 114 106
+       C 118 104, 120 102, 122 100"
+    stroke="#FF6B4A"
+    stroke-width="4.6"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Loose ink double-pass tracing the waveform rhythm -->
+  <path
+    d="M 19 109 C 28 115, 39 104, 48 111 C 57 117, 64 93, 71 99 C 77 105, 79 119, 88 112 C 95 106, 102 108, 116 105"
+    stroke="#1D1B1F"
+    stroke-width="1.9"
+    stroke-linecap="round"
+  />
+
+  <!-- Chunky bent marker barrel outline (overshooting corners + rough pass) -->
+  <path
+    d="M 61 23 C 75 26, 88 34, 98 45"
+    stroke="#1D1B1F"
+    stroke-width="4.2"
+    stroke-linecap="round"
+  />
+  <path
+    d="M 96 40 C 88 58, 76 74, 59 86"
+    stroke="#1D1B1F"
+    stroke-width="4.2"
+    stroke-linecap="round"
+  />
+  <path
+    d="M 63 84 C 49 80, 39 72, 32 61"
+    stroke="#1D1B1F"
+    stroke-width="4.2"
+    stroke-linecap="round"
+  />
+  <path
+    d="M 34 65 C 43 50, 53 36, 65 20"
+    stroke="#1D1B1F"
+    stroke-width="4.2"
+    stroke-linecap="round"
+  />
+  <!-- Rough double stroke along barrel -->
+  <path
+    d="M 66 25 C 55 39, 45 53, 37 65 M 93 45 C 85 60, 73 74, 61 83"
+    stroke="#1D1B1F"
+    stroke-width="1.8"
+    stroke-linecap="round"
+  />
+
+  <!-- Marker felt tip cone (overshooting lines) -->
+  <path
+    d="M 34 64 L 25 94 M 57 83 L 26 93"
+    stroke="#1D1B1F"
+    stroke-width="4"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M 31 76 L 42 85"
+    stroke="#1D1B1F"
+    stroke-width="2.8"
+    stroke-linecap="round"
+  />
+
+  <!-- Top noodle arm reaching up to grab & tip the popped-off marker cap -->
+  <path
+    d="M 51 35 C 45 20, 61 13, 79 20"
+    stroke="#1D1B1F"
+    stroke-width="3.8"
+    stroke-linecap="round"
+  />
+  <!-- Squared-off popped marker cap outline with overshooting corners + pocket clip -->
+  <path
+    d="M 78 14 L 105 7 M 102 6 L 111 24 M 113 21 L 84 30 M 87 31 L 79 12"
+    stroke="#1D1B1F"
+    stroke-width="3.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Distinct marker pocket clip sticking off the right of the cap -->
+  <path
+    d="M 105 11 L 115 11 L 120 22"
+    stroke="#1D1B1F"
+    stroke-width="3.2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Right noodle arm waving jauntily -->
+  <path
+    d="M 83 64 C 95 68, 107 66, 113 57"
+    stroke="#1D1B1F"
+    stroke-width="3.8"
+    stroke-linecap="round"
+  />
+  <path
+    d="M 113 57 L 110 50 M 113 57 L 119 53 M 113 57 L 120 60"
+    stroke="#1D1B1F"
+    stroke-width="3"
+    stroke-linecap="round"
+  />
+
+  <!-- Goofy face comfortably centered on the fat barrel -->
+  <path
+    fill="#1D1B1F"
+    d="M 59 38 C 63 37, 66 41, 64 45 C 62 48, 57 47, 56 43 C 56 40, 57 38, 59 38 Z"
+  />
+  <path
+    fill="#1D1B1F"
+    d="M 76 46 C 80 45, 83 50, 81 54 C 79 57, 73 56, 73 51 C 72 48, 74 46, 76 46 Z"
+  />
+  <!-- Big laughing open mouth -->
+  <path
+    fill="#1D1B1F"
+    d="M 51 52
+       C 60 54, 69 59, 74 66
+       C 69 73, 57 73, 50 67
+       C 46 63, 47 56, 51 52 Z"
+  />
+  <!-- Coral tongue -->
+  <path
+    fill="#FF6B4A"
+    d="M 53 64 C 58 62, 64 64, 66 69 C 61 71, 54 69, 53 64 Z"
+  />
+  <path
+    d="M 50 51 C 60 53, 70 58, 75 66 C 69 74, 57 74, 49 67 C 45 62, 47 55, 52 51"
+    stroke="#1D1B1F"
+    stroke-width="3"
+    stroke-linecap="round"
+  />
+
+  <!-- Excitement ticks near left cheek -->
+  <path
+    d="M 34 43 L 24 38 M 30 52 L 20 51"
+    stroke="#1D1B1F"
+    stroke-width="3"
+    stroke-linecap="round"
+  />
+</svg>
