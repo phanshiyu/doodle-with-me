@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::agent::{self, HOOK};
 use crate::mcp::{Mcp, Scratch, pause};
 use crate::page::{Got, Page, get, open_link, split, upgrade};
+use crate::speech::CRASH;
 
 fn app() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_doodle-with-me"))
@@ -233,6 +234,41 @@ pub(crate) fn a_second_tab_takes_over() -> Option<()> {
     pause(200);
     assert_eq!(scratch.leftovers(), Vec::<String>::new());
     mcp.finish();
+    Some(())
+}
+
+pub(crate) fn speech_dies_and_a_new_call_follows() -> Option<()> {
+    let scratch = Scratch::new("again");
+    let mut mcp = Mcp::start(scratch.app(&app(), "a"))?;
+    mcp.hello();
+    let (page, host, _) = call(&mut mcp, &scratch, 0)?;
+    let said = mcp.tool("say", &json!({ "text": "One." }));
+    assert_eq!(mcp.result(said), json!({ "queued": true }));
+    // Long enough for the process to take it for a crash and not for its first sound.
+    pause(500);
+    page.say(CRASH, 100);
+    pause(1_000);
+    // The new process counts sound from nothing, and the app still takes its turns.
+    let cut = mcp.tool("say", &json!({ "text": "Two." }));
+    let cut = mcp.result(cut);
+    assert_eq!(cut.get("cut_in"), Some(&json!(true)), "{cut}");
+    let listen = mcp.tool("listen", &json!({}));
+    page.say(QUEUE, 700);
+    assert_eq!(mcp.result(listen).get("said"), Some(&json!("Add a queue.")));
+    let end = mcp.tool("end", &json!({}));
+    assert_eq!(mcp.result(end), json!({ "ended": true }));
+    assert!(std::net::TcpStream::connect(&host).is_err());
+    // A second call, in the same app.
+    let (mut page, _, _) = call(&mut mcp, &scratch, 1)?;
+    let said = mcp.tool("say", &json!({ "text": "Three." }));
+    assert_eq!(mcp.result(said), json!({ "queued": true }));
+    assert!(
+        number(&page.message("say"), "sentence") > 1,
+        "numbers go on"
+    );
+    mcp.finish();
+    pause(200);
+    assert_eq!(scratch.leftovers(), Vec::<String>::new());
     Some(())
 }
 

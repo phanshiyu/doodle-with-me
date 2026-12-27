@@ -2,6 +2,7 @@
 //! saying phrase `n`, and silence ends it. It speaks in silence too.
 
 use std::io::Write;
+use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 
 use doodle_speech_protocol::{Frame, ToApp, ToSpeech, Word, read_frame};
@@ -15,6 +16,8 @@ pub(crate) const PHRASES: &[&str] = &[
     "Only for you.",
     "Only for them.",
 ];
+/// Hearing this number, the process dies.
+pub(crate) const CRASH: usize = 99;
 /// The first sample of a frame of phrase 0.
 pub(crate) const FIRST: i16 = 1_000;
 
@@ -58,6 +61,11 @@ impl Hearing {
         let before = self.at_ms;
         let samples = u64::try_from(samples.len()).unwrap_or(0);
         self.at_ms = before.saturating_add(samples / 16);
+        // Not one that has only just started, or the same words would end it too.
+        if phrase == Some(CRASH) && self.at_ms > 300 {
+            // The socket closes, which is all the app sees of a crash.
+            socket.shutdown(Shutdown::Both).ok();
+        }
         match (phrase, &mut self.said) {
             (Some(n), None) => {
                 self.said = Some((n, before, self.at_ms, before));

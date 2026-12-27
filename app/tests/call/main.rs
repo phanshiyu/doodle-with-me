@@ -17,6 +17,10 @@ type Test = (&'static str, fn() -> Option<()>);
 const TESTS: &[Test] = &[
     ("a_whole_call", scenes::a_whole_call),
     ("a_second_tab_takes_over", scenes::a_second_tab_takes_over),
+    (
+        "speech_dies_and_a_new_call_follows",
+        scenes::speech_dies_and_a_new_call_follows,
+    ),
     ("two_agents_each_hear_their_own", scenes::two_agents),
     ("a_signal_leaves_nothing_behind", scenes::a_signal),
     ("what_is_not_built_or_given_is_said", scenes::refusals),
