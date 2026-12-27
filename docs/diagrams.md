@@ -23,10 +23,20 @@ The last row matters most: when no kind of diagram fits, your agent can still dr
 - Your agent can take over when it wants something in a particular spot: "above", "in the same row as", "bigger", or an exact place.
 - It grows while you talk. Adding something moves as little as possible, so you don't lose your bearings. Things that have to move glide there.
 - What you drew or moved stays where you put it. The rest is arranged around it.
-- A big diagram is drawn in parts, each with the sentence that explains it, never all at once in silence.
 - Several diagrams fit on one board, each with a title. "Go back to the first one" moves the view there, and "zoom into the feed service" starts a new one linked to it.
 - Colours mean something and stay the same through a call. Text is readable on a phone when you're zoomed in, in light and dark.
 - Everything is made of ordinary Excalidraw shapes, so you can change all of it by hand and take it with you.
+
+## One thing at a time
+
+Your agent explains while it draws, like a person at a whiteboard. The board never changes in big jumps.
+
+- Each sentence draws what it talks about: usually one or two things, never more than three. Each appears on the word that names it. The app holds to this, however much the agent asks for at once.
+- Nothing is drawn without words, apart from small fixes.
+- The agent can tell the app the whole plan at the start, so there's room for what comes later and little has to move. The plan stays invisible. A part shows up only when a sentence gets to it.
+- After each part there's room for you to say something. If you cut in, what hasn't been drawn yet waits, and the plan can change.
+- Changes go the same way: one move, one removal, one new thing at a time, said aloud. When something has to shift to make room, only its neighbours move, slowly enough to follow.
+- If a change would turn most of the board around, the agent asks first, or starts a new drawing beside the old one.
 
 ## Changing it
 
