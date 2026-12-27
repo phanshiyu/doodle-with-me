@@ -2,11 +2,13 @@
 
 The first real call worked, and showed what's missing. Background noise turned into words like "Some." and got answers. Claude could only draw boxes. And it was a bit slow.
 
-This is the first of three steps to the whole thing in [the idea](concept/README.md):
+This is the first of five steps to the whole thing in [the idea](concept/README.md):
 
 1. **This one:** ignore noise, draw everything, see what the person draws, answer faster.
-2. **Then:** the notes on the side, reading them back, and the plan at the end.
-3. **Then:** `npx doodle-with-me`, with the skill, the hook and the model downloads, and a safe way to use it from a phone.
+2. **Then:** [whole diagrams](diagrams.md): architecture, sequence, data, screens, anything.
+3. **Then:** [listening only to you](your-voice.md).
+4. **Then:** [the notes on the side](slice-3.md), reading them back, and the plan at the end.
+5. **Then:** [`npx doodle-with-me`](slice-4.md), with the skill, the hook and the model downloads, and a safe way to use it from a phone.
 
 ## What the first call measured
 

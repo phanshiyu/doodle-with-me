@@ -54,7 +54,7 @@ It's done when:
 ## Things that might bite us
 
 - **Memory.** Speech models are big, which hurts on a small computer.
-- **Excalidraw's baggage.** `npm audit` flags 12 packages that come with version 0.18.1, 9 of them as high. Most are there for a Mermaid feature we don't need, so we want to leave it out.
+- **Excalidraw's baggage.** `npm audit` flags 12 packages that come with version 0.18.1, 9 of them as high. Most were there for a Mermaid feature we don't need. We've left it out, and `npm audit` now finds nothing.
 - **Talking at the same time.** Computers are still bad at this. Headphones help.
 - **Licences.** Ours is MIT, but every speech model has its own rules. We'll check them before we hand any out.
 

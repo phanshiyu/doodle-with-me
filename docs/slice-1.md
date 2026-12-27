@@ -108,7 +108,7 @@ Page to app:
 
 ## The hook
 
-`doodle-with-me hook` runs before each of the agent's tool calls, except for our own tools. It finds the app of its own session and asks whether the person said something. If not, or if there's no call, it prints nothing and the tool runs. It takes 50 ms at most, and any fault of its own lets the tool run.
+`doodle-with-me hook` runs before each of the agent's tool calls, except for our own tools. It finds the app of its own session and asks whether the person said something. If not, or if there's no call, it prints nothing and the tool runs. It usually takes about 10 ms, and gives up after 150, and any fault of its own lets the tool run.
 
 If the person did say something, the tool call is held back and the agent gets the words instead. It can run the tool again if it still wants to.
 
