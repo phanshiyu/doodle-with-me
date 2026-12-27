@@ -1,5 +1,5 @@
 // What plays and what gets drawn, with time as data. Nothing here touches Web Audio.
-import type { Stroke, ToApp, ToPage } from "../protocol";
+import { strokeId, type Stroke, type ToApp, type ToPage } from "../protocol";
 
 /** Milliseconds on the sound's clock: `now` is where new sound is placed, `heard` what has left the speaker. */
 export interface Clock {
@@ -14,7 +14,7 @@ export type Effect =
   | { type: "send"; message: ToApp }
   | { type: "draw"; stroke: Stroke; pen: number }
   | { type: "finish"; stroke: Stroke }
-  | { type: "drop"; shape: string }
+  | { type: "drop"; stroke: Stroke }
   | { type: "speaking"; on: boolean };
 
 export type Say = Extract<ToPage, { type: "say" }>;
@@ -69,7 +69,7 @@ const penTarget = (sentence: Sentence, heard: number): number => {
 };
 
 const drawn = (sentence: Sentence): boolean =>
-  sentence.strokes.every((stroke) => sentence.finished.has(stroke.shape));
+  sentence.strokes.every((stroke) => sentence.finished.has(strokeId(stroke)));
 
 export class Timeline {
   #current: Sentence | undefined;
@@ -284,10 +284,10 @@ export class Timeline {
     const moved = pen !== sentence.pen;
     sentence.pen = pen;
     for (const stroke of sentence.strokes) {
-      if (sentence.finished.has(stroke.shape)) continue;
+      if (sentence.finished.has(strokeId(stroke))) continue;
       // A stroke that ends at 0 waits for the first sound, like every other.
       if (pen >= stroke.end_ms && (pen > 0 || soundOver(sentence, clock.heard))) {
-        sentence.finished.add(stroke.shape);
+        sentence.finished.add(strokeId(stroke));
         out.push({ type: "finish", stroke });
       } else if (moved) {
         out.push({ type: "draw", stroke, pen });
@@ -297,8 +297,9 @@ export class Timeline {
 
   #cut(sentence: Sentence, out: Effect[]): void {
     out.push({ type: "silence", sentence: sentence.number });
-    for (const stroke of sentence.strokes) {
-      if (!sentence.finished.has(stroke.shape)) out.push({ type: "drop", shape: stroke.shape });
+    // The last first, so that each goes back to what it was before.
+    for (const stroke of sentence.strokes.toReversed()) {
+      if (!sentence.finished.has(strokeId(stroke))) out.push({ type: "drop", stroke });
     }
   }
 }

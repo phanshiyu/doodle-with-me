@@ -7,7 +7,7 @@ import { Timeline, type Clock, type Effect } from "./timeline";
 export type Pen =
   | { type: "draw"; stroke: Stroke; pen: number }
   | { type: "finish"; stroke: Stroke }
-  | { type: "drop"; shape: string };
+  | { type: "drop"; stroke: Stroke };
 
 const TICK_MS = 33;
 
@@ -112,6 +112,8 @@ export class Player {
         break;
       case "board":
       case "caption":
+      case "look":
+      case "image":
         break;
     }
   }

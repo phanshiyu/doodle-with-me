@@ -1,13 +1,13 @@
 import { describe, expect, test } from "vitest";
 
-import type { Stroke } from "../protocol";
+import { strokeId, type Mark, type Stroke } from "../protocol";
 import { poseAt } from "./pen";
 import { DUCKED, Timeline, type Clock, type Effect, type Say } from "./timeline";
 
 const at = (now: number): Clock => ({ now, heard: now });
 /** `ms` of sound. */
 const pcm = (ms: number, rate = 24_000): Int16Array => new Int16Array((ms * rate) / 1000);
-const stroke = (shape: string, start_ms = 100, end_ms = 600): Stroke => ({
+const mark = (shape: string): Mark => ({
   shape,
   kind: "box",
   x: 0,
@@ -16,9 +16,9 @@ const stroke = (shape: string, start_ms = 100, end_ms = 600): Stroke => ({
   height: 50,
   label: "Queue",
   colour: "yellow",
-  start_ms,
-  end_ms,
 });
+type Drawing = Stroke & { act: "draw" };
+const stroke = (shape: string, start_ms = 100, end_ms = 600): Drawing => ({ act: "draw", mark: mark(shape), start_ms, end_ms });
 const say = (
   sentence: number,
   strokes: Stroke[] = [stroke(`s${String(sentence)}`)],
@@ -36,8 +36,8 @@ const sent = (effects: Effect[]) => effects.flatMap((e) => (e.type === "send" ? 
 const played = (effects: Effect[]) =>
   effects.flatMap((e) => (e.type === "play" ? [e.sentence] : []));
 const finished = (effects: Effect[]) =>
-  effects.flatMap((e) => (e.type === "finish" ? [e.stroke.shape] : []));
-const dropped = (effects: Effect[]) => effects.flatMap((e) => (e.type === "drop" ? [e.shape] : []));
+  effects.flatMap((e) => (e.type === "finish" ? [strokeId(e.stroke)] : []));
+const dropped = (effects: Effect[]) => effects.flatMap((e) => (e.type === "drop" ? [strokeId(e.stroke)] : []));
 const levels = (effects: Effect[]) => effects.flatMap((e) => (e.type === "level" ? [e.level] : []));
 
 /** Ticks every 25 ms from `from` to `to`. */
@@ -353,10 +353,10 @@ const check = (order: Op[], gap: number): void => {
       if (effect.type === "send" && effect.message.type === "played") ended.add(effect.message.sentence);
       if (effect.type === "play") expect(effect.sentence, label).toBeGreaterThan(stopped);
       if (effect.type === "draw" || effect.type === "finish") {
-        expect(Number(effect.stroke.shape.slice(1)), label).toBeGreaterThan(stopped);
+        expect(Number(strokeId(effect.stroke).slice(1)), label).toBeGreaterThan(stopped);
         if (effect.type === "finish") {
-          expect(shapes.has(effect.stroke.shape), `${label}: finished twice`).toBe(false);
-          shapes.add(effect.stroke.shape);
+          expect(shapes.has(strokeId(effect.stroke)), `${label}: finished twice`).toBe(false);
+          shapes.add(strokeId(effect.stroke));
         }
         expect(ducked && (effect.type === "finish" || effect.pen > 0), `${label}: pen moved while ducked`).toBe(false);
       }
@@ -441,11 +441,11 @@ describe("the pen", () => {
   });
   test("drags out first, types after, ends whole", () => {
     const early = poseAt(box, 200);
-    expect(early.width).toBeLessThan(box.width);
+    expect(early.width).toBeLessThan(box.mark.width);
     expect(early.label).toBe("");
     const late = poseAt(box, 900);
-    expect(late.width).toBe(box.width);
+    expect(late.width).toBe(box.mark.width);
     expect(late.label.length).toBeGreaterThan(0);
-    expect(poseAt(box, 1100)).toEqual({ visible: true, width: 100, height: 50, label: "Queue" });
+    expect(poseAt(box, 1100)).toEqual({ visible: true, width: 100, height: 50, label: "Queue", points: [] });
   });
 });

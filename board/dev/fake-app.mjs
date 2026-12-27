@@ -250,7 +250,7 @@ async function script(/** @type {FakeApp} */ app) {
   await sleep(800);
   const box = { kind: "box", width: 190, height: 92 };
   const first = await speak(app, 1, "So the A P I takes requests, and it hands each one to a queue.", [
-    { ...box, shape: "s1", x: 300, y: 260, label: "API", colour: "blue", start_ms: 300, end_ms: 1800 },
+    { act: "draw", mark: { ...box, shape: "s1", x: 300, y: 260, label: "API", colour: "blue" }, start_ms: 300, end_ms: 1800 },
   ]);
   await sleep(1500);
   app.send({ type: "duck", sentence: 1 });
@@ -258,7 +258,7 @@ async function script(/** @type {FakeApp} */ app) {
   app.send({ type: "resume", sentence: 1 });
   await sleep(first.length_ms);
   const second = await speak(app, 2, "And then a second queue, for all the urgent jobs that can't wait.", [
-    { ...box, shape: "s2", x: 620, y: 260, label: "Urgent", colour: "yellow", start_ms: 200, end_ms: 3000 },
+    { act: "draw", mark: { ...box, shape: "s2", x: 620, y: 260, label: "Urgent", colour: "yellow" }, start_ms: 200, end_ms: 3000 },
   ]);
   await sleep(1400);
   app.send({ type: "stop", sentence: 2 });

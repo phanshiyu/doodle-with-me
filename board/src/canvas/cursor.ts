@@ -2,7 +2,7 @@
 // them along with the board in dark mode, where this one would vanish.
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { Store } from "../store/store";
-import type { Point } from "./board";
+import type { Spot as Point } from "./board";
 
 const GLIDE_MS = 90;
 

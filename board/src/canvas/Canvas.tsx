@@ -8,6 +8,7 @@ import type { Store } from "../store/store";
 import { Board } from "./board";
 import "./canvas.css";
 import { agentCursor, type Cursor } from "./cursor";
+import { View } from "./view";
 
 declare global {
   interface Window {
@@ -34,16 +35,20 @@ export function Canvas({ link, player, store, onReady }: Props) {
   const pointer = useRef<HTMLDivElement>(null);
   const board = useRef<Board>(undefined);
   const cursor = useRef<Cursor>(undefined);
+  const view = useRef<View>(undefined);
 
   useEffect(() => {
     const node = pointer.current;
-    if (api === undefined || !loaded || node === null) return;
+    const root = host.current;
+    if (api === undefined || !loaded || node === null || root === null) return;
     const agent = agentCursor(node, api, store);
     const current = new Board(api, link, (point, holding) => {
       agent.aim(point, holding);
     });
+    const seeing = new View(api, link, root);
     board.current = current;
     cursor.current = agent;
+    view.current = seeing;
     let joined = store.get().joined;
     let disposed = false;
     const stops = [
@@ -58,15 +63,23 @@ export function Canvas({ link, player, store, onReady }: Props) {
         joined = store.get().joined;
       }),
       player.onPen((pen) => {
-        current.draw(pen);
-        if (pen.type === "finish") bringIntoView(api, pen.stroke.shape);
+        const working = current.draw(pen);
+        if (working !== undefined) seeing.show(working);
       }),
       link.on("message", (message) => {
-        if (message.type === "board") current.load(message);
+        if (message.type === "board") {
+          const first = current.load(message);
+          if (first !== undefined) seeing.show(first);
+        }
+        if (message.type === "image") current.image(message.id, message.data);
+        if (message.type === "look") void current.look(message.id, message.only);
       }),
       // What changed while the line was down goes out when it's back.
       link.on("status", (status) => {
-        if (status === "open") current.report();
+        if (status === "open") {
+          current.report();
+          seeing.again();
+        }
       }),
     ];
     // Labels are measured once, so the font should be there first.
@@ -81,6 +94,8 @@ export function Canvas({ link, player, store, onReady }: Props) {
       for (const stop of stops) stop();
       agent.dispose();
       current.dispose();
+      seeing.dispose();
+      view.current = undefined;
       board.current = undefined;
       cursor.current = undefined;
     };
@@ -99,6 +114,7 @@ export function Canvas({ link, player, store, onReady }: Props) {
           if (!appState.isLoading) setLoaded(true);
           board.current?.report();
           cursor.current?.show();
+          view.current?.report();
         }}
       />
       <div className="agent-cursor" ref={pointer} hidden aria-hidden="true">
@@ -109,20 +125,4 @@ export function Canvas({ link, player, store, onReady }: Props) {
       </div>
     </div>
   );
-}
-
-/** Scrolls to a finished box that ended up out of sight, unless the person is in the middle of something. */
-function bringIntoView(api: ExcalidrawImperativeAPI, id: string): void {
-  const element = api.getSceneElements().find((candidate) => candidate.id === id);
-  if (element === undefined) return;
-  const { scrollX, scrollY, zoom, width, height, cursorButton } = api.getAppState();
-  if (cursorButton === "down") return;
-  const left = (element.x + scrollX) * zoom.value;
-  const top = (element.y + scrollY) * zoom.value;
-  const visible =
-    left < width &&
-    top < height &&
-    left + element.width * zoom.value > 0 &&
-    top + element.height * zoom.value > 0;
-  if (!visible) api.scrollToContent(element, { animate: true });
 }
