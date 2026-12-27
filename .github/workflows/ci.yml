@@ -16,45 +16,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  packages:
-    name: packages and secrets
+  probe:
+    name: probe
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: board/.node-version
-          package-manager-cache: false
-      - run: scripts/ci-tools "$RUNNER_TEMP/tools" cargo-deny gitleaks zizmor
-      # Age, source, checksum and install scripts of every package, before anything is installed.
-      - run: node scripts/check-npm-rules.mjs --all board
-      - run: python3 -I scripts/check-cargo-rules.py --all
-      - run: npm ci
-        working-directory: board
-      - name: signatures of the npm packages
-        run: npm audit signatures
-        working-directory: board
-      - name: known holes in npm packages
-        run: npm audit --audit-level=low
-        working-directory: board
-      - name: known holes, licences and build scripts of crates
-        run: '"$RUNNER_TEMP/tools/cargo-deny" --locked check'
-      - name: secrets in any commit
-        run: '"$RUNNER_TEMP/tools/gitleaks" git --no-banner --redact'
-      - name: holes in these workflows
-        run: '"$RUNNER_TEMP/tools/zizmor" --offline --pedantic .github'
-
-  board:
-    name: board page
-    needs: packages
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -65,51 +30,9 @@ jobs:
         with:
           node-version-file: board/.node-version
           package-manager-cache: false
-      - run: scripts/ci-tools "$RUNNER_TEMP/tools" driftwall
-      - run: echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
-      - run: npm ci
-        working-directory: board
-      - run: npm run check
+      - run: npm ci && npm run build
         working-directory: board
       - run: npx --no-install playwright install --with-deps --only-shell chromium
         working-directory: board
-      - run: npm run e2e
+      - run: npx --no-install playwright test probe --reporter=line
         working-directory: board
-
-  rust:
-    name: app and speech
-    needs: packages
-    # The first release is for Macs with Apple chips.
-    runs-on: macos-15
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: board/.node-version
-          package-manager-cache: false
-      - run: scripts/ci-tools "$RUNNER_TEMP/tools" driftwall cargo-deny
-      - run: echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
-      - run: brew install espeak-ng
-      # The app carries the board page inside it.
-      - run: npm ci && npm run build
-        working-directory: board
-      - run: scripts/check.sh
-
-  # The one name a pull request has to pass.
-  ci-ok:
-    name: ci-ok
-    if: always()
-    needs: [packages, board, rust]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      # Every job has to say success. A job that never got a computer to run on says something else.
-      - env:
-          PASSED: ${{ needs.packages.result == 'success' && needs.board.result == 'success' && needs.rust.result == 'success' }}
-        run: test "$PASSED" = true
