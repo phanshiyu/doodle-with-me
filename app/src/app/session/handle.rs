@@ -5,9 +5,9 @@ use tokio::sync::{mpsc, oneshot};
 use crate::domain::page::FromPage;
 use crate::domain::ports::{Later, SpeechEvent, SpeechSink};
 
-use crate::domain::talk::{Told, Want};
+use crate::domain::talk::{Looking, News, Told, Want};
 
-use super::{Listened, Msg, PageOut, Sayed, Started};
+use super::{Listened, Looked, Msg, PageOut, Sayed, Started};
 
 #[derive(Debug, Clone)]
 pub(crate) struct Handle {
@@ -47,16 +47,22 @@ impl Handle {
         &self,
         call: u64,
         text: String,
-        boxes: Vec<Want>,
+        draw: Vec<Want>,
     ) -> oneshot::Receiver<Sayed> {
         let (reply, answer) = oneshot::channel();
         self.send(Msg::Say {
             call,
             text,
-            boxes,
+            boxes: draw,
             reply,
         })
         .await;
+        answer
+    }
+
+    pub(crate) async fn look(&self, call: u64, asked: Looking) -> oneshot::Receiver<Looked> {
+        let (reply, answer) = oneshot::channel();
+        self.send(Msg::Look { call, asked, reply }).await;
         answer
     }
 
@@ -87,7 +93,7 @@ impl Handle {
         self.send(Msg::Microphone { page, samples }).await;
     }
 
-    pub(crate) async fn hook_asks(&self, hook: u64) -> Option<Told> {
+    pub(crate) async fn hook_asks(&self, hook: u64) -> Option<(Told, News)> {
         let (reply, answer) = oneshot::channel();
         self.send(Msg::HookAsks { hook, reply }).await;
         answer.await.ok().flatten()

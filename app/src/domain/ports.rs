@@ -90,6 +90,8 @@ pub(crate) trait Speech: Send {
 pub(crate) trait Journal: Send {
     fn words(&mut self, who: Who, text: &str);
     fn board(&mut self, shapes: &[Shape]);
+    /// A pasted image's file, kept with the board.
+    fn image(&mut self, id: &str, data: &str);
     /// Why nothing is being written, if so.
     fn trouble(&self) -> Option<String>;
 }

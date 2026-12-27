@@ -1,7 +1,7 @@
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 use super::*;
-use crate::domain::page::{Boxed, Colour, Kind};
+use crate::domain::page::{Colour, Kind, Mark};
 
 struct Scratch(PathBuf);
 
@@ -29,7 +29,7 @@ fn each_call_gets_its_own_folder_that_git_ignores() {
     let mut first = open(&project.0);
     let mut second = open(&project.0);
     first.words(Who::You, "Add a \"queue\".");
-    second.board(&[Shape::Box(Boxed {
+    second.board(&[Shape::Mark(Mark {
         shape: "s1".to_owned(),
         kind: Kind::Box,
         x: 1,
@@ -38,6 +38,10 @@ fn each_call_gets_its_own_folder_that_git_ignores() {
         height: 4,
         label: "API".to_owned(),
         colour: Colour::Blue,
+        titled: false,
+        points: Vec::new(),
+        from: None,
+        to: None,
     })]);
     let root = project.0.join(FOLDER);
     assert_eq!(read(root.join(".gitignore")), "*\n");

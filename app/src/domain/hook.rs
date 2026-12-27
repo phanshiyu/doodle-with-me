@@ -33,6 +33,11 @@ pub(crate) struct Answer {
     pub(crate) said: Option<String>,
     /// The part of the agent's last sentences that was played.
     pub(crate) heard_of_you: String,
+    /// What the person did on the board, and a note about it.
+    #[serde(default)]
+    pub(crate) on_board: Vec<String>,
+    #[serde(default)]
+    pub(crate) note: Option<String>,
 }
 
 /// The longest line either side accepts.

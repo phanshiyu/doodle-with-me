@@ -142,16 +142,18 @@ async fn serve(stream: UnixStream, session: &Handle, greeting: &Greeting, hook: 
         return;
     }
     let told = session.hook_asks(hook).await;
-    let answer = told.map_or_else(
-        || Answer {
-            said: None,
-            heard_of_you: String::new(),
-        },
-        |told| Answer {
-            said: told.said,
-            heard_of_you: told.heard_of_you,
-        },
-    );
+    let (told, news) = told.unwrap_or_default();
+    // A hook can only carry text, so a picture becomes a note about where to find it.
+    let note = news.note.or_else(|| {
+        news.picture
+            .map(|_| "Call look with picture true to see what they drew.".to_owned())
+    });
+    let answer = Answer {
+        said: told.said,
+        heard_of_you: told.heard_of_you,
+        on_board: news.on_board,
+        note,
+    };
     let shown = write(&mut reader, &answer).await;
     if answer.said.is_none() {
         return;

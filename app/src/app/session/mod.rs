@@ -6,6 +6,7 @@
 
 mod handle;
 mod live;
+mod seeing;
 
 use std::time::{Duration, Instant};
 
@@ -14,7 +15,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::app::turns::{Clock, Turns};
 use crate::domain::page::{FromPage, ToPage};
 use crate::domain::ports::{Journal, Running, Speech, SpeechEvent};
-use crate::domain::talk::{Told, Want};
+use crate::domain::talk::{Look, Looking, News, Told, Want};
 use crate::scene::Scene;
 
 pub(crate) use handle::Handle;
@@ -76,7 +77,7 @@ pub(crate) enum Started {
 /// The answer to `listen`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Listened {
-    Said(Told),
+    Said(Told, News),
     Ended,
 }
 
@@ -87,7 +88,17 @@ pub(crate) enum Sayed {
     Queued {
         notes: Vec<String>,
     },
-    CutIn(Told),
+    CutIn(Told, News),
+    Refused(String),
+    Ended,
+}
+
+/// The answer to `look`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Looked {
+    Saw(Look),
+    /// The person cut in while the drawing was being waited for.
+    CutIn(Told, News),
     Refused(String),
     Ended,
 }
@@ -107,6 +118,11 @@ pub(crate) enum Msg {
         text: String,
         boxes: Vec<Want>,
         reply: oneshot::Sender<Sayed>,
+    },
+    Look {
+        call: u64,
+        asked: Looking,
+        reply: oneshot::Sender<Looked>,
     },
     End {
         done: oneshot::Sender<()>,
@@ -133,7 +149,7 @@ pub(crate) enum Msg {
     Speech(SpeechEvent),
     HookAsks {
         hook: u64,
-        reply: oneshot::Sender<Option<Told>>,
+        reply: oneshot::Sender<Option<(Told, News)>>,
     },
     HookAcks {
         hook: u64,

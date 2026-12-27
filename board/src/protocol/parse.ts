@@ -1,5 +1,5 @@
 import { MAX_RATE, MIN_RATE } from "./binary";
-import type { Box, Stroke, ToApp, ToPage, WireElement, Word } from "./messages";
+import type { Mark, Stroke, ToApp, ToPage, WireElement, Word } from "./messages";
 
 type Fields = Readonly<Record<string, unknown>>;
 type Read<T> = (value: unknown) => T;
@@ -43,23 +43,40 @@ const word: Read<Word> = (value) => {
   return { text: text(f["text"]), start_ms: size(f["start_ms"]), end_ms: size(f["end_ms"]) };
 };
 
-const box: Read<Box> = (value) => {
+const colour = oneOf("blue", "green", "yellow", "red", "plain");
+const pair: Read<[number, number]> = (value) =>
+  Array.isArray(value) && value.length === 2 ? [number(value[0]), number(value[1])] : fail("pair");
+
+const mark: Read<Mark> = (value) => {
   const f = fields(value);
   return {
     shape: text(f["shape"]),
-    kind: oneOf("box")(f["kind"]),
+    kind: oneOf("box", "circle", "diamond", "text", "arrow", "line", "ring", "path")(f["kind"]),
     x: number(f["x"]),
     y: number(f["y"]),
     width: size(f["width"]),
     height: size(f["height"]),
     label: text(f["label"]),
-    colour: oneOf("blue", "green", "yellow", "red", "plain")(f["colour"]),
+    colour: colour(f["colour"]),
+    ...(f["titled"] === undefined ? {} : { titled: flag(f["titled"]) }),
+    ...(f["points"] === undefined ? {} : { points: list(pair)(f["points"]) }),
+    ...(f["from"] === undefined ? {} : { from: text(f["from"]) }),
+    ...(f["to"] === undefined ? {} : { to: text(f["to"]) }),
   };
 };
 
 const stroke: Read<Stroke> = (value) => {
   const f = fields(value);
-  return { ...box(value), start_ms: size(f["start_ms"]), end_ms: size(f["end_ms"]) };
+  const timed = { start_ms: size(f["start_ms"]), end_ms: size(f["end_ms"]) };
+  const act = oneOf("draw", "move", "erase")(f["act"]);
+  switch (act) {
+    case "draw":
+      return { act, mark: mark(f["mark"]), ...timed };
+    case "move":
+      return { act, shape: text(f["shape"]), mark: mark(f["mark"]), also: list(mark)(f["also"]), ...timed };
+    case "erase":
+      return { act, shape: text(f["shape"]), targets: list(text)(f["targets"]), ...timed };
+  }
 };
 
 const element: Read<WireElement> = (value) => {
@@ -67,8 +84,8 @@ const element: Read<WireElement> = (value) => {
   return { ...f, id: text(f["id"]), type: text(f["type"]), version: count(f["version"]) };
 };
 
-const shape: Read<WireElement | Box> = (value) =>
-  "kind" in fields(value) ? box(value) : element(value);
+const shape: Read<WireElement | Mark> = (value) =>
+  "kind" in fields(value) ? mark(value) : element(value);
 
 const attempt = <T>(read: Read<T>, value: unknown): T | undefined => {
   try {
@@ -98,6 +115,8 @@ const toPage: Read<ToPage> = (value) => {
     "resume",
     "stop",
     "caption",
+    "look",
+    "image",
   )(f["type"]);
   switch (type) {
     case "board":
@@ -120,6 +139,10 @@ const toPage: Read<ToPage> = (value) => {
       return { type, sentence: count(f["sentence"]) };
     case "caption":
       return { type, who: oneOf("you", "agent")(f["who"]), text: text(f["text"]) };
+    case "look":
+      return { type, id: count(f["id"]), ...(f["only"] === undefined ? {} : { only: list(text)(f["only"]) }) };
+    case "image":
+      return { type, id: text(f["id"]), data: text(f["data"]) };
   }
 };
 
@@ -133,6 +156,10 @@ const toApp: Read<ToApp> = (value) => {
     "played",
     "stopped",
     "shapes",
+    "drawn",
+    "view",
+    "picture",
+    "image",
   )(f["type"]);
   switch (type) {
     case "join":
@@ -151,7 +178,14 @@ const toApp: Read<ToApp> = (value) => {
     case "played":
       return { type, sentence: count(f["sentence"]) };
     case "shapes":
+    case "drawn":
       return { type, changed: list(element)(f["changed"]), removed: list(text)(f["removed"]) };
+    case "view":
+      return { type, x: number(f["x"]), y: number(f["y"]), width: size(f["width"]), height: size(f["height"]) };
+    case "picture":
+      return { type, id: f["id"] === null ? null : count(f["id"]), png: text(f["png"]) };
+    case "image":
+      return { type, id: text(f["id"]), data: text(f["data"]) };
   }
 };
 

@@ -1,0 +1,260 @@
+//! What is wrong with a board, by plain code. A pure function, run on the plan before the pen
+//! moves and on what the page says it drew.
+
+use crate::domain::talk::{Problem, Severity};
+
+use super::gesture::{self, Meaning};
+use super::news::{called, everything, quoted, region};
+use super::things::{Thing, ThingKind};
+use super::{Point, Rect};
+
+/// The most problems reported at once.
+const MOST_PROBLEMS: usize = 40;
+/// Words smaller than this can't be read.
+const SMALLEST_WORDS: f64 = 14.0;
+/// How far two things have to run into each other to count.
+const SLACK: f64 = 3.0;
+
+/// A problem and which things it is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Fault {
+    pub(crate) problem: Problem,
+    pub(crate) ids: Vec<String>,
+}
+
+struct Found<'a> {
+    things: &'a [Thing],
+    all: Rect,
+    faults: Vec<Fault>,
+}
+
+impl Found<'_> {
+    fn add(
+        &mut self,
+        rule: &'static str,
+        severity: Severity,
+        about: &[&Thing],
+        what: String,
+        fix: String,
+    ) {
+        let at = about
+            .first()
+            .map_or("middle", |thing| region(self.all, thing.rect));
+        self.faults.push(Fault {
+            problem: Problem {
+                rule,
+                severity,
+                names: about.iter().map(|thing| thing.name.clone()).collect(),
+                at,
+                what,
+                fix,
+            },
+            ids: about.iter().map(|thing| thing.id.clone()).collect(),
+        });
+    }
+}
+
+/// How far two rectangles run into each other, the shorter way.
+fn depth(a: Rect, b: Rect) -> u32 {
+    let across = a.right().min(b.right()) - a.x.max(b.x);
+    let down = a.bottom().min(b.bottom()) - a.y.max(b.y);
+    u32::try_from(super::pixel(across.min(down))).unwrap_or(0)
+}
+
+/// Which way to move `b` to get it off `a`.
+fn way_off(a: Rect, b: Rect) -> &'static str {
+    let ((ax, ay), (bx, by)) = (a.centre(), b.centre());
+    if (bx - ax).abs() / a.width.max(1.0) >= (by - ay).abs() / a.height.max(1.0) {
+        if bx >= ax { "right_of" } else { "left_of" }
+    } else if by >= ay {
+        "below"
+    } else {
+        "above"
+    }
+}
+
+/// Things that lie on each other. A frame round things, or a thing drawn inside a container, is
+/// meant.
+fn overlaps(found: &mut Found<'_>) {
+    let things = found.things;
+    let solid: Vec<&Thing> = things.iter().filter(|thing| thing.kind.solid()).collect();
+    for (i, &a) in solid.iter().enumerate() {
+        for &b in solid.iter().skip(i.saturating_add(1)) {
+            if !(a.mine || b.mine) || a.rect.grown(-SLACK).shared(b.rect.grown(-SLACK)) <= 0.0 {
+                continue;
+            }
+            let meant = |outer: &Thing, inner: &Thing| {
+                outer.rect.contains(inner.rect)
+                    && if outer.mine {
+                        outer.titled
+                    } else {
+                        outer.hollow
+                    }
+            };
+            if meant(a, b) || meant(b, a) {
+                continue;
+            }
+            // The one drawn later lies on top; the agent can only move its own.
+            let (top, under) = if b.mine { (b, a) } else { (a, b) };
+            let fix = format!(
+                "move \"{}\" {} \"{}\"",
+                top.name,
+                way_off(under.rect, top.rect),
+                under.name
+            );
+            let what = format!(
+                "{} is on top of {}, by {}",
+                called(b),
+                called(a),
+                depth(a.rect, b.rect)
+            );
+            found.add("overlap", Severity::High, &[top, under], what, fix);
+        }
+    }
+    let strokes: Vec<Vec<Point>> = things
+        .iter()
+        .filter(|thing| thing.kind == ThingKind::Drawing)
+        .map(|thing| thing.path.clone())
+        .collect();
+    for drawing in gesture::read(&strokes) {
+        if drawing.meaning != Meaning::Drawing {
+            continue;
+        }
+        for &thing in &solid {
+            if thing.mine
+                && !drawing.rect.contains(thing.rect)
+                && drawing.rect.shared(thing.rect) > 400.0
+            {
+                let what = format!("a drawing of theirs is over {}", called(thing));
+                let fix = format!("ask them what it means, or move \"{}\"", thing.name);
+                found.add("covered", Severity::Medium, &[thing], what, fix);
+            }
+        }
+    }
+}
+
+/// Words that don't fit their shape, are missing, or lie on something else.
+fn words(found: &mut Found<'_>) {
+    let things = found.things;
+    for thing in things
+        .iter()
+        .filter(|t| t.mine && t.kind != ThingKind::Text)
+    {
+        let Some(text) = &thing.text else { continue };
+        let again = format!("erase \"{}\" and draw it with fewer words", thing.name);
+        let Some(label) = thing.label else {
+            let what = format!(
+                "the words {} are missing from {}",
+                quoted(text),
+                called(thing)
+            );
+            found.add("words", Severity::High, &[thing], what, again);
+            continue;
+        };
+        let room = match thing.kind {
+            ThingKind::Circle => 0.75,
+            ThingKind::Diamond => 0.55,
+            _ => 1.0,
+        };
+        let too_big = !thing.kind.joins()
+            && (label.rect.width > thing.rect.width.mul_add(room, SLACK)
+                || label.rect.height > thing.rect.height + SLACK);
+        if label.size < SMALLEST_WORDS || too_big {
+            let what = format!("the words in {} don't fit it", called(thing));
+            found.add("words", Severity::Medium, &[thing], what, again);
+        }
+        if thing.kind.joins() {
+            for other in things.iter().filter(|t| t.kind.solid() && !t.titled) {
+                if other.rect.grown(-SLACK).shared(label.rect) > 60.0 {
+                    let what = format!("the words on {} lie on {}", called(thing), called(other));
+                    let fix = format!("move \"{}\" further from the other end", other.name);
+                    found.add("words", Severity::Low, &[thing, other], what, fix);
+                }
+            }
+        }
+    }
+}
+
+/// Arrows of the agent's with an end tied to nothing, or a way through a shape.
+fn arrows(found: &mut Found<'_>) {
+    let things = found.things;
+    let known = |id: &String| things.iter().find(|thing| thing.id == *id);
+    for arrow in things.iter().filter(|t| t.mine && t.kind.joins()) {
+        let ends: Vec<Option<&Thing>> = arrow
+            .ends
+            .iter()
+            .map(|id| id.as_ref().and_then(known))
+            .collect();
+        let again = format!("erase \"{}\" and draw it again", arrow.name);
+        if ends.iter().any(Option::is_none) {
+            let what = format!("{} has a loose end", called(arrow));
+            found.add("loose_end", Severity::High, &[arrow], what, again.clone());
+        }
+        for thing in things.iter().filter(|t| t.kind.solid()) {
+            let an_end = ends
+                .iter()
+                .flatten()
+                .any(|end| end.id == thing.id || thing.rect.contains(end.rect));
+            if !an_end && thing.rect.grown(-SLACK * 2.0).crossed(&arrow.path) {
+                let what = format!("{} runs through {}", called(arrow), called(thing));
+                let fix = if thing.mine {
+                    format!("move \"{}\" out of its way", thing.name)
+                } else {
+                    again.clone()
+                };
+                found.add("through", Severity::Medium, &[arrow, thing], what, fix);
+            }
+        }
+    }
+}
+
+/// What the person can't see.
+fn unseen(found: &mut Found<'_>, view: Rect) {
+    let things = found.things;
+    for thing in things.iter().filter(|t| t.mine) {
+        let whole = thing.rect.grown(1.0);
+        if view.shared(whole) < whole.width * whole.height * 0.5 {
+            let what = format!("{} is out of their view", called(thing));
+            let fix = "leave it, or move it nearer the rest".to_owned();
+            found.add("out_of_view", Severity::Low, &[thing], what, fix);
+        }
+    }
+}
+
+/// Everything wrong with these things, the worst first. `absent` is what was asked for and isn't
+/// there, each with why, and `view` what the person can see.
+pub(crate) fn check(
+    things: &[Thing],
+    view: Option<Rect>,
+    absent: &[(String, String)],
+) -> Vec<Fault> {
+    let mut found = Found {
+        things,
+        all: everything(things),
+        faults: Vec::new(),
+    };
+    for (name, why) in absent {
+        found.faults.push(Fault {
+            problem: Problem {
+                rule: "missing",
+                severity: Severity::High,
+                names: vec![name.clone()],
+                at: "middle",
+                what: format!("{} is not there: {why}", quoted(name)),
+                fix: format!("draw \"{name}\" again if it still belongs"),
+            },
+            ids: Vec::new(),
+        });
+    }
+    overlaps(&mut found);
+    words(&mut found);
+    arrows(&mut found);
+    if let Some(view) = view {
+        unseen(&mut found, view);
+    }
+    let mut faults = found.faults;
+    faults.dedup();
+    faults.sort_by_key(|fault| fault.problem.severity);
+    faults.truncate(MOST_PROBLEMS);
+    faults
+}

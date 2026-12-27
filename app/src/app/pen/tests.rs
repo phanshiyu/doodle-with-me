@@ -1,12 +1,58 @@
-use super::*;
-use crate::domain::page::{Colour, Element, Shape};
+use std::fmt::Write;
 
-fn want(label: &str, right_of: Option<&str>, on_word: Option<&str>) -> Want {
-    Want {
+use super::*;
+use crate::domain::page::{Element, Shape};
+use crate::domain::talk::Problem;
+use crate::scene::fake_page::{self, element};
+
+fn thing(label: &str, place: Option<(Side, &str)>) -> Want {
+    shaped(Kind::Box, label, place)
+}
+
+fn shaped(kind: Kind, label: &str, place: Option<(Side, &str)>) -> Want {
+    want(Wanted::Thing {
+        kind,
         label: label.to_owned(),
+        name: None,
         colour: Colour::Plain,
-        right_of: right_of.map(str::to_owned),
-        on_word: on_word.map(str::to_owned),
+        place: place.map(|(side, of)| Place {
+            side,
+            of: of.to_owned(),
+        }),
+    })
+}
+
+fn arrow(from: &str, to: &str, label: &str) -> Want {
+    want(Wanted::Link {
+        kind: Kind::Arrow,
+        from: from.to_owned(),
+        to: to.to_owned(),
+        label: label.to_owned(),
+        name: None,
+        colour: Colour::Plain,
+    })
+}
+
+fn moving(target: &str, side: Side, of: &str) -> Want {
+    want(Wanted::Move {
+        target: target.to_owned(),
+        place: Place {
+            side,
+            of: of.to_owned(),
+        },
+    })
+}
+
+fn erasing(target: &str) -> Want {
+    want(Wanted::Erase {
+        target: target.to_owned(),
+    })
+}
+
+const fn want(wanted: Wanted) -> Want {
+    Want {
+        wanted,
+        on_word: None,
     }
 }
 
@@ -18,99 +64,288 @@ fn numbered() -> impl FnMut() -> String {
     }
 }
 
-fn boxes(scene: &Scene) -> Vec<Boxed> {
-    scene
-        .shapes()
-        .into_iter()
-        .filter_map(|shape| match shape {
-            Shape::Box(boxed) => Some(boxed),
-            Shape::Element(_) => None,
-        })
-        .collect()
+/// One sentence asking for these, drawn by the page at once.
+fn say(
+    scene: &mut Scene,
+    ids: &mut impl FnMut() -> String,
+    wants: &[Want],
+) -> (Vec<Planned>, Vec<String>) {
+    let out = place(scene, 1, "", wants, ids);
+    fake_page::draw(scene);
+    out
 }
 
-fn apart(scene: &Scene) -> bool {
-    let taken = scene.taken();
-    taken.iter().enumerate().all(|(i, a)| {
-        taken
-            .iter()
-            .skip(i.saturating_add(1))
-            .all(|b| !a.touches(*b, 0))
-    })
+fn mark_of(scene: &Scene, name: &str) -> Mark {
+    let found = scene.items().iter().find(|item| item.name == name);
+    assert!(found.is_some(), "there is no {name}");
+    found.map_or_else(
+        || {
+            mark(
+                String::new(),
+                Kind::Box,
+                Rect::new(0.0, 0.0, 0.0, 0.0),
+                "",
+                Colour::Plain,
+            )
+        },
+        |item| item.mark.clone(),
+    )
+}
+
+fn theirs(scene: &mut Scene, id: &str, kind: &str, at: Rect, fill: &str) {
+    let made = element(serde_json::json!({
+        "id": id, "type": kind, "version": 1, "x": at.x, "y": at.y,
+        "width": at.width, "height": at.height, "backgroundColor": fill,
+    }));
+    scene.person(made.into_iter().collect(), &[]);
 }
 
 #[test]
-fn the_first_box_is_in_view_and_the_next_goes_right_of_it() {
+fn rows_and_columns_line_up() {
     let mut scene = Scene::default();
     let mut ids = numbered();
-    place(&mut scene, 1, "", &[want("API", None, None)], &mut ids);
-    place(&mut scene, 2, "", &[want("Queue", None, None)], &mut ids);
-    let boxes = boxes(&scene);
-    assert_eq!(boxes.first().map(|b| (b.x, b.y)), Some(FIRST));
-    assert_eq!(
-        boxes.get(1).map(|b| (b.x, b.y)),
-        Some((300 + 190 + GAP, 260))
-    );
-    assert!(apart(&scene));
-}
-
-#[test]
-fn right_of_picks_the_named_box_and_never_lands_on_another() {
-    let mut scene = Scene::default();
-    let mut ids = numbered();
-    for label in ["API", "Worker", "Store"] {
-        place(&mut scene, 1, "", &[want(label, None, None)], &mut ids);
-    }
-    let (_, notes) = place(
+    say(
         &mut scene,
-        2,
-        "",
-        &[want("Queue", Some("api"), None)],
         &mut ids,
+        &[
+            thing("API", None),
+            thing("Queue", Some((Side::RightOf, "API"))),
+            thing("Database", Some((Side::Below, "API"))),
+            thing("Cache", Some((Side::Below, "API"))),
+        ],
     );
-    assert_eq!(notes, Vec::<String>::new());
-    assert_eq!(boxes(&scene).len(), 4);
-    assert!(apart(&scene));
+    let (api, queue) = (mark_of(&scene, "API"), mark_of(&scene, "Queue"));
+    let (base, cache) = (mark_of(&scene, "Database"), mark_of(&scene, "Cache"));
+    assert_eq!((api.x, api.y), (300, 260));
+    assert_eq!(queue.y, api.y, "one row");
+    assert_eq!(
+        queue.x,
+        api.x.saturating_add(api.width).saturating_add(100),
+        "evenly spaced"
+    );
+    let middle = |m: &Mark| m.x.saturating_add(m.width / 2);
+    assert_eq!(middle(&base), middle(&api), "one column");
+    assert_eq!(cache.y, base.y, "children share a row");
 }
 
 #[test]
 fn the_persons_shapes_are_left_uncovered() {
     let mut scene = Scene::default();
-    let element: Result<Element, _> = serde_json::from_str(
-        r#"{"id":"p","type":"ellipse","version":1,"x":250,"y":240,"width":400,"height":200}"#,
+    theirs(
+        &mut scene,
+        "p",
+        "ellipse",
+        Rect::new(250.0, 240.0, 400.0, 200.0),
+        "red",
     );
-    scene.person(element.ok().into_iter().collect(), &[]);
-    place(&mut scene, 1, "", &[want("API", None, None)], numbered());
-    assert_eq!(boxes(&scene).first().map(|b| b.x), Some(250 + 400 + GAP));
-    assert!(apart(&scene));
+    say(&mut scene, &mut numbered(), &[thing("API", None)]);
+    let api = Rect::of(&mark_of(&scene, "API"));
+    assert!(!api.touches(Rect::new(250.0, 240.0, 400.0, 200.0), 0.0));
 }
 
 #[test]
-fn an_unknown_neighbour_and_a_missing_word_are_said() {
+fn a_box_grows_to_hold_what_goes_inside_it() {
     let mut scene = Scene::default();
-    let (planned, notes) = place(
+    let mut ids = numbered();
+    say(
         &mut scene,
-        1,
-        "A box here.",
-        &[want("X", Some("nowhere"), Some("banana"))],
-        numbered(),
+        &mut ids,
+        &[thing("Cloud", None), thing("Next", None)],
     );
-    assert_eq!(notes.len(), 2);
+    say(
+        &mut scene,
+        &mut ids,
+        &[thing("API", Some((Side::Inside, "Cloud")))],
+    );
+    say(
+        &mut scene,
+        &mut ids,
+        &[thing("Worker", Some((Side::Inside, "Cloud")))],
+    );
+    say(
+        &mut scene,
+        &mut ids,
+        &[thing("Store", Some((Side::Inside, "Cloud")))],
+    );
+    let cloud = mark_of(&scene, "Cloud");
+    assert!(cloud.titled);
+    let next = Rect::of(&mark_of(&scene, "Next"));
+    assert!(!Rect::of(&cloud).touches(next, 0.0));
+    let inside: Vec<Rect> = ["API", "Worker", "Store"]
+        .map(|n| Rect::of(&mark_of(&scene, n)))
+        .into();
+    for (i, child) in inside.iter().enumerate() {
+        assert!(Rect::of(&cloud).contains(*child), "{child:?} in {cloud:?}");
+        assert!(
+            inside
+                .iter()
+                .skip(i.saturating_add(1))
+                .all(|o| !o.touches(*child, 0.0))
+        );
+    }
+    assert_eq!(problems(&scene), []);
+}
+
+#[test]
+fn a_container_and_its_children_said_at_once_need_no_growing() {
+    let mut scene = Scene::default();
+    let (planned, _) = say(
+        &mut scene,
+        &mut numbered(),
+        &[
+            thing("Backend", None),
+            thing("API", Some((Side::Inside, "Backend"))),
+            thing("Jobs", Some((Side::Inside, "Backend"))),
+        ],
+    );
+    assert_eq!(planned.len(), 3, "no move to grow it");
+    assert_eq!(problems(&scene), []);
+}
+
+#[test]
+fn an_arrow_runs_from_edge_to_edge_and_round_what_is_between() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    say(
+        &mut scene,
+        &mut ids,
+        &[
+            thing("A", None),
+            thing("B", Some((Side::RightOf, "A"))),
+            thing("C", Some((Side::RightOf, "B"))),
+            arrow("A", "C", "skips"),
+            arrow("A", "B", ""),
+        ],
+    );
+    let (a, b, c) = (
+        mark_of(&scene, "A"),
+        mark_of(&scene, "B"),
+        mark_of(&scene, "C"),
+    );
+    let round = mark_of(&scene, "skips");
+    assert!(round.points.len() > 2);
     assert_eq!(
-        strokes(&scene, &planned, &[]).first().map(|s| s.start_ms),
-        Some(0)
+        (round.from.as_ref(), round.to.as_ref()),
+        (Some(&a.shape), Some(&c.shape))
     );
+    assert!(
+        !Rect::of(&b)
+            .grown(-2.0)
+            .crossed(&crate::scene::path_of(&round))
+    );
+    let straight = mark_of(&scene, "A to B");
+    let path = crate::scene::path_of(&straight);
+    assert_eq!(path.len(), 2);
+    for (end, shape) in path.iter().copied().zip([&a, &b]) {
+        let far = Rect::of(shape).distance(end);
+        assert!((3.0..10.0).contains(&far), "{far}");
+    }
 }
 
 #[test]
-fn a_stroke_starts_on_its_word() {
+fn a_taken_name_gets_a_number_and_is_said() {
     let mut scene = Scene::default();
-    let text = "So the queue sits here.";
+    let mut ids = numbered();
+    say(&mut scene, &mut ids, &[thing("API", None)]);
+    let (_, notes) = say(&mut scene, &mut ids, &[thing("API", None)]);
+    assert!(notes.iter().any(|n| n.contains("\"API 2\"")), "{notes:?}");
+}
+
+#[test]
+fn what_cannot_be_drawn_is_said_and_remembered() {
+    let mut scene = Scene::default();
+    theirs(
+        &mut scene,
+        "p",
+        "rectangle",
+        Rect::new(0.0, 0.0, 100.0, 60.0),
+        "red",
+    );
+    let mut ids = numbered();
+    let (planned, notes) = say(
+        &mut scene,
+        &mut ids,
+        &[
+            arrow("nothing", "nowhere", "x"),
+            erasing("box 1"),
+            moving("box 1", Side::Below, "box 1"),
+        ],
+    );
+    assert_eq!(planned, Vec::new());
+    assert!(
+        notes.iter().any(|n| n.contains("ask them to erase")),
+        "{notes:?}"
+    );
+    assert!(
+        notes.iter().any(|n| n.contains("ask them to move")),
+        "{notes:?}"
+    );
+    assert!(problems(&scene).iter().any(|p| p.rule == "missing"));
+}
+
+#[test]
+fn a_moved_thing_takes_its_arrows_and_a_stop_puts_them_back() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    say(
+        &mut scene,
+        &mut ids,
+        &[
+            thing("API", None),
+            thing("Cache", None),
+            arrow("API", "Cache", ""),
+        ],
+    );
+    let before = scene.shapes();
+    let (planned, notes) = place(
+        &mut scene,
+        2,
+        "",
+        &[moving("Cache", Side::Below, "API")],
+        &mut ids,
+    );
+    assert_eq!(notes, Vec::<String>::new());
+    let drawn = strokes(&scene, &planned, &[]);
+    assert!(matches!(drawn.as_slice(), [Stroke::Move { also, .. }] if also.len() == 1));
+    let (api, cache) = (mark_of(&scene, "API"), mark_of(&scene, "Cache"));
+    assert!(cache.y > api.y.saturating_add(api.height));
+    assert!(scene.drop_unfinished(|sentence| sentence == 2));
+    assert_eq!(scene.shapes(), before);
+}
+
+#[test]
+fn erasing_takes_the_arrows_too_and_a_stop_keeps_them() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    say(
+        &mut scene,
+        &mut ids,
+        &[
+            thing("API", None),
+            thing("Cache", None),
+            arrow("API", "Cache", ""),
+        ],
+    );
+    let before = scene.shapes();
+    let (_, notes) = place(&mut scene, 2, "", &[erasing("Cache")], &mut ids);
+    assert!(notes.iter().any(|n| n.contains("also takes")), "{notes:?}");
+    assert_eq!(scene.shapes().len(), 1);
+    assert!(scene.drop_unfinished(|_| true));
+    assert_eq!(scene.shapes(), before);
+}
+
+#[test]
+fn strokes_follow_the_words_and_one_another() {
+    let mut scene = Scene::default();
+    let mut first = thing("Queue", None);
+    first.on_word = Some("Queue,".to_owned());
+    let mut second = thing("Worker", None);
+    second.on_word = Some("queue".to_owned());
     let (planned, notes) = place(
         &mut scene,
         1,
-        text,
-        &[want("Queue", None, Some("Queue,"))],
+        "So the queue sits here.",
+        &[first, second],
         numbered(),
     );
     assert_eq!(notes, Vec::<String>::new());
@@ -123,9 +358,243 @@ fn a_stroke_starts_on_its_word() {
             end_ms: i.saturating_mul(100).saturating_add(140),
         })
         .collect();
-    let drawn = strokes(&scene, &planned, &words);
+    let times: Vec<(u64, u64)> = strokes(&scene, &planned, &words)
+        .iter()
+        .map(|stroke| match stroke {
+            Stroke::Draw {
+                start_ms, end_ms, ..
+            }
+            | Stroke::Move {
+                start_ms, end_ms, ..
+            }
+            | Stroke::Erase {
+                start_ms, end_ms, ..
+            } => (*start_ms, *end_ms),
+        })
+        .collect();
+    assert_eq!(times.first().map(|t| t.0), Some(250));
     assert_eq!(
-        drawn.first().map(|s| (s.start_ms, s.end_ms)),
-        Some((250, 250 + DRAWING_MS))
+        times.get(1).map(|t| t.0),
+        times.first().map(|t| t.1),
+        "one after the other"
     );
+}
+
+fn problems(scene: &Scene) -> Vec<Problem> {
+    scene.look(None).1
+}
+
+fn through(problem: &Problem) -> bool {
+    problem.rule == "through"
+}
+
+/// Numbers that look random and are the same every run.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        let sides = u64::try_from(sides).unwrap_or(1);
+        usize::try_from(self.0.checked_rem(sides).unwrap_or(0)).unwrap_or(0)
+    }
+
+    fn pick<'a, T>(&mut self, from: &'a [T]) -> Option<&'a T> {
+        from.get(self.roll(from.len()))
+    }
+
+    fn label(&mut self) -> String {
+        let mut label = String::new();
+        for i in 0..=self.roll(3) {
+            let word = self.pick(&[
+                "API",
+                "Queue",
+                "Feed service",
+                "DB",
+                "Cache",
+                "Upload worker",
+                "CDN",
+            ]);
+            write!(
+                label,
+                "{}{}",
+                if i > 0 { " " } else { "" },
+                word.unwrap_or(&"x")
+            )
+            .ok();
+        }
+        label.chars().take(40).collect()
+    }
+}
+
+/// One thing somebody drawing a design might ask for, about what is already there.
+fn anything(dice: &mut Dice, scene: &Scene) -> Want {
+    let things = scene.things();
+    let shapes: Vec<&Thing> = things.iter().filter(|t| t.kind.solid()).collect();
+    let near = dice.pick(&shapes).map(|t| t.name.clone());
+    let side = *dice
+        .pick(&[Side::RightOf, Side::LeftOf, Side::Above, Side::Below])
+        .unwrap_or(&Side::Below);
+    let kind = *dice
+        .pick(&[
+            Kind::Box,
+            Kind::Box,
+            Kind::Circle,
+            Kind::Diamond,
+            Kind::Text,
+        ])
+        .unwrap_or(&Kind::Box);
+    let label = dice.label();
+    let Some(near) = near else {
+        return shaped(kind, &label, None);
+    };
+    match dice.roll(12) {
+        0..=2 => {
+            let other = dice
+                .pick(&shapes)
+                .map_or_else(String::new, |t| t.name.clone());
+            let words = if dice.roll(3) == 0 { "reads" } else { "" };
+            arrow(&near, &other, words)
+        }
+        3 => shaped(kind, &label, Some((Side::Inside, &near))),
+        4 => moving(
+            &near,
+            side,
+            &dice
+                .pick(&shapes)
+                .map_or_else(String::new, |t| t.name.clone()),
+        ),
+        5 => erasing(&near),
+        6 => shaped(kind, &label, None),
+        _ => shaped(kind, &label, Some((side, &near))),
+    }
+}
+
+/// Nothing lands on anything, arrows stay tied at both ends, and words fit.
+#[test]
+fn many_random_boards_stay_tidy() {
+    let (mut arrows, mut through_boards) = (0_u32, 0_u32);
+    let mut failures = Vec::new();
+    for seed in 1..=300_u64 {
+        // Spread the seeds out.
+        let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let mut scene = Scene::default();
+        let mut ids = numbered();
+        // Some seeds start with the person's own shapes about.
+        for n in 0..dice.roll(5) {
+            let at = |dice: &mut Dice| f64::from(u16::try_from(dice.roll(900)).unwrap_or(0));
+            let spot = Rect::new(at(&mut dice), at(&mut dice), 140.0, 80.0);
+            theirs(&mut scene, &format!("p{n}"), "rectangle", spot, "red");
+        }
+        let theirs_before: Vec<Element> = scene
+            .shapes()
+            .into_iter()
+            .filter_map(|shape| match shape {
+                Shape::Element(element) => Some(element),
+                Shape::Mark(_) => None,
+            })
+            .collect();
+        let mut asked = Vec::new();
+        for _ in 0..dice.roll(10).saturating_add(4) {
+            let next = anything(&mut dice, &scene);
+            say(&mut scene, &mut ids, std::slice::from_ref(&next));
+            asked.push(next);
+            let bad: Vec<Problem> = problems(&scene)
+                .into_iter()
+                .filter(|p| !(through(p) || p.rule == "missing" || p.what.contains("lie on")))
+                .collect();
+            if !bad.is_empty() {
+                let what: Vec<&str> = bad.iter().map(|p| p.what.as_str()).collect();
+                failures.push(format!("seed {seed} at step {}: {what:?}", asked.len()));
+                break;
+            }
+        }
+        let kept = scene.shapes();
+        assert!(
+            theirs_before
+                .iter()
+                .all(|e| kept.contains(&Shape::Element(e.clone()))),
+            "seed {seed}"
+        );
+        let things = scene.things();
+        for one in things.iter().filter(|t| t.kind.joins()) {
+            arrows = arrows.saturating_add(1);
+            for (end, at) in one.ends.iter().zip([one.path.first(), one.path.last()]) {
+                let shape = things.iter().find(|t| Some(&t.id) == end.as_ref());
+                let far = shape.zip(at).map(|(shape, at)| shape.rect.distance(*at));
+                if far.is_none_or(|far| far >= 12.0) {
+                    failures.push(format!("seed {seed}: {} ends {far:?} away", one.name));
+                }
+            }
+        }
+        through_boards =
+            through_boards.saturating_add(u32::from(problems(&scene).iter().any(through)));
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+    // "Where they can": a few boards have an arrow with no clean way.
+    assert!(arrows > 300, "{arrows}");
+    assert!(
+        through_boards.saturating_mul(10) < 300,
+        "{through_boards} boards of 300 have an arrow through a shape"
+    );
+}
+
+#[test]
+fn forty_five_things_keep_their_names_and_stay_apart() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    let mut last = "Phone".to_owned();
+    say(&mut scene, &mut ids, &[thing(&last, None)]);
+    for n in 0..22 {
+        let name = format!("Service {n}");
+        let side = if n % 4 == 0 {
+            Side::Below
+        } else {
+            Side::RightOf
+        };
+        say(
+            &mut scene,
+            &mut ids,
+            &[thing(&name, Some((side, &last))), arrow(&last, &name, "")],
+        );
+        last = name;
+    }
+    let (things, problems, _) = scene.look(None);
+    assert_eq!(things.len(), 45);
+    let mut names: Vec<&str> = things.iter().map(|t| t.name.as_str()).collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), 45);
+    let bad: Vec<&Problem> = problems.iter().filter(|p| !through(p)).collect();
+    assert_eq!(bad, Vec::<&Problem>::new());
+}
+
+#[test]
+fn the_plan_is_put_right_before_the_pen_moves() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    say(&mut scene, &mut ids, &[thing("A", None), thing("B", None)]);
+    // A shape planned on top of another, and an arrow planned through a third.
+    let (a, b) = (mark_of(&scene, "A"), mark_of(&scene, "B"));
+    let mut planned = Vec::new();
+    let mut lying = mark("s9".to_owned(), Kind::Box, Rect::of(&a), "C", Colour::Plain);
+    lying.x = lying.x.saturating_add(20);
+    scene.draw(Item {
+        mark: lying,
+        name: "C".to_owned(),
+        sentence: 2,
+        around: Vec::new(),
+    });
+    planned.push(Planned {
+        shape: "s9".to_owned(),
+        word: None,
+        on_word: None,
+    });
+    let mut notes = Vec::new();
+    mend(&mut scene, &planned, &mut notes);
+    let moved = Rect::of(&mark_of(&scene, "C"));
+    assert!(!moved.touches(Rect::of(&a), 0.0) && !moved.touches(Rect::of(&b), 0.0));
+    assert!(notes.iter().any(|n| n.contains("moved \"C\"")), "{notes:?}");
+    assert!(matches!(scene.act("s9"), Some(Act::Draw(m)) if Rect::of(m) == moved));
 }
