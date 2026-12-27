@@ -20,7 +20,8 @@ pub(super) const INSTRUCTIONS: &str = "\
 You can talk with the person aloud over a shared whiteboard.
 
 The person hears only what you pass to say. Talk the way people talk on the phone: short \
-sentences, no code, no file paths, no lists, no markdown.
+sentences, no code, no file paths, no lists, no markdown. Start each answer with a few words, \
+such as \"Good question.\" or \"Sure, look.\", as its own sentence, so that they hear you at once.
 
 Call start once. Then call listen, answer with say, one sentence in each call, and call listen \
 again. Keep going until listen returns ended or the person says goodbye.
