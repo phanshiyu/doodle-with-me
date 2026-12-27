@@ -109,6 +109,7 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
+      # Every job has to say success. A job that never got a computer to run on says something else.
       - env:
-          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
-        run: test "$FAILED" = false
+          PASSED: ${{ needs.packages.result == 'success' && needs.board.result == 'success' && needs.rust.result == 'success' }}
+        run: test "$PASSED" = true
