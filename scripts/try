@@ -38,7 +38,9 @@ app, models, dir, remote = sys.argv[1:]
 args = ["--models", models] + (["--no-browser", "--port", "4747"] if remote else [])
 servers = {"doodle-with-me": {"command": app, "args": args}}
 hook = {"type": "command", "command": f"{shlex.quote(app)} hook", "timeout": 2}
-settings = {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [hook]}]}}
+# The second tells the app when Claude's memory was cut, so it sends the board again.
+settings = {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [hook]}],
+                      "SessionStart": [{"matcher": "compact|clear|resume|fork", "hooks": [hook]}]}}
 json.dump({"mcpServers": servers}, open(f"{dir}/mcp.json", "w"))
 json.dump(settings, open(f"{dir}/settings.json", "w"))
 PY

@@ -179,6 +179,13 @@ fn a_finished_sentence_speech_is_sure_of_gets_400_ms() {
     sim.quiet("Add a queue.");
     assert_eq!(listened(&sim.pass(80)), None);
     assert_eq!(listened(&sim.pass(40)), Some(said("Add a queue.", "")));
+    // A word or two may be the start of more: "No. Put a cache there."
+    sim.give(Input::Listen { call: 3 });
+    sim.talk();
+    sim.pass(500);
+    sim.quiet("No.");
+    assert_eq!(listened(&sim.pass(280)), None);
+    assert_eq!(listened(&sim.pass(40)), Some(said("No.", "")));
     // One it is not sure of waits as long as any other.
     sim.give(Input::Listen { call: 2 });
     sim.talk();

@@ -1,43 +1,27 @@
 {
   "to_page": [
-    {
-      "type": "board",
-      "shapes": [
-        { "shape": "s1", "kind": "box", "x": 120, "y": 200, "width": 190, "height": 92, "label": "API", "colour": "blue" },
-        { "id": "p1", "type": "ellipse", "version": 3, "x": 400, "y": 200, "width": 120, "height": 80 }
-      ]
-    },
-    { "type": "call", "state": "open" },
-    {
-      "type": "say",
-      "sentence": 7,
-      "rate": 24000,
-      "words": [
-        { "text": "The", "start_ms": 180, "end_ms": 290 },
-        { "text": "queue", "start_ms": 290, "end_ms": 620 }
-      ],
-      "length_ms": 1900,
-      "strokes": [
-        { "shape": "s2", "kind": "box", "x": 520, "y": 200, "width": 190, "height": 92, "label": "Queue", "colour": "yellow", "start_ms": 290, "end_ms": 1500 }
-      ]
-    },
-    { "type": "say_done", "sentence": 7 },
-    { "type": "duck", "sentence": 7 },
-    { "type": "resume", "sentence": 7 },
-    { "type": "stop", "sentence": 7 },
-    { "type": "caption", "who": "you", "text": "Put a queue there." }
+    {"type": "image", "id": "f1", "data": "data:image/png;base64,iVBORw0KGgo="},
+    {"type": "board", "shapes": [{"shape": "s1", "kind": "box", "x": 120, "y": 200, "width": 180, "height": 90, "label": "API", "colour": "blue"}, {"shape": "s2", "kind": "box", "x": 520, "y": 200, "width": 180, "height": 90, "label": "Queue", "colour": "yellow"}, {"shape": "s3", "kind": "arrow", "x": 308, "y": 245, "width": 204, "height": 0, "label": "jobs", "colour": "plain", "points": [[0, 0], [204, 0]], "from": "s1", "to": "s2"}, {"shape": "s4", "kind": "circle", "x": 120, "y": 400, "width": 160, "height": 120, "label": "DB", "colour": "green", "titled": true}, {"id": "p1", "type": "ellipse", "version": 3, "x": 400, "y": 200, "width": 120, "height": 80}]},
+    {"type": "call", "state": "open"},
+    {"type": "say", "sentence": 7, "rate": 24000, "words": [{"text": "The", "start_ms": 180, "end_ms": 290}, {"text": "queue", "start_ms": 290, "end_ms": 620}], "length_ms": 1900, "strokes": [{"act": "draw", "mark": {"shape": "s2", "kind": "box", "x": 520, "y": 200, "width": 180, "height": 90, "label": "Queue", "colour": "yellow"}, "start_ms": 290, "end_ms": 1100}, {"act": "draw", "mark": {"shape": "s3", "kind": "arrow", "x": 308, "y": 245, "width": 204, "height": 0, "label": "jobs", "colour": "plain", "points": [[0, 0], [204, 0]], "from": "s1", "to": "s2"}, "start_ms": 1100, "end_ms": 1500}, {"act": "draw", "mark": {"shape": "s5", "kind": "diamond", "x": 120, "y": 500, "width": 220, "height": 120, "label": "retry?", "colour": "red"}, "start_ms": 1500, "end_ms": 1700}, {"act": "draw", "mark": {"shape": "s6", "kind": "text", "x": 520, "y": 310, "width": 90, "height": 32, "label": "one day", "colour": "plain"}, "start_ms": 1700, "end_ms": 1800}, {"act": "draw", "mark": {"shape": "s7", "kind": "line", "x": 100, "y": 600, "width": 300, "height": 0, "label": "", "colour": "plain", "points": [[0, 0], [300, 0]], "from": "s4", "to": "s5"}, "start_ms": 1800, "end_ms": 1900}, {"act": "draw", "mark": {"shape": "s8", "kind": "ring", "x": 480, "y": 160, "width": 260, "height": 170, "label": "", "colour": "red"}, "start_ms": 1900, "end_ms": 2300}, {"act": "move", "shape": "s9", "mark": {"shape": "s1", "kind": "box", "x": 120, "y": 380, "width": 180, "height": 90, "label": "API", "colour": "blue"}, "also": [{"shape": "s3", "kind": "arrow", "x": 210, "y": 372, "width": 310, "height": 127, "label": "jobs", "colour": "plain", "points": [[0, 0], [310, -127]], "from": "s1", "to": "s2"}], "start_ms": 2300, "end_ms": 2900}, {"act": "erase", "shape": "s10", "targets": ["s6"], "start_ms": 2900, "end_ms": 3200}]},
+    {"type": "say_done", "sentence": 7},
+    {"type": "duck", "sentence": 7},
+    {"type": "resume", "sentence": 7},
+    {"type": "stop", "sentence": 7},
+    {"type": "caption", "who": "you", "text": "Put a queue there."},
+    {"type": "look", "id": 3, "parts": [["s1", "s3"]]}
   ],
   "to_app": [
-    { "type": "join" },
-    { "type": "mute", "on": true },
-    { "type": "hang_up" },
-    { "type": "progress", "sentence": 7, "played_ms": 800, "finished": [] },
-    { "type": "played", "sentence": 7 },
-    { "type": "stopped", "sentence": 7, "played_ms": 900, "finished": ["s2"] },
-    {
-      "type": "shapes",
-      "changed": [{ "id": "p1", "type": "ellipse", "version": 4, "x": 420, "y": 200, "width": 120, "height": 80 }],
-      "removed": ["s1"]
-    }
+    {"type": "join"},
+    {"type": "mute", "on": true},
+    {"type": "hang_up"},
+    {"type": "progress", "sentence": 7, "played_ms": 800, "finished": []},
+    {"type": "played", "sentence": 7},
+    {"type": "stopped", "sentence": 7, "played_ms": 900, "finished": ["s2"]},
+    {"type": "shapes", "changed": [{"id": "p1", "type": "ellipse", "version": 4, "x": 420, "y": 200, "width": 120, "height": 80}], "removed": ["s1"]},
+    {"type": "drawn", "changed": [{"id": "s2", "type": "rectangle", "version": 2, "x": 520, "y": 200, "width": 180, "height": 90}], "removed": []},
+    {"type": "view", "x": 0, "y": 0, "width": 1280, "height": 640},
+    {"type": "picture", "id": 3, "pngs": ["iVBORw0KGgo="]},
+    {"type": "image", "id": "f1", "data": "data:image/png;base64,iVBORw0KGgo="}
   ]
 }

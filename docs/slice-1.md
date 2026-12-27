@@ -108,7 +108,7 @@ Page to app:
 
 ## The hook
 
-`doodle-with-me hook` runs before each of the agent's tool calls, except for our own tools. It finds the app of its own session and asks whether the person said something. If not, or if there's no call, it prints nothing and the tool runs. It takes 50 ms at most, and any fault of its own lets the tool run.
+`doodle-with-me hook` runs before each of the agent's tool calls, except for our own tools. It finds the app of its own session and asks whether the person said something. If not, or if there's no call, it prints nothing and the tool runs. It usually takes about 10 ms, and gives up after 150, and any fault of its own lets the tool run.
 
 If the person did say something, the tool call is held back and the agent gets the words instead. It can run the tool again if it still wants to.
 
@@ -122,7 +122,7 @@ Each call gets a folder in `.doodle-with-me/` in the project: `board.json` and `
 
 [A formal model](../models/turns/Turns.tla) checks these.
 
-1. The person has finished after 600 ms of quiet. It's 400 ms after a finished sentence that speech is sure of, and 1.6 s if the words end in a way that nobody ends a sentence ("and", "but", "the").
+1. The person has finished after 600 ms of quiet. It's 400 ms after a finished sentence of three words or more that speech is sure of, and 1.6 s if the words end in a way that nobody ends a sentence ("and", "but", "the").
 2. While the agent is talking, `talking` ducks at once.
 3. Words stop the agent when speech is sure of them, or when two readings in a row begin with the same real word. Listening noises ("mm-hm", "yeah", "right", "okay", "I see") never do. If nothing stopped it by the time of the quiet, it carries on, and a nod or up to three unsure words are dropped. If its last sentence had ended before that quiet, they're an answer and are kept.
 4. Sound with no words never stops the agent. After 1.5 s of it the voice comes back up, even if the sound goes on, and nobody waits for it to end. Words that show up later still count.

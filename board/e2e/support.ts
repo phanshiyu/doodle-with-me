@@ -85,6 +85,8 @@ export async function open(page: Page): Promise<Opened> {
   page.on("console", (message) => {
     // The tests' own reading of pixels sets this one off.
     if (message.text().startsWith("Canvas2D: Multiple readback operations")) return;
+    // Excalidraw listens for `unload`, which newer Chromes don't allow any more. It loses nothing by it.
+    if (message.text().startsWith("Permissions policy violation: unload")) return;
     if (message.type() === "error" || message.type() === "warning") problems.push(message.text());
   });
   page.on("request", (request) => {
@@ -150,8 +152,22 @@ export const BOX = { kind: "box", width: 190, height: 92 };
 export const YELLOW = "ffec99";
 export const BLUE = "a5d8ff";
 
-export const say = (app: FakeApp, sentence: number, ms: number, stroke: object, rate = 24_000): void => {
-  app.send({ type: "say", sentence, rate, words: [], length_ms: ms, strokes: [stroke] });
+/** A mark with its times, as these tests write one. */
+export interface Timed {
+  start_ms: number;
+  end_ms: number;
+}
+
+export const drawing = <T extends Timed>({ start_ms, end_ms, ...mark }: T) => ({ act: "draw", mark, start_ms, end_ms });
+
+export const say = (
+  app: FakeApp,
+  sentence: number,
+  ms: number,
+  stroke: Timed & Record<string, unknown>,
+  rate = 24_000,
+): void => {
+  app.send({ type: "say", sentence, rate, words: [], length_ms: ms, strokes: [drawing(stroke)] });
   app.voice(sentence, tone(ms, rate));
   app.send({ type: "say_done", sentence });
 };

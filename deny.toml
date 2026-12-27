@@ -1,5 +1,7 @@
 [graph]
 all-features = true
+# What we build for. Crates only other systems would need are not in the program.
+targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]
 
 [advisories]
 version = 2
@@ -35,9 +37,6 @@ skip = [
   { crate = "crypto-common@0.1", reason = "under digest 0.10" },
   { crate = "cpufeatures@0.2", reason = "under sha1 0.10" },
   { crate = "base64@0.22", reason = "axum; ort's download script is on 0.23" },
-  { crate = "getrandom@0.3", reason = "tungstenite's random numbers; the app uses it too" },
-  { crate = "r-efi@5", reason = "under getrandom 0.3, for a platform we don't build" },
-  { crate = "windows-sys@0.52", reason = "tokio's signal handling, on Windows only" },
 ]
 deny = [
   { name = "openssl", reason = "rustls only" },
@@ -46,6 +45,34 @@ deny = [
   # espeak-ng is GPL and runs as its own process.
   { name = "espeak-rs", reason = "espeak-ng is never linked" },
   { name = "espeak-rs-sys", reason = "espeak-ng is never linked" },
+]
+
+# A build script runs on the computer that builds, so every crate that has one is named here. A new
+# one is a decision, not a surprise.
+[bans.build]
+allow-build-scripts = [
+  # Ours.
+  "doodle-speech",
+  "doodle-with-me",
+  # Fetches ONNX Runtime over rustls and checks it against a fingerprint inside the crate.
+  "ort-sys",
+  "aws-lc-rs",
+  "aws-lc-sys",
+  "rustls",
+  # These only look at the compiler or the processor.
+  "cpufeatures",
+  "generic-array",
+  "getrandom",
+  "httparse",
+  "libc",
+  "proc-macro2",
+  "quote",
+  "serde",
+  "serde_core",
+  "serde_json",
+  "thiserror",
+  "zerocopy",
+  "zmij",
 ]
 
 [sources]

@@ -1,18 +1,21 @@
 #!/bin/sh
 # Turned on with: git config core.hooksPath .githooks
-# Runs the gate of each side the commit touches.
+# Runs the gate of each side the commit touches, unless it already passed on the same files.
 set -eu
 root=$(git rev-parse --show-toplevel)
 changed=$(git diff --cached --name-only)
 touches() { printf '%s\n' "$changed" | grep -q -E "$1"; }
-# On a small computer big jobs take turns, when there is a command for that.
-run() {
-  if command -v heavy >/dev/null 2>&1; then heavy "$@"; else "$@"; fi
-}
+# New or changed packages: how old, from where, and whether they want to run something.
+if touches '((^|/)package(-lock)?\.json$|^board/(\.npmrc$|stubs/)|^scripts/check-npm-rules\.mjs$)'; then
+  node "$root/scripts/check-npm-rules.mjs" board
+fi
+if touches '^(Cargo\.lock|deny\.toml|scripts/check-cargo-rules\.py)$'; then
+  python3 -I "$root/scripts/check-cargo-rules.py"
+fi
 # The app's tests read the page's example messages.
 if touches '^(app/|speech/|board/src/protocol/examples\.json$|Cargo\.(toml|lock)$|(rust-toolchain|rustfmt|clippy|deny)\.toml$|scripts/(check\.sh|limit)$)'; then
-  run "$root/scripts/check.sh"
+  "$root/scripts/once" rust scripts/check.sh
 fi
 if touches '^board/'; then
-  run npm --prefix "$root/board" run check
+  "$root/scripts/once" board npm --prefix board run check
 fi

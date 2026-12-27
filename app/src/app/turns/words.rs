@@ -66,7 +66,10 @@ pub(crate) fn scrap(text: &str) -> bool {
     split(text).count() <= SCRAP_WORDS
 }
 
-/// Whether the words end the way a finished sentence is written.
+/// Whether the words end the way a finished sentence is written. A word or two is not enough:
+/// "No." is often followed by what they want instead.
 pub(crate) fn ends_sentence(text: &str) -> bool {
-    text.trim_end().ends_with(['.', '?', '!', '。', '？', '！']) && !dangling(text)
+    split(text).count() > 2
+        && text.trim_end().ends_with(['.', '?', '!', '。', '？', '！'])
+        && !dangling(text)
 }

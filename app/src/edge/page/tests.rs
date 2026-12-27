@@ -37,22 +37,25 @@ fn round_trips<T: serde::Serialize + for<'a> Deserialize<'a>>(examples: &[Value]
 #[test]
 fn every_example_message_is_read_and_written_as_it_stands() {
     let examples = examples();
-    assert_eq!(examples.to_page.len(), 8);
-    assert_eq!(examples.to_app.len(), 7);
+    assert_eq!(examples.to_page.len(), 10);
+    assert_eq!(examples.to_app.len(), 11);
     round_trips::<ToPage>(&examples.to_page);
     round_trips::<FromPage>(&examples.to_app);
 }
 
 #[test]
-fn a_box_and_an_element_are_told_apart() {
-    let board = examples().to_page.into_iter().next();
+fn a_mark_and_an_element_are_told_apart() {
+    let board = examples()
+        .to_page
+        .into_iter()
+        .find(|message| message.get("type") == Some(&Value::String("board".to_owned())));
     let Some(Ok(ToPage::Board { shapes })) = board.map(serde_json::from_value::<ToPage>) else {
         assert!(EXAMPLES.is_empty(), "the board example is gone");
         return;
     };
     assert!(matches!(
         shapes.as_slice(),
-        [Shape::Box(_), Shape::Element(_)]
+        [.., Shape::Mark(_), Shape::Element(_)]
     ));
 }
 

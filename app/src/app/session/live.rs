@@ -10,9 +10,10 @@ use crate::app::turns::{Input, Output};
 use crate::domain::page::{CallState, FromPage, ToPage, Who, Word};
 use crate::domain::ports::{SpeechEvent, SpeechLost};
 
-use crate::domain::talk::{Told, Want};
+use crate::domain::talk::{News, Told, Want};
 
-use super::{Call, Listened, Msg, Outside, PageOut, Sayed, Session, Started};
+use super::seeing::{Asker, Seeing};
+use super::{Call, Listened, Looked, Msg, Outside, PageOut, Sayed, Session, Started};
 
 /// How long `start` waits for the person to join.
 const JOIN_MS: u64 = 60_000;
@@ -25,7 +26,7 @@ const MOST_VOICING: usize = 64;
 #[derive(Debug, Default)]
 pub(super) struct Voicing {
     text: String,
-    boxes: Vec<Planned>,
+    strokes: Vec<Planned>,
     /// The page has its `say`.
     sent: bool,
     sounded: bool,
@@ -47,11 +48,13 @@ pub(super) struct Live {
     joined: bool,
     ready: bool,
     lost: Option<SpeechLost>,
-    ducked: bool,
+    /// The page or speech is going, so a stop now is not the person cutting in.
+    losing: bool,
     starting: Vec<(oneshot::Sender<Started>, u64)>,
     listens: HashMap<u64, oneshot::Sender<Listened>>,
     says: HashMap<u64, Asked>,
-    hooks: HashMap<u64, oneshot::Sender<Option<Told>>>,
+    hooks: HashMap<u64, oneshot::Sender<Option<(Told, News)>>>,
+    pub(super) seeing: Seeing,
     /// By sentence number.
     voicing: BTreeMap<u64, Voicing>,
 }
@@ -65,17 +68,23 @@ impl Live {
             joined: false,
             ready: false,
             lost: None,
-            ducked: false,
+            losing: false,
             starting: Vec::new(),
             listens: HashMap::new(),
             says: HashMap::new(),
             hooks: HashMap::new(),
+            seeing: Seeing::default(),
             voicing: BTreeMap::new(),
         }
     }
 
     /// Queues something for the page. `false` when the page has stopped taking it.
-    fn send(&mut self, out: PageOut) -> bool {
+    /// Whether somebody is on the board.
+    pub(super) const fn has_board(&self) -> bool {
+        self.joined && self.page.is_some()
+    }
+
+    pub(super) fn send(&mut self, out: PageOut) -> bool {
         let Some((_, sender)) = &self.page else {
             return true;
         };
@@ -113,6 +122,7 @@ impl<O: Outside> Session<O> {
                 boxes,
                 reply,
             } => self.say(call, text, boxes, reply),
+            Msg::Look { call, asked, reply } => self.look(call, asked, reply),
             Msg::End { done } => {
                 self.end().await;
                 done.send(()).ok();
@@ -121,6 +131,9 @@ impl<O: Outside> Session<O> {
                 if let Some(live) = &mut self.live {
                     live.listens.remove(&call);
                     live.says.remove(&call);
+                    live.seeing.cancel(call);
+                    self.untell(Asker::Call(call));
+                    self.unsee(call);
                     self.turn(Input::Cancel { call });
                 }
             }
@@ -164,15 +177,28 @@ impl<O: Outside> Session<O> {
                     reply.send(None).ok();
                 }
             },
-            Msg::HookAcks { hook } => self.turn(Input::HookAcks { hook }),
-            Msg::HookDies { hook } => self.turn(Input::HookDies { hook }),
+            Msg::Forgot => self.forgot(),
+            Msg::HookAcks { hook } => {
+                self.told_for_good(Asker::Hook(hook));
+                // The hook has given them the words, so a `look` has none to wait for.
+                if let Some(live) = &mut self.live {
+                    live.seeing.told();
+                }
+                self.turn(Input::HookAcks { hook });
+            }
+            Msg::HookDies { hook } => {
+                self.untell(Asker::Hook(hook));
+                self.turn(Input::HookDies { hook });
+            }
         }
         self.answer_start();
+        self.answer_looks();
     }
 
     pub(super) fn tick(&mut self) {
         self.turn(Input::Tick);
         self.answer_start();
+        self.answer_looks();
     }
 
     fn start(&mut self, reply: oneshot::Sender<Started>) {
@@ -280,7 +306,16 @@ impl<O: Outside> Session<O> {
             live.page = Some((page, sender));
         }
         let shapes = self.scene.shapes();
+        let images: Vec<(String, String)> = self
+            .scene
+            .images()
+            .map(|(id, data)| (id.clone(), data.clone()))
+            .collect();
         if let Some(live) = &mut self.live {
+            // Before the board, so that what shows them has them.
+            for (id, data) in images {
+                live.send(PageOut::Message(ToPage::Image { id, data }));
+            }
             live.send(PageOut::Message(ToPage::Board { shapes }));
             live.send(PageOut::Message(ToPage::Call {
                 state: CallState::Waiting,
@@ -290,13 +325,24 @@ impl<O: Outside> Session<O> {
 
     /// Nothing unfinished will be played or drawn.
     fn page_lost(&mut self) {
-        self.turn(Input::PageLost);
+        self.lose(Input::PageLost);
         if self.scene.drop_unfinished(|_| true) {
             self.save_board();
         }
     }
 
-    fn save_board(&mut self) {
+    /// Lets `turns` know something is gone. It stops what was unfinished, which nobody asked for.
+    fn lose(&mut self, input: Input) {
+        if let Some(live) = &mut self.live {
+            live.losing = true;
+        }
+        self.turn(input);
+        if let Some(live) = &mut self.live {
+            live.losing = false;
+        }
+    }
+
+    pub(super) fn save_board(&mut self) {
         if let Some(live) = &mut self.live {
             live.call.journal.board(&self.scene.shapes());
         }
@@ -338,14 +384,8 @@ impl<O: Outside> Session<O> {
                     played_ms,
                 });
             }
-            FromPage::Played { sentence } => {
-                // While ducked the pen still has work, which a stop may yet take away.
-                if !live.ducked {
-                    self.scene.finish_sentences(|n| n <= sentence);
-                    self.save_board();
-                }
-                self.turn(Input::Played { sentence });
-            }
+            // Only `finished` says what the pen has drawn: it may still be at it.
+            FromPage::Played { sentence } => self.turn(Input::Played { sentence }),
             FromPage::Stopped {
                 sentence,
                 played_ms,
@@ -363,6 +403,14 @@ impl<O: Outside> Session<O> {
             FromPage::Shapes { changed, removed } => {
                 self.scene.person(changed, &removed);
                 self.save_board();
+                self.want_picture();
+            }
+            FromPage::Drawn { changed, removed } => {
+                self.scene.drawn(changed, &removed);
+                self.save_board();
+            }
+            FromPage::View { .. } | FromPage::Picture { .. } | FromPage::Image { .. } => {
+                self.page_shows(message);
             }
         }
     }
@@ -434,12 +482,12 @@ impl<O: Outside> Session<O> {
             }
             SpeechEvent::Restarted => {
                 live.ready = false;
-                self.turn(Input::SpeechLost);
+                self.lose(Input::SpeechLost);
             }
             SpeechEvent::Lost(lost) => {
                 tracing::error!(why = lost.why(), "speech is gone");
                 live.lost = Some(lost);
-                self.turn(Input::SpeechLost);
+                self.lose(Input::SpeechLost);
             }
         }
     }
@@ -457,7 +505,7 @@ impl<O: Outside> Session<O> {
             return;
         };
         voicing.sent = true;
-        let strokes = pen::strokes(&self.scene, &voicing.boxes, &words);
+        let strokes = pen::strokes(&self.scene, &voicing.strokes, &words);
         let text = voicing.text.clone();
         live.call.journal.words(Who::Agent, &text);
         let taken = live.send(PageOut::Message(ToPage::Say {
@@ -493,24 +541,20 @@ impl<O: Outside> Session<O> {
         let mut taken = true;
         match output {
             Output::Duck { sentence } => {
-                live.ducked = true;
                 step("duck_sent", now, Some(sentence));
                 taken = live.send(PageOut::Message(ToPage::Duck { sentence }));
             }
             Output::Resume { sentence } => {
-                live.ducked = false;
                 taken = live.send(PageOut::Message(ToPage::Resume { sentence }));
-                // The pen catches up on whatever had finished playing.
-                let voicing = &live.voicing;
-                self.scene
-                    .finish_sentences(|n| voicing.get(&n).is_some_and(|v| v.played));
             }
             Output::Stop { sentence } => {
-                live.ducked = false;
                 live.call.speech.cancel(sentence);
                 step("stop_sent", now, Some(sentence));
                 taken = live.send(PageOut::Message(ToPage::Stop { sentence }));
-                // Boxes the page never had go now; for the others it says what it finished.
+                if !live.losing {
+                    live.seeing.cut();
+                }
+                // Strokes the page never had go now; for the others it says what it finished.
                 let unsent: Vec<u64> = live
                     .voicing
                     .iter()
@@ -520,28 +564,9 @@ impl<O: Outside> Session<O> {
                 self.scene.drop_unfinished(|n| unsent.contains(&n));
             }
             Output::Queued { call, sentence } => self.queued(call, sentence),
-            Output::CutIn { call, told } => {
-                if let Some(asked) = live.says.remove(&call)
-                    && asked.reply.send(Sayed::CutIn(told)).is_err()
-                {
-                    self.turn(Input::Cancel { call });
-                }
-            }
-            Output::Listened { call, told } => {
-                if let Some(reply) = live.listens.remove(&call)
-                    && reply.send(Listened::Said(told)).is_err()
-                {
-                    // Nobody is there to take the words, so they are still to be told.
-                    self.turn(Input::Cancel { call });
-                }
-            }
-            Output::Hooked { hook, told } => {
-                if let Some(reply) = live.hooks.remove(&hook)
-                    && reply.send(told).is_err()
-                {
-                    self.turn(Input::HookDies { hook });
-                }
-            }
+            Output::CutIn { call, told } => self.cut_in(call, told),
+            Output::Listened { call, told } => self.listened(call, told),
+            Output::Hooked { hook, told } => self.hooked(hook, told),
             Output::Taken { until_ms } => live.call.speech.taken(until_ms),
             Output::Hearing { text } => {
                 taken = live.send(PageOut::Message(ToPage::Caption {
@@ -556,9 +581,66 @@ impl<O: Outside> Session<O> {
             }
             Output::Settled => step("words_settled", now, None),
             Output::HandedOver => step("words_handed_over", now, None),
+            Output::Wordless => self.wordless(),
         }
         if !taken {
             self.page_lost();
+        }
+    }
+
+    /// What stopped the agent was no words after all, so a `look` has none to wait for.
+    fn wordless(&mut self) {
+        let Some(live) = &mut self.live else { return };
+        live.seeing.told();
+        for (call, reply) in live.seeing.all_waiting_for_words() {
+            self.turn(Input::Cancel { call });
+            let news = self.news(Asker::Call(call));
+            if reply.send(Looked::CutIn(Told::default(), news)).is_err() {
+                self.untell(Asker::Call(call));
+            }
+        }
+    }
+
+    fn cut_in(&mut self, call: u64, told: Told) {
+        let news = self.news(Asker::Call(call));
+        let Some(live) = &mut self.live else { return };
+        live.seeing.told();
+        if let Some(asked) = live.says.remove(&call)
+            && asked.reply.send(Sayed::CutIn(told, news)).is_err()
+        {
+            self.untell(Asker::Call(call));
+            self.turn(Input::Cancel { call });
+        }
+    }
+
+    fn listened(&mut self, call: u64, told: Told) {
+        let news = self.news(Asker::Call(call));
+        let Some(live) = &mut self.live else { return };
+        if told.said.is_some() {
+            live.seeing.told();
+        }
+        let taken = if let Some(reply) = live.listens.remove(&call) {
+            reply.send(Listened::Said(told, news)).is_ok()
+        } else if let Some(reply) = live.seeing.waiting_for_words(call) {
+            reply.send(Looked::CutIn(told, news)).is_ok()
+        } else {
+            false
+        };
+        if !taken {
+            // Nobody is there to take the words, so they are still to be told.
+            self.untell(Asker::Call(call));
+            self.turn(Input::Cancel { call });
+        }
+    }
+
+    fn hooked(&mut self, hook: u64, told: Option<Told>) {
+        let told = told.map(|told| (told, self.news(Asker::Hook(hook))));
+        let Some(live) = &mut self.live else { return };
+        if let Some(reply) = live.hooks.remove(&hook)
+            && reply.send(told).is_err()
+        {
+            self.untell(Asker::Hook(hook));
+            self.turn(Input::HookDies { hook });
         }
     }
 
@@ -568,11 +650,12 @@ impl<O: Outside> Session<O> {
             return;
         };
         let shapes = &mut self.shapes;
-        let (boxes, notes) =
+        let (strokes, notes) =
             pen::place(&mut self.scene, sentence, &asked.text, &asked.boxes, || {
                 *shapes = shapes.saturating_add(1);
                 format!("s{shapes}")
             });
+        live.seeing.changed(strokes.len());
         live.call.speech.speak(sentence, &asked.text);
         step("say_received", asked.at_ms, Some(sentence));
         if live.voicing.len() >= MOST_VOICING {
@@ -582,7 +665,7 @@ impl<O: Outside> Session<O> {
             sentence,
             Voicing {
                 text: asked.text,
-                boxes,
+                strokes,
                 ..Voicing::default()
             },
         );
@@ -608,6 +691,7 @@ impl<O: Outside> Session<O> {
         for (_, reply) in live.hooks.drain() {
             reply.send(None).ok();
         }
+        live.seeing.end();
         for (reply, _) in live.starting.drain(..) {
             reply
                 .send(Started::Failed("the call ended".to_owned()))

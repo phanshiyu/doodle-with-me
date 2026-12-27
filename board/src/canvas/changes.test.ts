@@ -57,7 +57,7 @@ describe("whose change it is", () => {
     expect(changes.isTheirs([box("a"), label("a", { width: 31 })])).toBe(false);
   });
 
-  test.each(["endArrowhead", "textAlign", "index", "frameId", "scale", "crop", "name", "boundElements"])(
+  test.each(["endArrowhead", "textAlign", "index", "frameId", "scale", "crop", "name"])(
     "a change of %s is reported",
     (field) => {
       expect(flush(drawn(), [box("a", { [field]: "new" }), label("a")]).changed).toContain("a");
@@ -81,7 +81,31 @@ describe("whose change it is", () => {
     const changes = drawn();
     const tied = [box("a", { boundElements: [{ id: "arrow", type: "arrow" }] }), label("a")];
     expect(changes.isTheirs(tied)).toBe(false);
-    expect(flush(changes, tied).changed).toEqual(["a", "a-label"]);
+    // It is the page's own report, not the person's change.
+    const report = changes.collect(tied, none);
+    expect(ids(report.changed)).toEqual([]);
+    expect(ids(report.followed)).toEqual(["a"]);
+    changes.sent(tied, report);
+    expect(changes.collect(tied, none).followed).toEqual([]);
+  });
+
+  test("a tied arrow that followed its box is still the agent's", () => {
+    const arrow = (more: Record<string, unknown>) =>
+      box("r", { startBinding: { elementId: "a", gap: 6 }, points: [[0, 0], [10, 0]], ...more });
+    const changes = drawn();
+    changes.wrote(arrow({}), "agent");
+    const followed = arrow({ x: 40, points: [[0, 0], [30, 5]], startBinding: { elementId: "a", gap: 8 } });
+    expect(changes.isTheirs([followed])).toBe(false);
+    expect(changes.isTheirs([arrow({ points: [[0, 0], [5, 9], [10, 0]] })])).toBe(true);
+  });
+
+  test("an arrow the person unties or recolours is theirs", () => {
+    for (const change of [{ startBinding: null }, { strokeColor: "red" }]) {
+      const changes = drawn();
+      const arrow = box("r", { startBinding: { elementId: "a" }, points: [[0, 0]] });
+      changes.wrote(arrow, "agent");
+      expect(changes.isTheirs([{ ...arrow, ...change }])).toBe(true);
+    }
   });
 
   test("deleting is a removal, once; undoing it is a change", () => {

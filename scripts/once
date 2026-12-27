@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""once rust|board COMMAND...: runs the command unless it already passed on exactly these files.
+
+A pass counts for the same command, the same tool versions and the same content of every file the
+command could read, in any checkout on this computer. Only a pass is remembered, for a week. A new
+kind of file counts as read until it's listed below as not read. ONCE_AGAIN=1 runs it regardless.
+"""
+import hashlib, json, os, pathlib, re, shutil, subprocess, sys, time
+
+# What each side never reads. Everything else that git doesn't ignore counts.
+NOT_READ = {
+    "rust": r"^(docs/|assets/|models/|README\.md$|CLAUDE\.md$|AGENTS\.md$|\.gitignore$|\.gitleaksignore$"
+    r"|board/(?!src/protocol/examples\.json$))",
+    "board": r"^(?!board/|scripts/once$)",
+}
+# Built files git ignores, which the side does read.
+ALSO = {"rust": ["board/dist"], "board": []}
+TOOLS = {
+    "rust": [["cargo", "--version"], ["rustc", "--version"], ["cargo", "deny", "--version"], ["driftwall", "--version"]],
+    "board": [["node", "--version"], ["driftwall", "--version"]],
+}
+KEPT_DAYS, KEPT_MOST = 7, 200
+
+
+def digest(path):
+    if path.is_symlink():
+        return "link " + os.readlink(path)
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "gone"
+
+
+def fingerprint(root, side, command):
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root, check=True, capture_output=True
+    ).stdout.decode()
+    files = {name for name in listed.split("\0") if name and not re.search(NOT_READ[side], name)}
+    for folder in ALSO[side]:
+        files |= {str(p.relative_to(root)) for p in (root / folder).rglob("*") if p.is_file()}
+    tools = [subprocess.run(tool, check=True, capture_output=True).stdout.decode() for tool in TOOLS[side]]
+    words = [str(word).replace(str(root), ".") for word in command]
+    read = [(name, digest(root / name)) for name in sorted(files)]
+    said = json.dumps([side, words, tools, os.environ.get("DOODLE_MODELS", ""), read])
+    return hashlib.sha256(said.encode()).hexdigest()
+
+
+def main():
+    if len(sys.argv) < 3 or sys.argv[1] not in NOT_READ:
+        sys.exit(__doc__)
+    side, command = sys.argv[1], sys.argv[2:]
+    root = pathlib.Path(subprocess.run(["git", "rev-parse", "--show-toplevel"], check=True, capture_output=True).stdout.decode().strip())
+    kept = pathlib.Path.home() / "Library/Caches/doodle-with-me/passed"
+    kept.mkdir(parents=True, exist_ok=True)
+    before = fingerprint(root, side, command)
+    passes = sorted(kept.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True)
+    for place, old in enumerate(passes):
+        if place >= KEPT_MOST or time.time() - old.stat().st_mtime > KEPT_DAYS * 86400:
+            old.unlink(missing_ok=True)
+    if (kept / before).exists() and not os.environ.get("ONCE_AGAIN"):
+        print(f"{side}: passed before on the same files, skipped")
+        return 0
+    # On a small computer big jobs take turns, when there is a command for that.
+    turn = ["heavy"] if shutil.which("heavy") else []
+    code = subprocess.run([*turn, *command], cwd=root).returncode
+    # Files that changed while it ran weren't what it checked.
+    if code == 0 and fingerprint(root, side, command) == before:
+        (kept / before).touch()
+    return code
+
+
+sys.exit(main())

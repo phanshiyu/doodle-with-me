@@ -163,6 +163,8 @@ pub(crate) enum Output {
     },
     Settled,
     HandedOver,
+    /// They stopped the agent, and it turned out they said nothing. No words will follow.
+    Wordless,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -822,6 +824,9 @@ impl Turns {
             // nothing to hand over, and the agent may carry on.
             self.remark = Remark::default();
             self.cut = self.cut && !self.waiting.is_empty();
+            if !self.cut {
+                out.push(Output::Wordless);
+            }
             return;
         }
         let text = self.remark.text();

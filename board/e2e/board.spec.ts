@@ -62,7 +62,7 @@ test("a call: draw, duck, resume, stop, late sound, and the person's own box", a
     // Nothing the agent drew came back as the person's, in any report so far.
     const echoed = () =>
       received(app, "shapes").flatMap((m) => [...m.changed.map((e) => e.id), ...m.removed]);
-    expect(echoed().filter((id) => /^s\d/.test(id))).toEqual([]);
+    expect(echoed().filter((id) => /^s\d+(-label)?$/.test(id))).toEqual([]);
 
     // Undo takes back the person's box and leaves the agent's.
     await page.keyboard.press("ControlOrMeta+z");
@@ -115,7 +115,7 @@ test("a call: draw, duck, resume, stop, late sound, and the person's own box", a
     expect(await colourAt(page, 310, 270)).toBe(YELLOW);
 
     // Through a duck, a stop and a reconnect too.
-    expect(echoed().filter((id) => /^s\d/.test(id))).toEqual([]);
+    expect(echoed().filter((id) => /^s\d+(-label)?$/.test(id))).toEqual([]);
 
     await page.getByRole("button", { name: "Mute" }).press("Enter");
     await waitFor(app, "mute");

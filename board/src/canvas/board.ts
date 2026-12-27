@@ -7,71 +7,131 @@ import {
 } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { Link } from "../link/link";
-import { poseAt } from "../player/pen";
+import { ease, partly, pathOf, spread, through, type Point, type Pose } from "../player/pen";
 import type { Pen } from "../player/player";
-import type { Box, Stroke, ToPage } from "../protocol";
+import { strokeId, type Mark, type Stroke, type ToPage } from "../protocol";
 import { Changes, unitOf } from "./changes";
-import { boxElements, measureLabel, receivedElements, type Element } from "./elements";
+import { markElements, measureLabel, pointsOf, receivedElements, roomFor, type Element, type Linear } from "./elements";
+import { Images } from "./images";
 import { LabelSizes } from "./label-size";
+import { pictures } from "./picture";
+import type { Area } from "./view";
 
-export interface Point {
+export interface Spot {
   x: number;
   y: number;
 }
 
 const REPORT_AFTER_MS = 200;
+/** The room the cursor and its name take, in board units at full size. */
+const TAG = { width: 90, height: 45 };
 /** Where the agent's cursor rests before it has drawn anything. */
-const REST: Point = { x: 760, y: 560 };
+const REST: Spot = { x: 760, y: 560 };
+
+type Move = Extract<Stroke, { act: "move" }>;
+type Erase = Extract<Stroke, { act: "erase" }>;
+
+const isLinear = (element: Element): element is Linear => element.type === "arrow" || element.type === "line";
+
+/** The room a mark takes. */
+const areaOf = (mark: Mark): Area => {
+  const points = mark.points ?? [];
+  if (points.length === 0) return { x: mark.x, y: mark.y, width: mark.width, height: mark.height };
+  const xs = points.map(([x]) => mark.x + x);
+  const ys = points.map(([, y]) => mark.y + y);
+  const [x, y] = [Math.min(...xs), Math.min(...ys)];
+  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+};
+
+const mix = (from: number, to: number, k: number): number => from + (to - from) * k;
+
+/** A mark part of the way from where an element is now to where it is going. */
+function between(from: Element, to: Mark, k: number): Mark {
+  if (k >= 1) return to;
+  if (isLinear(from) && to.points !== undefined) {
+    const count = Math.max(from.points.length, to.points.length);
+    const was = spread(pointsOf(from).map(([x, y]) => [from.x + x, from.y + y]), count);
+    const will = spread(to.points.map(([x, y]) => [to.x + x, to.y + y]), count);
+    const path = was.map(([x, y], i): Point => {
+      const [tx, ty] = will[i] ?? [x, y];
+      return [mix(x, tx, k), mix(y, ty, k)];
+    });
+    const [[x, y] = [to.x, to.y]] = path;
+    return { ...to, x, y, points: path.map(([px, py]) => [px - x, py - y]) };
+  }
+  return {
+    ...to,
+    x: mix(from.x, to.x, k),
+    y: mix(from.y, to.y, k),
+    width: mix(from.width, to.width, k),
+    height: mix(from.height, to.height, k),
+  };
+}
 
 export class Board {
   readonly #api: ExcalidrawImperativeAPI;
   readonly #link: Link;
   readonly #changes = new Changes();
   readonly #sizes = new LabelSizes(measureLabel);
-  readonly #aimed: (point: Point, holding: boolean) => void;
-  /** Boxes the pen hasn't finished, and boxes it took away again. */
+  readonly #images: Images;
+  readonly #aimed: (point: Spot, holding: boolean) => void;
+  /** Things the pen is in the middle of. */
   readonly #drawing = new Set<string>();
-  readonly #dropped = new Set<string>();
+  /** How things were before a move or an erase that isn't finished, by stroke. */
+  readonly #before = new Map<string, Element[]>();
+  /** The person's arrows a move no longer drags along, because they have taken hold of them. */
+  readonly #letGo = new Map<string, Set<string>>();
   #report: ReturnType<typeof setTimeout> | undefined;
+  #disposed = false;
 
   constructor(
     api: ExcalidrawImperativeAPI,
     link: Link,
-    aimed: (point: Point, holding: boolean) => void,
+    aimed: (point: Spot, holding: boolean) => void,
   ) {
     this.#api = api;
     this.#link = link;
+    this.#images = new Images(api, link);
     this.#aimed = aimed;
     aimed(REST, false);
   }
 
-  draw(pen: Pen): void {
-    if (pen.type === "drop") {
-      this.#drawing.delete(pen.shape);
-      this.#remove(pen.shape);
-      return;
-    }
+  /** Does what the pen says, and returns the room it is working in, if it is working. */
+  draw(pen: Pen): Area | undefined {
     const { stroke } = pen;
-    if (pen.type === "finish") {
-      this.#drawing.delete(stroke.shape);
-      this.#box(stroke, stroke);
-      this.#aimed({ x: stroke.x + stroke.width, y: stroke.y + stroke.height }, false);
-      this.report();
-      return;
+    const id = strokeId(stroke);
+    if (pen.type === "drop") {
+      this.#drop(stroke);
+      return undefined;
     }
-    this.#drawing.add(stroke.shape);
-    const pose = poseAt(stroke, pen.pen);
-    if (!pose.visible) {
-      this.#aimed({ x: stroke.x, y: stroke.y }, false);
-      return;
+    if (pen.type === "draw" && (pen.pen < stroke.start_ms || pen.pen <= 0)) return undefined;
+    const share = pen.type === "finish" ? 1 : through(stroke, pen.pen);
+    switch (stroke.act) {
+      case "draw": {
+        const { mark } = stroke;
+        const shown = partly(mark, share);
+        if (share < 1) this.#drawing.add(mark.shape);
+        else this.#drawing.delete(mark.shape);
+        this.#mark(mark, shown, share >= 1);
+        this.#point(mark, shown, share);
+        if (share >= 1) {
+          this.#tie(mark);
+          this.#confirm([mark.shape]);
+          this.#restBy(areaOf(mark));
+        }
+        return areaOf(mark);
+      }
+      case "move":
+        this.#move(stroke, id, share);
+        return areaOf(stroke.mark);
+      case "erase":
+        return this.#erase(stroke, id, share);
     }
-    this.#box(stroke, pose);
-    this.#aimed({ x: stroke.x + pose.width, y: stroke.y + pose.height }, pose.width < stroke.width);
   }
 
   /** The app's copy of the board. The newer version of each shape wins. */
-  load({ shapes, skipped = 0 }: Extract<ToPage, { type: "board" }>): void {
-    const boxes = shapes.filter((shape): shape is Box => "kind" in shape);
+  load({ shapes, skipped = 0 }: Extract<ToPage, { type: "board" }>): Area | undefined {
+    const marks = shapes.filter((shape): shape is Mark => "kind" in shape);
     const received = receivedElements(shapes.flatMap((shape) => ("kind" in shape ? [] : [shape])));
     const left = skipped + received.skipped;
     // The content stays out of the log.
@@ -81,7 +141,7 @@ export class Board {
     this.#changes.appHas(
       new Set([
         ...received.elements.map((element) => element.id),
-        ...boxes.flatMap((box) => [box.shape, ...this.#unit(box.shape).map((element) => element.id)]),
+        ...marks.flatMap((mark) => [mark.shape, ...this.#unit(mark.shape).map((element) => element.id)]),
       ]),
     );
     const newer: Element[] = [];
@@ -91,18 +151,34 @@ export class Board {
       // The page is ahead: something sent into a dying line never arrived.
       else this.#changes.stale(element.id);
     }
-    this.#write(newer, "app");
-    for (const box of boxes) {
-      const members = this.#unit(box.shape);
-      const theirs = this.#changes.isTheirs(members);
-      if (members.length === 0 || (this.#dropped.delete(box.shape) && !theirs)) {
-        this.#box(box, box);
-      } else if (theirs) {
-        // The app still has the agent's version of a box the person has changed.
+    const drawn: string[] = [];
+    for (const mark of marks) {
+      const members = this.#unit(mark.shape);
+      if (this.#changes.isTheirs(members)) {
+        // The app still has the agent's version of a thing the person has changed.
         for (const member of members) this.#changes.stale(member.id);
+        continue;
       }
+      this.#mark(mark, partly(mark, 1), true);
+      drawn.push(mark.shape);
     }
+    // After the agent's, so that what the person put on top of them stays on top.
+    this.#write(newer, "app");
+    for (const mark of marks) this.#tie(mark);
+    this.#confirm(drawn);
     this.report();
+    return marks[0] === undefined ? undefined : areaOf(marks[0]);
+  }
+
+  image(id: string, data: string): void {
+    this.#images.receive(id, data);
+  }
+
+  /** The app asks for a picture. */
+  async look(id: number, parts: readonly (readonly string[])[] = []): Promise<void> {
+    this.#flush();
+    const pngs = await pictures(this.#api, parts);
+    if (!this.#disposed) this.#link.send({ type: "picture", id, pngs });
   }
 
   /** Something on the board may have changed. Reports go out once the person lets go. */
@@ -114,6 +190,7 @@ export class Board {
   }
 
   dispose(): void {
+    this.#disposed = true;
     clearTimeout(this.#report);
   }
 
@@ -128,7 +205,7 @@ export class Board {
         element === null ? [] : [unitOf(element)],
       ),
     );
-    // A half-drawn box is nobody's news yet, unless the person has taken it.
+    // A half-drawn thing is nobody's news yet, unless the person has taken it.
     for (const shape of this.#drawing) {
       if (!this.#changes.isTheirs(this.#unit(shape))) busy.add(shape);
     }
@@ -136,8 +213,25 @@ export class Board {
       .filter((element) => element.isDeleted || !isInvisiblySmallElement(element))
       .map((element) => ({ ...element }));
     const report = this.#changes.collect(scene, busy);
-    if (report.changed.length === 0 && report.removed.length === 0) return;
-    if (this.#link.send({ type: "shapes", ...report })) this.#changes.sent(scene, report);
+    const { changed, removed, followed } = report;
+    if (followed.length > 0 && !this.#link.send({ type: "drawn", changed: followed, removed: [] })) return;
+    if (changed.length === 0 && removed.length === 0) {
+      this.#changes.sent(scene, report);
+      return;
+    }
+    this.#images.send(changed);
+    if (!this.#link.send({ type: "shapes", changed, removed })) return;
+    this.#changes.sent(scene, report);
+  }
+
+  /** Tells the app how these things of the agent's really are now. */
+  #confirm(shapes: readonly string[], extra: readonly string[] = []): void {
+    const wanted = new Set(shapes.filter((shape) => !this.#changes.isTheirs(this.#unit(shape))));
+    const also = new Set(extra);
+    const members = this.#scene().filter((element) => wanted.has(unitOf(element)) || also.has(element.id));
+    const changed = members.filter((element) => !element.isDeleted);
+    const removed = members.filter((element) => element.isDeleted).map((element) => element.id);
+    if (changed.length > 0 || removed.length > 0) this.#link.send({ type: "drawn", changed, removed });
   }
 
   #scene(): readonly Element[] {
@@ -148,12 +242,278 @@ export class Board {
     return this.#scene().filter((element) => unitOf(element) === shape);
   }
 
-  #box(box: Box | Stroke, shown: { width: number; height: number; label: string }): void {
-    // A box the person has touched is theirs: the pen leaves all of it alone.
-    if (this.#changes.isTheirs(this.#unit(box.shape))) return;
-    this.#write(boxElements(box, shown, this.#sizes.of(box)), "agent");
+  #mark(mark: Mark, shown: Omit<Pose, "visible">, whole: boolean): void {
+    // A thing the person has touched is theirs: the pen leaves all of it alone.
+    if (this.#changes.isTheirs(this.#unit(mark.shape))) return;
+    const size = this.#sizes.of({ shape: mark.shape, label: mark.label, room: roomFor(mark) });
+    this.#write(markElements(mark, shown, size, whole), "agent");
   }
 
+  /** The cursor goes where the pen is. */
+  #point(mark: Mark, shown: Omit<Pose, "visible">, share: number): void {
+    const tip = shown.points.at(-1);
+    if (tip !== undefined && mark.kind !== "box" && mark.kind !== "circle" && mark.kind !== "diamond") {
+      this.#aimed({ x: mark.x + tip[0], y: mark.y + tip[1] }, share < 1);
+    } else {
+      const width = mark.kind === "text" ? (mark.width * shown.label.length) / Math.max(1, mark.label.length) : shown.width;
+      this.#aimed({ x: mark.x + width, y: mark.y + shown.height }, share < 1 && shown.width < mark.width);
+    }
+  }
+
+  /** Takes the cursor off what it has just done, to free ground beside it. */
+  #restBy({ x, y, width, height }: Area): void {
+    const taken = this.#api.getSceneElements();
+    const free = (at: Spot): boolean =>
+      !taken.some(
+        (element) =>
+          at.x < element.x + element.width &&
+          element.x < at.x + TAG.width &&
+          at.y < element.y + element.height &&
+          element.y < at.y + TAG.height,
+      );
+    const spots = [
+      { x: x + width + 8, y: y + height + 8 },
+      { x: x + width + 12, y: y + height / 2 },
+      { x: x + width / 2, y: y + height + 10 },
+      { x: x - TAG.width - 8, y: y + height / 2 },
+      { x: x + width / 2, y: y - TAG.height - 8 },
+    ];
+    const spot = spots.find(free) ?? spots[0];
+    if (spot !== undefined) this.#aimed(spot, false);
+  }
+
+  /** Puts each end of an arrow into the list of the shape it is tied to, so that it follows. */
+  #tie(mark: Mark): void {
+    if (mark.kind !== "arrow" && mark.kind !== "line") return;
+    if (this.#changes.isTheirs(this.#unit(mark.shape))) return;
+    const next = new Map<string, Element>();
+    for (const end of [mark.from, mark.to]) {
+      const shape = this.#scene().find((element) => element.id === end && !element.isDeleted);
+      if (shape === undefined || shape.boundElements?.some((bound) => bound.id === mark.shape) === true) continue;
+      next.set(shape.id, newElementWith(shape, { boundElements: [...(shape.boundElements ?? []), { id: mark.shape, type: "arrow" }] }));
+    }
+    this.#put(next);
+  }
+
+  /** Writes elements that are not the pen's own drawing, and tells the app. One with a change of
+   * the person's that hasn't been reported yet stays unrecorded, so that the report still goes. */
+  #put(next: ReadonlyMap<string, Element>): void {
+    if (next.size === 0) return;
+    const edited = new Set(
+      this.#scene()
+        .filter((element) => next.has(element.id) && this.#changes.edited(element))
+        .map((element) => element.id),
+    );
+    this.#apply(next);
+    for (const element of this.#scene()) {
+      if (next.has(element.id) && !edited.has(element.id)) this.#changes.wrote(element, "app");
+    }
+    const changed = [...next.values()].filter((element) => !element.isDeleted && !edited.has(element.id));
+    if (changed.length > 0) this.#link.send({ type: "drawn", changed, removed: [] });
+    if (edited.size > 0) this.report();
+  }
+
+  /** The person's arrows tied to any of these, which have to keep up with them. */
+  #theirArrows(shapes: ReadonlySet<string>): Linear[] {
+    return this.#scene().filter(
+      (element): element is Linear =>
+        isLinear(element) &&
+        !element.isDeleted &&
+        !shapes.has(element.id) &&
+        [element.startBinding, element.endBinding].some((end) => end !== null && shapes.has(end.elementId)),
+    );
+  }
+
+  #move(stroke: Move, id: string, share: number): void {
+    const marks = [stroke.mark, ...stroke.also];
+    const shapes = new Set(marks.map((mark) => mark.shape));
+    let before = this.#before.get(id);
+    if (before === undefined) {
+      // What the person has just done goes out before the pen changes anything.
+      this.#flush();
+      const arrows = this.#theirArrows(shapes);
+      before = [...this.#scene().filter((element) => shapes.has(unitOf(element))), ...arrows].map((element) => ({ ...element }));
+      this.#before.set(id, before);
+    }
+    const k = ease(share);
+    const was = new Map(before.map((element) => [element.id, element]));
+    for (const mark of marks) {
+      const from = was.get(mark.shape);
+      if (from === undefined) continue;
+      if (share < 1) this.#drawing.add(mark.shape);
+      else this.#drawing.delete(mark.shape);
+      const now = between(from, mark, k);
+      this.#mark(now, { ...partly(now, 1), points: pathOf(now) }, share >= 1);
+    }
+    this.#follow(before, shapes, this.#released(id, before));
+    const lead = was.get(stroke.mark.shape);
+    if (lead !== undefined) {
+      // By the corner, clear of its words.
+      this.#aimed({ x: mix(lead.x, stroke.mark.x, k) + stroke.mark.width, y: mix(lead.y, stroke.mark.y, k) + stroke.mark.height }, share < 1);
+    }
+    if (share >= 1) {
+      this.#before.delete(id);
+      this.#letGo.delete(id);
+      for (const mark of marks) this.#tie(mark);
+      this.#confirm([...shapes]);
+      this.#restBy(areaOf(stroke.mark));
+    }
+  }
+
+  /** The arrows of the person's, among what a move started with, that they have since touched. */
+  #released(id: string, before: readonly Element[]): ReadonlySet<string> {
+    const released = this.#letGo.get(id) ?? new Set<string>();
+    this.#letGo.set(id, released);
+    const { selectedElementIds, cursorButton } = this.#api.getAppState();
+    const held = new Set(cursorButton === "down" ? Object.keys(selectedElementIds) : []);
+    const now = new Map(this.#scene().map((element) => [element.id, element]));
+    for (const element of before) {
+      const current = now.get(element.id);
+      if (current === undefined || !isLinear(current)) continue;
+      if (held.has(element.id) || this.#changes.edited(current)) released.add(element.id);
+    }
+    return released;
+  }
+
+  /** Shifts the ends of the person's arrows by however far what they are tied to has gone. */
+  #follow(before: readonly Element[], shapes: ReadonlySet<string>, released: ReadonlySet<string>): void {
+    const was = new Map(before.map((element) => [element.id, element]));
+    const now = new Map(this.#scene().map((element) => [element.id, element]));
+    const shift = (end: { elementId: string } | null): Point => {
+      const old = end === null ? undefined : was.get(end.elementId);
+      const new_ = end === null ? undefined : now.get(end.elementId);
+      if (old === undefined || new_ === undefined || !shapes.has(old.id)) return [0, 0];
+      return [new_.x + new_.width / 2 - old.x - old.width / 2, new_.y + new_.height / 2 - old.y - old.height / 2];
+    };
+    const next = new Map<string, Element>();
+    for (const arrow of before) {
+      const current = now.get(arrow.id);
+      if (!isLinear(arrow) || shapes.has(arrow.id) || current === undefined || !isLinear(current)) continue;
+      if (released.has(arrow.id) || current.isDeleted) continue;
+      const [sx, sy] = shift(arrow.startBinding);
+      const [ex, ey] = shift(arrow.endBinding);
+      const old = pointsOf(arrow);
+      const moved = old.map(([x, y], i): Point => {
+        const [dx, dy] = i === 0 ? [sx, sy] : i === old.length - 1 ? [ex, ey] : [(sx + ex) / 2, (sy + ey) / 2];
+        return [x + dx - sx, y + dy - sy];
+      });
+      next.set(arrow.id, { ...newElementWith(current, { x: arrow.x + sx, y: arrow.y + sy }), points: moved });
+    }
+    this.#put(next);
+  }
+
+  #erase(stroke: Erase, id: string, share: number): Area | undefined {
+    const shapes = new Set(stroke.targets);
+    let before = this.#before.get(id);
+    if (before === undefined) {
+      before = this.#scene().filter((element) => !element.isDeleted && shapes.has(unitOf(element))).map((element) => ({ ...element }));
+      this.#before.set(id, before);
+    }
+    const next = new Map<string, Element>();
+    for (const old of before) {
+      const current = this.#scene().find((element) => element.id === old.id);
+      if (current === undefined) continue;
+      if (this.#changes.isTheirs(this.#unit(unitOf(current)))) {
+        this.#unfade(current, old);
+        continue;
+      }
+      next.set(old.id, newElementWith(current, share >= 1 ? { isDeleted: true } : { opacity: old.opacity * (1 - share) }));
+    }
+    const [first] = before;
+    const area = first === undefined ? undefined : { x: first.x, y: first.y, width: first.width, height: first.height };
+    if (first !== undefined) {
+      // The rubber goes to and fro across what it wipes.
+      const across = Math.abs(((share * 3) % 2) - 1);
+      this.#aimed({ x: first.x + first.width * across, y: first.y + first.height * share }, share < 1);
+    }
+    if (share < 1) {
+      for (const shape of shapes) this.#drawing.add(shape);
+      this.#write([...next.values()], "agent");
+      return area;
+    }
+    this.#before.delete(id);
+    for (const shape of shapes) this.#drawing.delete(shape);
+    this.#unbind(new Set(next.keys()));
+    this.#write([...next.values()], "agent");
+    this.#link.send({ type: "drawn", changed: [], removed: [...next.keys()] });
+    this.report();
+    return area;
+  }
+
+  /** A thing the person took while it was fading keeps their change, as solid as it was. */
+  #unfade(current: Element, old: Element): void {
+    if (current.opacity === old.opacity) return;
+    // Not recorded, so that it goes out with the rest of what they did to it.
+    this.#apply(new Map([[current.id, newElementWith(current, { opacity: old.opacity })]]));
+    this.report();
+  }
+
+  /** Takes back a stroke the pen didn't finish. */
+  #drop(stroke: Stroke): void {
+    const id = strokeId(stroke);
+    if (stroke.act === "draw") {
+      this.#drawing.delete(stroke.mark.shape);
+      this.#remove(stroke.mark.shape);
+      return;
+    }
+    const before = this.#before.get(id);
+    this.#before.delete(id);
+    if (before === undefined) return;
+    const released = this.#released(id, before);
+    this.#letGo.delete(id);
+    const moved =
+      stroke.act === "move"
+        ? new Set([stroke.mark.shape, ...stroke.also.map((mark) => mark.shape)])
+        : new Set(stroke.targets);
+    for (const shape of moved) this.#drawing.delete(shape);
+    const current = new Map(this.#scene().map((element) => [element.id, element]));
+    // The person's arrows that were dragged along go back, unless they have since taken hold.
+    const arrows = before.filter((element) => !moved.has(unitOf(element)) && !released.has(element.id));
+    this.#put(
+      new Map(
+        arrows.flatMap((old) => {
+          const now = current.get(old.id);
+          return now === undefined || now.isDeleted || !isLinear(old)
+            ? []
+            : [[old.id, { ...newElementWith(now, { x: old.x, y: old.y }), points: old.points }] as const];
+        }),
+      ),
+    );
+    const own = before.filter((element) => moved.has(unitOf(element)));
+    // A thing the person took hold of meanwhile stays as they have it.
+    const back: Element[] = [];
+    for (const old of own) {
+      const now = current.get(old.id);
+      if (!this.#changes.isTheirs(this.#unit(unitOf(old)))) back.push(old);
+      else if (now !== undefined && stroke.act === "erase") this.#unfade(now, old);
+    }
+    // A label that has since appeared goes.
+    const gone =
+      stroke.act === "move"
+        ? [...current.values()].filter(
+            (element) => moved.has(unitOf(element)) && !own.some((old) => old.id === element.id),
+          )
+        : [];
+    this.#write([...back, ...gone.map((element) => newElementWith(element, { isDeleted: true }))], "agent");
+    this.#confirm([...moved]);
+    this.report();
+  }
+
+  /** Unties the person's arrows from what is about to go. */
+  #unbind(shapes: ReadonlySet<string>): void {
+    for (const element of this.#scene()) {
+      if (!isLinear(element) || element.type !== "arrow" || shapes.has(element.id)) continue;
+      // In place, so that an arrow still being drawn stays the one under the pointer.
+      if (element.startBinding !== null && shapes.has(element.startBinding.elementId)) {
+        mutateElement(element, { startBinding: null }, false);
+      }
+      if (element.endBinding !== null && shapes.has(element.endBinding.elementId)) {
+        mutateElement(element, { endBinding: null }, false);
+      }
+    }
+  }
+
+  /** `by` the agent: what the pen draws. By the app: what it already has. */
   #write(elements: readonly Element[], by: "agent" | "app"): void {
     if (elements.length === 0) return;
     const local = new Map(this.#scene().map((element) => [element.id, element]));
@@ -167,7 +527,8 @@ export class Board {
         version: by === "app" ? element.version : (mine?.version ?? 0) + 1,
         index: mine?.index ?? element.index,
       };
-      const tied = by === "agent" ? (mine?.boundElements ?? []).filter((b) => b.type !== "text") : [];
+      const ours = new Set((element.boundElements ?? []).map((bound) => bound.id));
+      const tied = by === "agent" ? (mine?.boundElements ?? []).filter((b) => b.type !== "text" && !ours.has(b.id)) : [];
       if (tied.length > 0) {
         meant.set(element.id, element.boundElements);
         written = { ...written, boundElements: [...(element.boundElements ?? []), ...tied] };
@@ -183,20 +544,11 @@ export class Board {
     }
   }
 
-  /** Takes a half-drawn box away. The person's arrows tied to it stay, untied. */
+  /** Takes a half-drawn thing away. The person's arrows tied to it stay, untied. */
   #remove(shape: string): void {
     const members = this.#unit(shape);
     if (members.length === 0 || this.#changes.isTheirs(members)) return;
-    for (const element of this.#scene()) {
-      if (element.type !== "arrow") continue;
-      // In place, so that an arrow still being drawn stays the one under the pointer.
-      if (element.startBinding?.elementId === shape) {
-        mutateElement(element, { startBinding: null }, false);
-      }
-      if (element.endBinding?.elementId === shape) {
-        mutateElement(element, { endBinding: null }, false);
-      }
-    }
+    this.#unbind(new Set([shape]));
     const next = new Map<string, Element>();
     for (const element of members) {
       const text = element.boundElements?.filter((bound) => bound.type === "text") ?? null;
@@ -204,7 +556,6 @@ export class Board {
     }
     this.#apply(next);
     for (const element of next.values()) this.#changes.wrote(element, "agent");
-    this.#dropped.add(shape);
     this.report();
   }
 

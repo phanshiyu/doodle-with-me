@@ -1,5 +1,5 @@
 // What plays and what gets drawn, with time as data. Nothing here touches Web Audio.
-import type { Stroke, ToApp, ToPage } from "../protocol";
+import { strokeId, type Stroke, type ToApp, type ToPage } from "../protocol";
 
 /** Milliseconds on the sound's clock: `now` is where new sound is placed, `heard` what has left the speaker. */
 export interface Clock {
@@ -14,7 +14,7 @@ export type Effect =
   | { type: "send"; message: ToApp }
   | { type: "draw"; stroke: Stroke; pen: number }
   | { type: "finish"; stroke: Stroke }
-  | { type: "drop"; shape: string }
+  | { type: "drop"; stroke: Stroke }
   | { type: "speaking"; on: boolean };
 
 export type Say = Extract<ToPage, { type: "say" }>;
@@ -69,7 +69,7 @@ const penTarget = (sentence: Sentence, heard: number): number => {
 };
 
 const drawn = (sentence: Sentence): boolean =>
-  sentence.strokes.every((stroke) => sentence.finished.has(stroke.shape));
+  sentence.strokes.every((stroke) => sentence.finished.has(strokeId(stroke)));
 
 export class Timeline {
   #current: Sentence | undefined;
@@ -155,7 +155,8 @@ export class Timeline {
       finished: new Set(),
     };
     const current = this.#current;
-    for (const sentence of [...this.#trailing, ...(current === undefined ? [] : [current])]) {
+    // The newest first: each takes back what the one before it left.
+    for (const sentence of [...(current === undefined ? [] : [current]), ...this.#trailing.toReversed()]) {
       if (sentence.number > number) continue;
       const report = {
         number: sentence.number,
@@ -190,11 +191,11 @@ export class Timeline {
   /** Drops everything without telling the app: the line is gone, or the call is over. */
   reset(): Effect[] {
     const out: Effect[] = [{ type: "level", level: 1 }];
-    for (const sentence of this.#trailing) this.#cut(sentence, out);
     if (this.#current !== undefined) {
       this.#cut(this.#current, out);
       out.push({ type: "speaking", on: false });
     }
+    for (const sentence of this.#trailing.toReversed()) this.#cut(sentence, out);
     this.#current = undefined;
     this.#trailing = [];
     this.#queue = [];
@@ -283,22 +284,34 @@ export class Timeline {
     const pen = Math.max(sentence.pen, Math.min(penTarget(sentence, clock.heard), sentence.pen + step));
     const moved = pen !== sentence.pen;
     sentence.pen = pen;
+    const before = sentence.finished.size;
     for (const stroke of sentence.strokes) {
-      if (sentence.finished.has(stroke.shape)) continue;
+      if (sentence.finished.has(strokeId(stroke))) continue;
       // A stroke that ends at 0 waits for the first sound, like every other.
       if (pen >= stroke.end_ms && (pen > 0 || soundOver(sentence, clock.heard))) {
-        sentence.finished.add(stroke.shape);
+        sentence.finished.add(strokeId(stroke));
         out.push({ type: "finish", stroke });
       } else if (moved) {
         out.push({ type: "draw", stroke, pen });
       }
     }
+    // The app counts a stroke as drawn only once it is told.
+    if (sentence.finished.size > before) {
+      out.push(
+        this.#progress({
+          number: sentence.number,
+          played: soundPlayed(sentence, clock.heard),
+          finished: sentence.finished,
+        }),
+      );
+    }
   }
 
   #cut(sentence: Sentence, out: Effect[]): void {
     out.push({ type: "silence", sentence: sentence.number });
-    for (const stroke of sentence.strokes) {
-      if (!sentence.finished.has(stroke.shape)) out.push({ type: "drop", shape: stroke.shape });
+    // The last first, so that each goes back to what it was before.
+    for (const stroke of sentence.strokes.toReversed()) {
+      if (!sentence.finished.has(strokeId(stroke))) out.push({ type: "drop", stroke });
     }
   }
 }

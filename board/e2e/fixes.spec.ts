@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import type { FakeApp } from "../dev/fake-app.mjs";
 import type { WireElement } from "../src/protocol/messages";
+import { parseToApp } from "../src/protocol/parse";
 import {
   BLUE,
   BOX,
@@ -36,6 +37,15 @@ const onCall = (name: string, body: Body, { joined = true } = {}): void => {
 /** Each element as the app last heard of it. */
 const told = (app: FakeApp): Map<string, WireElement> =>
   new Map(received(app, "shapes").flatMap((m) => m.changed.map((e) => [e.id, e] as const)));
+/** Each element as the page last said it really is, whoever it belongs to. */
+const known = (app: FakeApp): Map<string, WireElement> =>
+  new Map(
+    app.messages.flatMap((raw) => {
+      const message = parseToApp(raw);
+      const changed = message?.type === "shapes" || message?.type === "drawn" ? message.changed : [];
+      return changed.map((e) => [e.id, e] as const);
+    }),
+  );
 const gone = (app: FakeApp): string[] => received(app, "shapes").flatMap((m) => m.removed);
 const at = (element: WireElement | undefined, field: string): number => {
   const value = element?.[field];
@@ -129,13 +139,14 @@ onCall("an arrow tied to a box being drawn stays tied", async (page, app) => {
   // From open canvas: the tool's panel covers the left side.
   await drag(page, [600, 500], [480, 340]);
   await waitFor(app, "played");
-  await expect.poll(() => told(app).has("s1")).toBe(true);
+  await expect.poll(() => known(app).get("s1")?.["width"]).toBe(190);
   const arrow = [...told(app).values()].find((e) => e.type === "arrow");
   expect(arrow?.["endBinding"]).toMatchObject({ elementId: "s1" });
-  expect(told(app).get("s1")?.["boundElements"]).toContainEqual({ id: arrow?.id, type: "arrow" });
+  await expect.poll(() => known(app).get("s1")?.["boundElements"]).toContainEqual({ id: arrow?.id, type: "arrow" });
   // The box was finished, and labelled, despite the arrow.
-  expect(told(app).get("s1")?.["width"]).toBe(190);
-  expect(told(app).get("s1-label")?.["text"]).toBe("Queue");
+  expect(known(app).get("s1-label")?.["text"]).toBe("Queue");
+  // Tying an arrow to it did not make it the person's.
+  expect(told(app).has("s1")).toBe(false);
 });
 
 onCall("a stop takes the box and leaves the person's arrow, untied", async (page, app) => {
@@ -201,9 +212,9 @@ onCall("what went into a dying line is sent again", async (page, app) => {
 
 onCall("a box cut by a lost line comes back with the app's board", async (page, app) => {
   say(app, 1, 6000, { ...box("s1", 300, 260), end_ms: 5000 });
-  await expect.poll(() => colourAt(page, 305, 265)).toBe(YELLOW);
+  await expect.poll(() => colourAt(page, 320, 265)).toBe(YELLOW);
   app.drop();
-  await expect.poll(() => colourAt(page, 305, 265)).toBe("ffffff");
+  await expect.poll(() => colourAt(page, 320, 265)).toBe("ffffff");
   await waitFor(app, "join", 2);
   app.send({ type: "board", shapes: [still("s1", 300, 260)] });
   await expect.poll(() => colourAt(page, 310, 270)).toBe(BLUE);

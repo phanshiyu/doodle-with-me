@@ -29,6 +29,13 @@ struct Board<'a> {
 struct Open {
     folder: PathBuf,
     words: File,
+    images: u32,
+}
+
+#[derive(Serialize)]
+struct Image<'a> {
+    id: &'a str,
+    data: &'a str,
 }
 
 struct Files {
@@ -63,6 +70,7 @@ fn prepare(project: &Path) -> io::Result<Open> {
                 return Ok(Open {
                     folder: call,
                     words,
+                    images: 0,
                 });
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -111,6 +119,15 @@ impl Journal for Files {
             }
             create(&next)?.write_all(&json)?;
             fs::rename(next, open.folder.join("board.json"))
+        });
+    }
+
+    fn image(&mut self, id: &str, data: &str) {
+        self.attempt(|open| {
+            // The id comes from the page, so it is inside the file and not its name.
+            open.images = open.images.saturating_add(1);
+            let json = serde_json::to_vec(&Image { id, data })?;
+            create(&open.folder.join(format!("image-{}.json", open.images)))?.write_all(&json)
         });
     }
 

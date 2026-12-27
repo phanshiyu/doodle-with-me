@@ -16,7 +16,7 @@ use crate::app::session::Handle;
 use crate::domain::hook::{Answer, FromHook, Greeting, MOST_LINE, folder};
 use crate::domain::ports::{Later, Running};
 
-/// How long the hook is given to say the next thing. It only takes 50 ms in all.
+/// How long the hook is given to say the next thing. It only takes 150 ms in all.
 const PATIENCE: Duration = Duration::from_secs(1);
 
 #[derive(Debug, thiserror::Error)]
@@ -103,7 +103,7 @@ async fn accept(listener: UnixListener, session: Handle, greeting: Greeting) {
         match listener.accept().await {
             Ok((stream, _)) => {
                 hooks = hooks.saturating_add(1);
-                // One at a time: a hook is over within 50 ms, and a stuck one within two waits.
+                // One at a time: a hook is over within 150 ms, and a stuck one within two waits.
                 serve(stream, &session, &greeting, hooks).await;
             }
             Err(error) => {
@@ -138,22 +138,27 @@ async fn serve(stream: UnixStream, session: &Handle, greeting: &Greeting, hook: 
         return;
     }
     // A hook of another session reads the greeting and leaves.
-    if line(&mut reader).await != Some(FromHook::Ask) {
-        return;
+    match line(&mut reader).await {
+        Some(FromHook::Ask) => {}
+        Some(FromHook::Forgot) => return session.forgot().await,
+        _ => return,
     }
     let told = session.hook_asks(hook).await;
-    let answer = told.map_or_else(
-        || Answer {
-            said: None,
-            unsure: false,
-            heard_of_you: String::new(),
-        },
-        |told| Answer {
-            said: told.said,
-            unsure: told.unsure,
-            heard_of_you: told.heard_of_you,
-        },
-    );
+    let (told, news) = told.unwrap_or_default();
+    // A hook can only carry text, so a picture becomes a note about where to find it.
+    let note = news.note.or_else(|| {
+        (!news.pictures.is_empty())
+            .then(|| "Call look with picture true to see what they drew.".to_owned())
+    });
+    let answer = Answer {
+        said: told.said,
+        unsure: told.unsure,
+        heard_of_you: told.heard_of_you,
+        on_board: news.on_board,
+        note,
+        board: news.board,
+        not_drawn: news.not_drawn,
+    };
     let shown = write(&mut reader, &answer).await;
     if answer.said.is_none() {
         return;

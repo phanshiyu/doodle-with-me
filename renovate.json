@@ -1,0 +1,99 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests", ":semanticCommitsDisabled"],
+  "timezone": "Asia/Singapore",
+  "schedule": ["before 6am on monday"],
+  "labels": ["dependencies"],
+  "description": [
+    "Nothing younger than 7 days, unless it closes a known hole. Those come at once, at the lowest version that closes it."
+  ],
+  "minimumReleaseAge": "7 days",
+  "minimumReleaseAgePackageManagerSync": true,
+  "internalChecksFilter": "strict",
+  "toolSettings": { "minimumReleaseAgeExcludeSecurityUpdates": true },
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "schedule": ["at any time"],
+    "minimumReleaseAge": null,
+    "vulnerabilityFixStrategy": "lowest",
+    "labels": ["security"]
+  },
+  "osvVulnerabilityAlerts": true,
+  "prConcurrentLimit": 0,
+  "rebaseWhen": "behind-base-branch",
+  "automergeType": "pr",
+  "platformAutomerge": false,
+  "lockFileMaintenance": {
+    "enabled": true,
+    "automerge": false,
+    "schedule": ["before 6am on the first day of the month"]
+  },
+  "packageRules": [
+    {
+      "description": "Small updates of build and test tools merge themselves once ci-ok passes",
+      "matchDepTypes": ["devDependencies"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchCurrentVersion": ">=1.0.0",
+      "automerge": true
+    },
+    {
+      "description": "What ends up in the page or the program waits for a review: it can hear the microphone",
+      "matchDepTypes": ["dependencies", "overrides", "workspace.dependencies"],
+      "automerge": false
+    },
+    {
+      "description": "Actions run with our code, so they wait for a review too",
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions",
+      "automerge": false
+    },
+    {
+      "description": "Stays on the line axum's WebSocket uses, or the program would carry two of them",
+      "matchPackageNames": ["getrandom"],
+      "allowedVersions": "<0.4"
+    },
+    {
+      "description": "An override for Excalidraw, which is written for version 3",
+      "matchPackageNames": ["nanoid"],
+      "allowedVersions": "<4"
+    },
+    {
+      "description": "Our own stand-in, not a package",
+      "matchPackageNames": ["@excalidraw/mermaid-to-excalidraw"],
+      "enabled": false
+    },
+    {
+      "description": "React and its types move together",
+      "matchPackageNames": ["react", "react-dom", "@types/react", "@types/react-dom"],
+      "groupName": "React"
+    },
+    {
+      "description": "Vite and Vitest move together",
+      "matchPackageNames": ["vite", "vitest"],
+      "groupName": "Vite and Vitest"
+    },
+    {
+      "description": "A new Rust release can bring new lints, and the CI tools need their fingerprint filled in by hand",
+      "matchDepNames": ["rust", "phanshiyu/driftwall", "EmbarkStudios/cargo-deny", "gitleaks/gitleaks", "zizmorcore/zizmor"],
+      "automerge": false
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The Rust release in rust-toolchain.toml",
+      "managerFilePatterns": ["/(^|/)rust-toolchain\\.toml$/"],
+      "matchStrings": ["channel = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""],
+      "depNameTemplate": "rust",
+      "datasourceTemplate": "github-releases",
+      "packageNameTemplate": "rust-lang/rust"
+    },
+    {
+      "customType": "regex",
+      "description": "The tools in scripts/ci-tools",
+      "managerFilePatterns": ["/^scripts/ci-tools$/"],
+      "matchStrings": ["\\$gh/(?<depName>[^/]+/[^/]+)/releases/download/(?<currentValue>v?\\d+\\.\\d+\\.\\d+)/"],
+      "datasourceTemplate": "github-releases"
+    }
+  ]
+}
