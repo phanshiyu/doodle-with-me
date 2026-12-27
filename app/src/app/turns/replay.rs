@@ -247,6 +247,9 @@ impl Score {
         if !got.is_empty() && quiet.told.iter().all(marked) {
             self.add("answer_marked", 1);
         }
+        if quiet.told.len() > 1 {
+            self.fault(clip, "split", &said);
+        }
         // A nod over the agent is meant to leave it talking.
         if !matches!(right.join(" ").as_str(), "yes" | "ok") {
             match (busy.stopped_ms, clip.onset_ms) {

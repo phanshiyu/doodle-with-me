@@ -26,6 +26,7 @@ SCORES = [
     ("lost", "answers that never reached the agent"),
     ("misheard", "answers that reached it as other words"),
     ("wrong_words", "wrong words"),
+    ("split", "answers handed over in two pieces"),
     ("answer_marked", "answers marked unsure"),
     ("cut_in_missed", "cut-ins that did not stop it"),
     ("made_up", "traps told to the agent, unmarked"),
@@ -68,7 +69,8 @@ def clips_folder():
 
 def record(args, number, folder):
     """One run of every clip through the speech process. Returns the event files and peak MB."""
-    speech = os.path.join(ROOT, "target", "release", "doodle-speech")
+    target = os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target"))
+    speech = os.path.join(os.path.abspath(target), "release", "doodle-speech")
     base = [sys.executable, "-I", "scripts/noise-run.py", "--models", args.models, "--binary", speech]
     files, peak = [], 0
     for extra, name in ([], "long"), (["--fresh", "--only", "noise,hum"], "quiet-room"):
@@ -136,6 +138,11 @@ def write_table(path, versions, runs):
                 f.write("\t".join([version, half, group, what, *map(str, values)]) + "\n")
 
 
+# Counted and shown, but neither direction is better by itself.
+NO_VERDICT = {"answer_marked"}
+NONE_SEEN = (0, 0, 0)
+
+
 def verdict(before, after):
     spread = max(before[2] - before[1], after[2] - after[1])
     difference = after[0] - before[0]
@@ -151,15 +158,20 @@ def report(versions, faults):
         for group in ("speech", "speech over noise", "traps"):
             count = versions[after].get((half, group, "clips"), (0,))[0]
             print(f"\n{half} half, {group} ({count} clips)")
-            print(f"  {'':42}{before or '':>12}{after:>12}")
+            print(f"  {'':42}{before or '':>16}{after:>16}")
             for what, words in SCORES:
                 key = (half, group, what)
-                if key not in versions[after] or (group != "traps" and what in ONLY_TRAPS):
+                if (group != "traps" and what in ONLY_TRAPS) or not any(key in v for v in versions.values()):
                     continue
-                now = versions[after][key]
-                old = versions[before].get(key) if before else None
+                # A count that never happened is not written down; a time that is missing was not taken.
+                empty = None if "_ms" in what or what == "peak_mb" else NONE_SEEN
+                now = versions[after].get(key, empty)
+                old = versions[before].get(key, empty) if before else None
                 shown = lambda v: "-" if v is None else str(v[0]) if v[1] == v[2] else f"{v[0]} ({v[1]}-{v[2]})"
-                print(f"  {words:42}{shown(old):>12}{shown(now):>12}  {verdict(old, now) if old else ''}")
+                # Scores of different clips say nothing about each other.
+                same = before and versions[before].get((half, group, "clips")) == versions[after].get((half, group, "clips"))
+                said = verdict(old, now) if same and old and now and what not in NO_VERDICT else ""
+                print(f"  {words:42}{shown(old):>16}{shown(now):>16}  {said}")
     print(f"\nWorst clips of the judge half ({after}), by how often they went wrong:")
     worst = collections.Counter((name, category, how) for half, name, category, how, _ in faults if half == "judge")
     heard = {(name, category, how): said for half, name, category, how, said in faults}
