@@ -37,7 +37,8 @@ interface Sentence {
 interface Past {
   number: number;
   played: number;
-  finished: string[];
+  /** The sentence's own set, so a box finished after its voice ended is counted. */
+  finished: ReadonlySet<string>;
 }
 
 export const DUCKED = 0.2;
@@ -151,7 +152,7 @@ export class Timeline {
     let answer: Past = this.#past.find((past) => past.number === number) ?? {
       number,
       played: 0,
-      finished: [],
+      finished: new Set(),
     };
     const current = this.#current;
     for (const sentence of [...this.#trailing, ...(current === undefined ? [] : [current])]) {
@@ -159,7 +160,7 @@ export class Timeline {
       const report = {
         number: sentence.number,
         played: soundPlayed(sentence, clock.heard),
-        finished: [...sentence.finished],
+        finished: sentence.finished,
       };
       if (sentence.number === number) answer = report;
       // An earlier sentence cut short gets one last, exact progress report.
@@ -174,7 +175,7 @@ export class Timeline {
         type: "stopped",
         sentence: number,
         played_ms: answer.played,
-        finished: answer.finished,
+        finished: [...answer.finished],
       },
     });
     if (current !== undefined && current.number <= number) {
@@ -198,6 +199,8 @@ export class Timeline {
     this.#trailing = [];
     this.#queue = [];
     this.#ducked = false;
+    // Nothing placed is left to wait for.
+    this.#tail = 0;
     return out;
   }
 
@@ -226,7 +229,7 @@ export class Timeline {
         this.#progress({
           number: current.number,
           played: soundPlayed(current, clock.heard),
-          finished: [...current.finished],
+          finished: current.finished,
         }),
       );
     }
@@ -240,7 +243,7 @@ export class Timeline {
         type: "progress",
         sentence: report.number,
         played_ms: report.played,
-        finished: report.finished,
+        finished: [...report.finished],
       },
     };
   }
@@ -249,7 +252,7 @@ export class Timeline {
     this.#past.push({
       number: sentence.number,
       played: soundPlayed(sentence, clock.heard),
-      finished: [...sentence.finished],
+      finished: sentence.finished,
     });
     this.#past = this.#past.slice(-PAST_KEPT);
   }

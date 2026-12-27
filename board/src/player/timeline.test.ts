@@ -145,12 +145,32 @@ describe("playing", () => {
     expect(finished(out)).toEqual(["s1"]);
   });
 
-  test("repeated or old sentences and stray sound are ignored", () => {
+  test("repeated or old sentences and stray sound never play", () => {
     const timeline = new Timeline();
     speaking(timeline);
-    expect(timeline.say(say(1), at(10))).not.toContainEqual({ type: "speaking", on: true });
-    expect(played(timeline.sound(1, pcm(100), at(20)))).toEqual([]);
-    expect(played(timeline.sound(9, pcm(100), at(20)))).toEqual([]);
+    const out = [
+      ...timeline.say(say(1), at(10)),
+      ...timeline.sound(1, pcm(100), at(20)),
+      ...timeline.sound(9, pcm(100), at(20)),
+      ...run(timeline, 25, 1500),
+      // Again, once the real one is over.
+      ...speaking(timeline, 1, 1600),
+      ...run(timeline, 1625, 3000),
+    ];
+    expect(played(out)).toEqual([]);
+    expect(finished(out)).toEqual(["s1"]);
+    expect(sent(out).filter((m) => m.type === "played")).toHaveLength(1);
+    expect(timeline.busy).toBe(false);
+  });
+
+  test("after a reset the next sentence starts at once", () => {
+    const timeline = new Timeline();
+    timeline.say(say(1), at(0));
+    timeline.sound(1, pcm(20_000), at(0));
+    timeline.reset();
+    timeline.say(say(2), at(100));
+    const [play] = timeline.sound(2, pcm(100), at(100)).filter((e) => e.type === "play");
+    expect(play?.at).toBe(130);
   });
 });
 
@@ -271,6 +291,16 @@ describe("stop", () => {
     expect(timeline.busy).toBe(false);
   });
 
+  test("counts a box that was finished on resume, after its sentence had ended", () => {
+    const timeline = new Timeline();
+    speaking(timeline);
+    timeline.duck(at(20));
+    run(timeline, 25, 1500);
+    timeline.resume(at(1500));
+    run(timeline, 1525, 2000);
+    expect(sent(timeline.stop(1, at(2000)))).toMatchObject([{ type: "stopped", finished: ["s1"] }]);
+  });
+
   test("before anything arrived, keeps it out when it does", () => {
     const timeline = new Timeline();
     timeline.stop(4, at(0));
@@ -312,6 +342,7 @@ const valid = (order: Op[]): boolean => {
 /** Applies the order with `gap` ms between, checking after every step that nothing stopped comes back. */
 const check = (order: Op[], gap: number): void => {
   const timeline = new Timeline();
+  const ended = new Set<number>();
   let stopped = 0;
   let ducked = false;
   let now = 0;
@@ -319,6 +350,7 @@ const check = (order: Op[], gap: number): void => {
   const assertClean = (effects: Effect[], op: string): void => {
     for (const effect of effects) {
       const label = `${order.join(" ")} (gap ${String(gap)}) at ${op}`;
+      if (effect.type === "send" && effect.message.type === "played") ended.add(effect.message.sentence);
       if (effect.type === "play") expect(effect.sentence, label).toBeGreaterThan(stopped);
       if (effect.type === "draw" || effect.type === "finish") {
         expect(Number(effect.stroke.shape.slice(1)), label).toBeGreaterThan(stopped);
@@ -371,8 +403,19 @@ const check = (order: Op[], gap: number): void => {
   ducked = false;
   assertClean(timeline.resume(at(now)), "end");
   assertClean(run(timeline, now + 25, now + 4000), "drain");
-  // Whatever was not stopped and arrived whole has ended.
-  if (stopped >= 2) expect(timeline.busy, order.join(" ")).toBe(false);
+  // Whatever was not stopped and arrived whole, with nothing unfinished ahead of it, has ended with
+  // its box drawn.
+  let blocked = false;
+  for (const n of [1, 2]) {
+    if (n <= stopped || !order.includes(n === 1 ? "say1" : "say2")) continue;
+    const whole = order.includes(n === 1 ? "sound1" : "sound2") && order.includes(n === 1 ? "done1" : "done2");
+    blocked ||= !whole;
+    if (blocked) continue;
+    const label = `${order.join(" ")} (gap ${String(gap)}): sentence ${String(n)}`;
+    expect(ended.has(n), `${label} never ended`).toBe(true);
+    expect(shapes.has(`s${String(n)}`), `${label} left its box undrawn`).toBe(true);
+  }
+  if (!blocked) expect(timeline.busy, order.join(" ")).toBe(false);
 };
 
 describe("every order", () => {
@@ -381,6 +424,8 @@ describe("every order", () => {
     ["say1", "sound1", "say2", "sound2", "stop1", "duck", "late1"],
     ["say1", "sound1", "done1", "say2", "sound2", "duck", "stop2"],
     ["say1", "sound1", "done1", "duck", "resume", "duck", "stop1"],
+    ["say1", "sound1", "say2", "sound2", "done2", "stop1", "duck", "resume"],
+    ["say1", "sound1", "done1", "say2", "sound2", "done2", "duck", "resume"],
   ];
   test.each(cases.map((ops) => ({ ops, name: ops.join(" ") })))("$name", ({ ops }) => {
     const all = orders(ops).filter(valid);
