@@ -16,7 +16,7 @@ use crate::app::session::Handle;
 use crate::domain::hook::{Answer, FromHook, Greeting, MOST_LINE, folder};
 use crate::domain::ports::{Later, Running};
 
-/// How long the hook is given to say the next thing. It only takes 50 ms in all.
+/// How long the hook is given to say the next thing. It only takes 150 ms in all.
 const PATIENCE: Duration = Duration::from_secs(1);
 
 #[derive(Debug, thiserror::Error)]
@@ -103,7 +103,7 @@ async fn accept(listener: UnixListener, session: Handle, greeting: Greeting) {
         match listener.accept().await {
             Ok((stream, _)) => {
                 hooks = hooks.saturating_add(1);
-                // One at a time: a hook is over within 50 ms, and a stuck one within two waits.
+                // One at a time: a hook is over within 150 ms, and a stuck one within two waits.
                 serve(stream, &session, &greeting, hooks).await;
             }
             Err(error) => {

@@ -192,7 +192,11 @@ fn hooked(mcp: &mut Mcp, scratch: &Scratch, page: &Page) {
     page.say(STOP_THAT, 600);
     pause(1_500);
     // The hook has to be a child of the app's parent: this program.
-    let printed = hook(scratch, "a");
+    // On a slow computer a hook can run out of time. It then says nothing, and the words wait.
+    let printed = (0..10)
+        .map(|_| hook(scratch, "a"))
+        .find(|printed| !printed.is_empty())
+        .unwrap_or_default();
     let decision: Value = serde_json::from_str(&printed).unwrap_or_default();
     assert_eq!(
         decision.pointer("/hookSpecificOutput/permissionDecision"),

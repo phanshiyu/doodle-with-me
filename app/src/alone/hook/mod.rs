@@ -14,9 +14,9 @@ use serde::{Deserialize, Serialize};
 use crate::domain::hook::{Answer, FromHook, Greeting, MOST_LINE, folder};
 
 /// The longest the hook takes, not counting the time to start the program.
-const LIMIT: Duration = Duration::from_millis(45);
+const LIMIT: Duration = Duration::from_millis(140);
 /// How long one app is given to greet.
-const GREETING: Duration = Duration::from_millis(15);
+const GREETING: Duration = Duration::from_millis(50);
 /// The most apps asked.
 const MOST_APPS: usize = 32;
 /// The most that is read of what the agent hands us. A file being written can be large.

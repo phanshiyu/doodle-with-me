@@ -141,6 +141,11 @@ async function check(dir, all) {
 const args = process.argv.slice(2);
 const dirs = args.filter((arg) => arg !== "--all");
 if (dirs.length === 0) problems.push("name at least one package folder");
+// A list of packages nobody named here would be checked by nobody.
+for (const path of git("ls-files", "--", ":(glob)**/package.json", ":(glob)**/package-lock.json").split("\n").filter(Boolean)) {
+  const folder = posix.dirname(path);
+  if (!dirs.includes(folder) && !dirs.some((dir) => STUB.test(posix.relative(dir, folder)))) problems.push(`${path} is not one of the package folders this checks`);
+}
 for (const dir of dirs) {
   try {
     await check(dir, args.includes("--all"));

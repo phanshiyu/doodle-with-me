@@ -6,7 +6,7 @@ root=$(git rev-parse --show-toplevel)
 changed=$(git diff --cached --name-only)
 touches() { printf '%s\n' "$changed" | grep -q -E "$1"; }
 # New or changed packages: how old, from where, and whether they want to run something.
-if touches '^(board/(package(-lock)?\.json|\.npmrc|stubs/)|scripts/check-npm-rules\.mjs$)'; then
+if touches '((^|/)package(-lock)?\.json$|^board/(\.npmrc$|stubs/)|^scripts/check-npm-rules\.mjs$)'; then
   node "$root/scripts/check-npm-rules.mjs" board
 fi
 if touches '^(Cargo\.lock|deny\.toml|scripts/check-cargo-rules\.py)$'; then
