@@ -37,7 +37,8 @@ function agentCursor(api: ExcalidrawImperativeAPI, store: Store) {
   let at: Point | undefined;
   let frame = 0;
   let last = 0;
-  const id = "agent";
+  // Excalidraw picks a cursor's colour from its id. This one matches the concept film.
+  const id = "claude";
 
   const show = (): void => {
     const { call, joined, agentTalking } = store.get();

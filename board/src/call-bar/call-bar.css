@@ -58,6 +58,10 @@ body {
   transform: translateX(-50%);
 }
 
+.call[hidden] {
+  display: none;
+}
+
 .call > span:last-child {
   padding-right: 8px;
 }

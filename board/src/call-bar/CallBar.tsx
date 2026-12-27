@@ -18,6 +18,7 @@ export function CallBar({ link, microphone, player, store }: Props) {
   const state = useSyncExternalStore(store.subscribe, store.get);
   const [looking, setLooking] = useState(false);
   const ended = state.call === "ended";
+  const asking = !state.joined && !looking && !ended;
 
   const join = (): void => {
     player.unlock();
@@ -51,7 +52,7 @@ export function CallBar({ link, microphone, player, store }: Props) {
   return (
     <>
       <Captions store={store} captions={state.captions} />
-      {!state.joined && !looking && !ended && (
+      {asking && (
         <JoinPanel
           microphone={state.microphone}
           onJoin={join}
@@ -60,7 +61,8 @@ export function CallBar({ link, microphone, player, store }: Props) {
           }}
         />
       )}
-      <div className="call" role="group" aria-label="Call">
+      {/* The panel says it all until it's answered. */}
+      <div className="call" role="group" aria-label="Call" hidden={asking}>
         <span className={`dot ${state.line === "open" && !ended ? "on" : ""}`} aria-hidden="true" />
         {ended ? (
           <span role="status">That&apos;s a wrap. You can close this tab.</span>
