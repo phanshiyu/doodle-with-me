@@ -18,6 +18,12 @@ struct Sim {
 impl Sim {
     fn give(&mut self, input: Input) -> Vec<Output> {
         let out = self.turns.step(self.clock, input);
+        for output in &out {
+            // As speech does: what it is told to forget is no part of its next reading.
+            if let Output::Taken { until_ms } = output {
+                self.from = self.from.max(*until_ms);
+            }
+        }
         self.out.extend(out.clone());
         out
     }
@@ -49,16 +55,27 @@ impl Sim {
     }
 
     fn partial(&mut self, text: &str) -> Vec<Output> {
+        self.read(text, true)
+    }
+
+    /// A reading of speech still going on.
+    fn read(&mut self, text: &str, sure: bool) -> Vec<Output> {
         self.give(Input::Heard {
             from_ms: self.from,
             until_ms: self.clock.mic_ms,
             text: text.to_owned(),
+            sure,
             settled: false,
         })
     }
 
     /// The person stops: speech says so 200 ms later, and the words come 100 ms after that.
     fn quiet(&mut self, text: &str) -> Vec<Output> {
+        self.settle(text, true)
+    }
+
+    /// The same, when speech may not be sure.
+    fn settle(&mut self, text: &str, sure: bool) -> Vec<Output> {
         let at_ms = self.clock.mic_ms;
         self.pass(200);
         let mut out = self.give(Input::Quiet { at_ms });
@@ -67,6 +84,7 @@ impl Sim {
             from_ms: self.from,
             until_ms: at_ms,
             text: text.to_owned(),
+            sure,
             settled: true,
         }));
         out
@@ -135,6 +153,7 @@ fn stopped(out: &[Output]) -> bool {
 fn said(text: &str, heard: &str) -> Told {
     Told {
         said: Some(text.to_owned()),
+        unsure: false,
         heard_of_you: heard.to_owned(),
     }
 }
@@ -145,10 +164,28 @@ fn the_person_has_finished_after_600_ms_of_quiet() {
     sim.give(Input::Listen { call: 1 });
     sim.talk();
     sim.pass(500);
-    sim.quiet("Add a queue.");
+    sim.quiet("Add a queue");
     // 300 ms have passed since they stopped.
     assert_eq!(listened(&sim.pass(280)), None);
+    assert_eq!(listened(&sim.pass(40)), Some(said("Add a queue", "")));
+}
+
+#[test]
+fn a_finished_sentence_speech_is_sure_of_gets_400_ms() {
+    let mut sim = Sim::default();
+    sim.give(Input::Listen { call: 1 });
+    sim.talk();
+    sim.pass(500);
+    sim.quiet("Add a queue.");
+    assert_eq!(listened(&sim.pass(80)), None);
     assert_eq!(listened(&sim.pass(40)), Some(said("Add a queue.", "")));
+    // One it is not sure of waits as long as any other.
+    sim.give(Input::Listen { call: 2 });
+    sim.talk();
+    sim.pass(500);
+    sim.settle("Add one more queue to it.", false);
+    assert_eq!(listened(&sim.pass(280)), None);
+    assert!(listened(&sim.pass(40)).is_some());
 }
 
 #[test]
@@ -260,48 +297,114 @@ fn words_that_only_show_when_settled_stop_too() {
 }
 
 #[test]
-fn steady_speech_with_no_words_stops_at_700_ms() {
+fn sound_without_words_ducks_and_gives_the_voice_back() {
     let mut sim = Sim::default();
-    sim.say(1, "one two three");
-    sim.talk();
-    assert!(!stopped(&sim.pass(680)));
-    assert!(stopped(&sim.pass(20)));
+    let n = sim.say(1, "one two three");
+    assert!(sim.talk().contains(&Output::Duck { sentence: n }));
+    assert_eq!(sim.pass(1_480), []);
+    assert!(sim.pass(20).contains(&Output::Resume { sentence: n }));
+    // The noise goes on, and nothing ever stops.
+    sim.pass(20_000);
+    assert!(!stopped(&sim.out));
 }
 
 #[test]
-fn a_long_nod_is_not_stopped_for_lasting() {
+fn noise_keeps_nobody_waiting() {
     let mut sim = Sim::default();
-    sim.say(1, "one two three");
+    sim.remark("The left one.");
+    sim.talk();
+    sim.pass(1_500);
+    sim.give(Input::Listen { call: 1 });
+    assert_eq!(
+        listened(&sim.out),
+        Some(said("The left one.", "")),
+        "{:?}",
+        sim.out
+    );
+    sim.say(2, "one two three");
+}
+
+#[test]
+fn words_over_noise_still_stop() {
+    let mut sim = Sim::default();
+    let n = sim.say(1, "one two three");
+    sim.talk();
+    sim.pass(3_000);
+    assert!(sim.partial("stop").contains(&Output::Stop { sentence: n }));
+}
+
+#[test]
+fn noise_is_forgotten_as_it_goes() {
+    let mut sim = Sim::default();
+    sim.talk();
+    let out = sim.pass(10_000);
+    let last = out
+        .iter()
+        .filter_map(|o| match o {
+            Output::Taken { until_ms } => Some(*until_ms),
+            _ => None,
+        })
+        .next_back();
+    assert!(
+        last.is_some_and(|until| (7_000..=8_500).contains(&until)),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn unsure_words_stop_only_when_two_readings_agree() {
+    let mut sim = Sim::default();
+    let n = sim.say(1, "one two three");
     sim.talk();
     sim.pass(300);
-    sim.partial("mm-hm");
-    assert!(!stopped(&sim.pass(2_000)));
+    assert!(!stopped(&sim.read("Some.", false)));
+    sim.pass(300);
+    assert!(!stopped(&sim.read("The.", false)));
+    sim.pass(300);
+    assert!(
+        sim.read("The left", false)
+            .contains(&Output::Stop { sentence: n })
+    );
 }
 
 #[test]
-fn a_noise_that_stops_the_agent_is_still_told() {
+fn one_unsure_reading_after_another_word_does_not_stop() {
+    let mut sim = Sim::default();
+    let n = sim.say(1, "one two three");
+    sim.give(Input::Listen { call: 2 });
+    sim.talk();
+    sim.pass(300);
+    let out = sim.settle("Some.", false);
+    assert!(out.contains(&Output::Resume { sentence: n }), "{out:?}");
+    // Said over the agent, and nothing came of it.
+    assert_eq!(listened(&sim.pass(3_000)), None);
+    assert!(!stopped(&sim.out));
+}
+
+#[test]
+fn a_few_unsure_words_are_marked() {
+    for (words, unsure) in [("Some.", true), ("Put it over there.", false)] {
+        let mut sim = Sim::default();
+        sim.give(Input::Listen { call: 1 });
+        sim.talk();
+        sim.pass(300);
+        sim.settle(words, false);
+        let told = listened(&sim.pass(600));
+        assert_eq!(told.map(|t| t.unsure), Some(unsure), "{words}");
+    }
+}
+
+#[test]
+fn words_that_vanish_after_a_stop_are_never_handed_over() {
     let mut sim = Sim::default();
     sim.say(1, "one two three");
-    sim.give(Input::Progress {
-        sentence: 1,
-        played_ms: 210,
-    });
+    sim.give(Input::Listen { call: 2 });
     sim.talk();
-    sim.pass(900);
+    sim.pass(300);
+    assert!(stopped(&sim.partial("wait")));
     sim.quiet("");
-    sim.pass(1_000);
-    let told = cut_in(&sim.give(Input::Say {
-        call: 2,
-        text: "and".to_owned(),
-    }));
-    assert_eq!(
-        told,
-        Some(Told {
-            said: None,
-            heard_of_you: "one two".to_owned()
-        })
-    );
-    // Told once, so the next sentence goes out.
+    assert_eq!(listened(&sim.pass(5_000)), None);
+    // There was nothing to hear, so the agent may carry on.
     sim.say(3, "again");
 }
 
@@ -354,6 +457,7 @@ fn a_say_while_the_person_is_still_talking_returns_without_words() {
         cut_in(&out),
         Some(Told {
             said: None,
+            unsure: false,
             heard_of_you: String::new()
         })
     );
@@ -488,6 +592,7 @@ fn listen_gives_up_after_90_seconds() {
         listened(&sim.stall(200)),
         Some(Told {
             said: None,
+            unsure: false,
             heard_of_you: String::new()
         })
     );
@@ -540,6 +645,7 @@ fn a_reading_of_words_already_taken_is_not_counted_twice() {
         from_ms: 0,
         until_ms: sim.clock.mic_ms,
         text: "No.".to_owned(),
+        sure: true,
         settled: false,
     });
     assert!(!sim.turns.is_dead(n));

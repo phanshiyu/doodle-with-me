@@ -20,11 +20,12 @@ pub(super) fn event(message: ToApp, base_ms: u64) -> Option<SpeechEvent> {
             until_ms,
             text,
             settled,
-            sure: _,
+            sure,
         } => SpeechEvent::Heard {
             from_ms: ours(from_ms),
             until_ms: ours(until_ms),
             text,
+            sure,
             settled,
         },
         ToApp::Voice {

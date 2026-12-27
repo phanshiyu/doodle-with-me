@@ -133,7 +133,13 @@ fn apps(folder: &Path) -> (Vec<Greeting>, Vec<Line>) {
 }
 
 /// What the agent is told in place of running its tool.
-fn reason(said: &str, heard_of_you: &str) -> Option<String> {
+fn reason(said: &str, unsure: bool, heard_of_you: &str) -> Option<String> {
+    let doubt = if unsure {
+        " Speech was not sure of these words: if they make no sense, run the tool again and say \
+         nothing."
+    } else {
+        " Answer them with say first. Run the tool again afterwards if it still makes sense."
+    };
     let said = serde_json::to_string(said).ok()?;
     let heard = if heard_of_you.is_empty() {
         String::new()
@@ -143,8 +149,7 @@ fn reason(said: &str, heard_of_you: &str) -> Option<String> {
     };
     Some(format!(
         "The person on the whiteboard call spoke while you were working, so this tool call was \
-         held back. The person said: {said}.{heard} Answer them with say first. Run the tool \
-         again afterwards if it still makes sense."
+         held back. The person said: {said}.{heard}{doubt}"
     ))
 }
 
@@ -168,7 +173,7 @@ fn ask(input: &[u8]) -> Option<(String, UnixStream)> {
         output: Specific {
             hook_event_name: "PreToolUse",
             permission_decision: "deny",
-            permission_decision_reason: reason(&answer.said?, &answer.heard_of_you)?,
+            permission_decision_reason: reason(&answer.said?, answer.unsure, &answer.heard_of_you)?,
         },
     };
     Some((serde_json::to_string(&decision).ok()?, line.into_inner()))

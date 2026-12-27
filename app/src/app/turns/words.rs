@@ -2,8 +2,9 @@
 //! end on them.
 
 /// How much the person said. In order: nothing, only listening noises, real words.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Words {
+    #[default]
     None,
     Nod,
     Real,
@@ -50,4 +51,22 @@ pub(crate) fn dangling(text: &str) -> bool {
     split(text)
         .last()
         .is_some_and(|word| DANGLING.contains(&word.as_str()))
+}
+
+/// Words a doubtful remark has at most. Longer ones are somebody really talking.
+const SCRAP_WORDS: usize = 3;
+
+/// The first word that is more than a listening noise, for comparing one reading with the next.
+pub(crate) fn first_real(text: &str) -> Option<String> {
+    split(text).find(|word| !NODS.contains(&word.as_str()))
+}
+
+/// Few enough words that, unsure, they may be nothing at all.
+pub(crate) fn scrap(text: &str) -> bool {
+    split(text).count() <= SCRAP_WORDS
+}
+
+/// Whether the words end the way a finished sentence is written.
+pub(crate) fn ends_sentence(text: &str) -> bool {
+    text.trim_end().ends_with(['.', '?', '!', '。', '？', '！']) && !dangling(text)
 }

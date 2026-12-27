@@ -377,11 +377,13 @@ impl<O: Outside> Session<O> {
                 from_ms,
                 until_ms,
                 text,
+                sure,
                 settled,
             } => self.turn(Input::Heard {
                 from_ms,
                 until_ms,
                 text,
+                sure,
                 settled,
             }),
             SpeechEvent::Voice {

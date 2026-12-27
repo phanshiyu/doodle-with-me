@@ -28,6 +28,11 @@ Speech already says whether it was `sure` of the words. The app throws that away
 4. **Doubtful scraps are marked.** A remark of up to three words that speech wasn't sure of is handed over with `unsure: true`. The agent is told: if it makes sense as an answer, take it. If not, say nothing and call `listen` again. Never ask "what was that?" twice in a row.
 5. Real short answers must survive: "yes", "no", "the left one", "Postgres".
 
+Two cases the five rules don't settle:
+
+- Up to three unsure words said over the agent, which didn't stop it, are dropped like a nod. Longer ones are kept.
+- If words stopped the agent and the settled reading then holds none, nothing is handed over and the agent's next sentence goes out as usual.
+
 A television or other people talking nearby will still get through, because they are real words. That needs a way to know the person's own voice, and comes later.
 
 **Proof:** a set of recorded clips, made by us, with fan, keyboard, street, music and distant talk at several levels, with and without somebody speaking over them. Count, before and after: noise that dropped the voice, stopped the agent or reached it, and real short answers that were lost. The turn model changes first, and is checked again.
@@ -62,6 +67,7 @@ A television or other people talking nearby will still get through, because they
 
 - Speech is asked for words at the first 200 ms of quiet, as now. If they end a sentence and speech is sure, the person has finished after 400 ms, not 600. Unfinished endings still wait 1.6 s.
 - The wait after 200 ms counts from the person's last sound, not from when the message arrives.
+- While somebody is talking, the first readings come every 200 ms instead of 300, because stopping the agent waits for words.
 - Find out where the 0.83 s of a stop goes, and get it under 0.6 s without letting noise back in.
 
 ## On a phone

@@ -145,10 +145,12 @@ async fn serve(stream: UnixStream, session: &Handle, greeting: &Greeting, hook: 
     let answer = told.map_or_else(
         || Answer {
             said: None,
+            unsure: false,
             heard_of_you: String::new(),
         },
         |told| Answer {
             said: told.said,
+            unsure: told.unsure,
             heard_of_you: told.heard_of_you,
         },
     );

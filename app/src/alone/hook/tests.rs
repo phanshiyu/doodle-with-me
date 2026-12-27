@@ -49,6 +49,6 @@ fn only_our_own_tools_are_let_past() {
 
 #[test]
 fn the_words_are_quoted() {
-    let reason = reason("say \"hi\"\nnow", "").unwrap_or_default();
+    let reason = reason("say \"hi\"\nnow", false, "").unwrap_or_default();
     assert!(reason.contains(r#""say \"hi\"\nnow""#), "{reason}");
 }
