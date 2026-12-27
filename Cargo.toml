@@ -12,7 +12,7 @@ publish = false
 # Every version is exact: an update is a change somebody reads.
 [workspace.dependencies]
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio", "ws"] }
-getrandom = "=0.3.4"
+getrandom = "=0.4.4"
 include_dir = "=0.7.4"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-rustls", "api-17"] }
 serde = { version = "=1.0.230", features = ["derive"] }
