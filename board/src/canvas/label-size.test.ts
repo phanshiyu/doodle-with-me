@@ -9,12 +9,12 @@ test("a label is measured whole, once", () => {
     measured.push(text);
     return text.length * perLetter;
   });
-  const box = { shape: "a", label: "A long label", width: 130 };
+  const box = { shape: "a", label: "A long label", room: 118 };
   const first = sizes.of(box);
   // The font loads and everything measures differently.
   perLetter = 10;
   expect(sizes.of(box)).toBe(first);
   expect(measured).toEqual(["A long label"]);
   expect(first).toBe(13);
-  expect(sizes.of({ shape: "b", label: "hi", width: 130 })).toBe(28);
+  expect(sizes.of({ shape: "b", label: "hi", room: 118 })).toBe(28);
 });

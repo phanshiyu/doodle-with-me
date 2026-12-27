@@ -26,7 +26,10 @@
     "noUnusedParameters": true,
     "allowUnreachableCode": false,
     "allowUnusedLabels": false,
-    "forceConsistentCasingInFileNames": true
+    "forceConsistentCasingInFileNames": true,
+    // Excalidraw's own declarations name its export module by a path that only exists in its
+    // source, which would leave `exportToBlob` untyped.
+    "paths": { "@excalidraw/utils/export": ["./node_modules/@excalidraw/excalidraw/dist/types/utils/export"] }
   },
   "include": ["src", "dev", "e2e", "stubs", "*.ts", "*.js"]
 }

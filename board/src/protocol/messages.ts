@@ -1,4 +1,11 @@
-// The messages between the app and the page, as docs/slice-1.md fixes them.
+// The messages between the app and the page, as docs/slice-1.md and docs/slice-2.md fix them.
+
+/** The most one message to the app may hold. The other limits follow from it, as in the app. */
+export const MOST_MESSAGE = 4 * 1024 * 1024;
+/** The most the pictures of one answer may take together, in base64 characters. */
+export const MOST_PICTURES = MOST_MESSAGE / 2;
+/** The longest data URL of a pasted image. */
+export const MOST_IMAGE = (MOST_MESSAGE / 4) * 3;
 
 export type Colour = "blue" | "green" | "yellow" | "red" | "plain";
 export type CallState = "waiting" | "open" | "ended";
@@ -10,23 +17,43 @@ export interface Word {
   end_ms: number;
 }
 
-/** A box on the board. */
-export interface Box {
+export type Kind = "box" | "circle" | "diamond" | "text" | "arrow" | "line" | "ring" | "path";
+
+/** Something of the agent's on the board. */
+export interface Mark {
   shape: string;
-  kind: "box";
+  kind: Kind;
   x: number;
   y: number;
   width: number;
   height: number;
+  /** The words in a shape or on an arrow, or the text itself. May be empty. */
   label: string;
   colour: Colour;
+  /** The label sits at the top, because other things are inside. */
+  titled?: boolean;
+  /** The way an arrow, line or path goes, from `x` and `y`. */
+  points?: [number, number][];
+  /** What an arrow or line is tied to at each end. */
+  from?: string;
+  to?: string;
 }
 
-/** A box to be drawn, timed from the start of its sentence's sound. */
-export interface Stroke extends Box {
+interface Timed {
   start_ms: number;
   end_ms: number;
 }
+
+/** One thing the pen does, timed from the start of its sentence's sound. */
+export type Stroke = Timed &
+  (
+    | { act: "draw"; mark: Mark }
+    | { act: "move"; shape: string; mark: Mark; also: Mark[] }
+    | { act: "erase"; shape: string; targets: string[] }
+  );
+
+/** What a stroke is called in `finished`. */
+export const strokeId = (stroke: Stroke): string => (stroke.act === "draw" ? stroke.mark.shape : stroke.shape);
 
 /** An Excalidraw element as it travels. The canvas checks the rest of its fields. */
 export interface WireElement {
@@ -38,14 +65,16 @@ export interface WireElement {
 
 export type ToPage =
   // `skipped` counts shapes that could not be read. It is not part of what the app sends.
-  | { type: "board"; shapes: (WireElement | Box)[]; skipped?: number }
+  | { type: "board"; shapes: (WireElement | Mark)[]; skipped?: number }
   | { type: "call"; state: CallState }
   | { type: "say"; sentence: number; rate: number; words: Word[]; length_ms: number; strokes: Stroke[] }
   | { type: "say_done"; sentence: number }
   | { type: "duck"; sentence: number }
   | { type: "resume"; sentence: number }
   | { type: "stop"; sentence: number }
-  | { type: "caption"; who: Who; text: string };
+  | { type: "caption"; who: Who; text: string }
+  | { type: "look"; id: number; parts?: string[][] }
+  | { type: "image"; id: string; data: string };
 
 export type ToApp =
   | { type: "join" }
@@ -54,4 +83,8 @@ export type ToApp =
   | { type: "progress"; sentence: number; played_ms: number; finished: string[] }
   | { type: "played"; sentence: number }
   | { type: "stopped"; sentence: number; played_ms: number; finished: string[] }
-  | { type: "shapes"; changed: WireElement[]; removed: string[] };
+  | { type: "shapes"; changed: WireElement[]; removed: string[] }
+  | { type: "drawn"; changed: WireElement[]; removed: string[] }
+  | { type: "view"; x: number; y: number; width: number; height: number }
+  | { type: "picture"; id: number; pngs: string[] }
+  | { type: "image"; id: string; data: string };

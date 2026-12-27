@@ -1,13 +1,72 @@
 //! What passes between the agent's tools and the call.
 
-use super::page::Colour;
+use super::page::{Colour, Kind};
 
-/// A box as the agent asks for it.
+/// Which side of something a new thing goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Side {
+    RightOf,
+    LeftOf,
+    Above,
+    Below,
+    Inside,
+    /// In the same room as another path, so that several make one picture.
+    Over,
+}
+
+/// Where a thing goes, said by the name of another.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Place {
+    pub(crate) side: Side,
+    pub(crate) of: String,
+}
+
+/// One thing the agent asks the pen to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Wanted {
+    /// A box, circle, diamond or text. For a text, `label` is the text.
+    Thing {
+        kind: Kind,
+        label: String,
+        name: Option<String>,
+        colour: Colour,
+        place: Option<Place>,
+    },
+    /// An arrow or a line between two things.
+    Link {
+        kind: Kind,
+        from: String,
+        to: String,
+        label: String,
+        name: Option<String>,
+        colour: Colour,
+    },
+    /// A ring around things, to point them out.
+    Ring {
+        around: Vec<String>,
+        name: Option<String>,
+        colour: Colour,
+    },
+    /// A freehand stroke. The points are in a square 1000 wide, scaled to `size` pixels.
+    Path {
+        points: Vec<[u16; 2]>,
+        size: u16,
+        name: Option<String>,
+        colour: Colour,
+        place: Option<Place>,
+    },
+    Move {
+        target: String,
+        place: Place,
+    },
+    Erase {
+        target: String,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Want {
-    pub(crate) label: String,
-    pub(crate) colour: Colour,
-    pub(crate) right_of: Option<String>,
+    pub(crate) wanted: Wanted,
     pub(crate) on_word: Option<String>,
 }
 
@@ -17,4 +76,135 @@ pub(crate) struct Told {
     pub(crate) said: Option<String>,
     /// The part of the agent's last sentences that was really played.
     pub(crate) heard_of_you: String,
+}
+
+/// A picture of part of the board, or all of it, as a PNG in base64.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Picture {
+    /// Where it is and what is in it.
+    pub(crate) line: String,
+    pub(crate) png: String,
+}
+
+/// What the person did on the board since the agent was last told. It travels with what they said.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct News {
+    /// In words. Anything quoted in it was written on the board.
+    pub(crate) on_board: Vec<String>,
+    /// When words can't describe what they did.
+    pub(crate) pictures: Vec<Picture>,
+    pub(crate) note: Option<String>,
+    /// The whole board, a line for each thing, when the agent may no longer remember it.
+    pub(crate) board: Vec<String>,
+    /// What a stop took back before it was drawn.
+    pub(crate) not_drawn: Vec<String>,
+}
+
+/// One line of what `look` sees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Seen {
+    /// What the agent calls it.
+    pub(crate) name: String,
+    pub(crate) kind: &'static str,
+    /// The person drew it, or changed it since the agent did.
+    pub(crate) by_them: bool,
+    /// Where on the drawing, such as "top left".
+    pub(crate) at: &'static str,
+    /// The words written in or on it, which are board text.
+    pub(crate) board_text: Option<String>,
+    /// What an arrow or line joins.
+    pub(crate) connects: Option<[String; 2]>,
+    /// What a drawing surrounds or touches.
+    pub(crate) around: Vec<String>,
+}
+
+/// What `look` is asked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Looking {
+    pub(crate) picture: bool,
+    /// Close in on this thing and its neighbours.
+    pub(crate) at: Option<String>,
+    /// Say what changed since the last look.
+    pub(crate) since_last: bool,
+}
+
+/// How bad a problem is; the worst come first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Severity {
+    High,
+    Medium,
+    Low,
+}
+
+impl Severity {
+    pub(crate) const fn word(self) -> &'static str {
+        match self {
+            Self::High => "high",
+            Self::Medium => "medium",
+            Self::Low => "low",
+        }
+    }
+}
+
+/// Something wrong with the board.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Problem {
+    /// Which rule it breaks, such as `overlap`.
+    pub(crate) rule: &'static str,
+    pub(crate) severity: Severity,
+    /// The things involved.
+    pub(crate) names: Vec<String>,
+    /// Where on the drawing, such as "top left".
+    pub(crate) at: &'static str,
+    pub(crate) what: String,
+    /// What the agent can do about it with its tools.
+    pub(crate) fix: String,
+}
+
+/// The most of one thing's words that are quoted to the agent.
+pub(crate) const MOST_QUOTED: usize = 80;
+
+impl Seen {
+    /// The thing in one short line. Quoted words are board text.
+    pub(crate) fn line(&self) -> String {
+        let quoted = |words: &str| {
+            let flat = words.split_whitespace().collect::<Vec<_>>().join(" ");
+            let short: String = flat.chars().take(MOST_QUOTED).collect();
+            let more = if short.len() < flat.len() { "…" } else { "" };
+            format!("\"{}{more}\"", short.replace('"', "'"))
+        };
+        let mut line = format!("{}: {}", quoted(&self.name), self.kind);
+        if let Some([from, to]) = &self.connects {
+            let joined = format!(" {} > {}", quoted(from), quoted(to));
+            line.push_str(&joined);
+        }
+        if let Some(words) = self.board_text.as_ref().filter(|w| **w != self.name) {
+            let reads = format!(" reading {}", quoted(words));
+            line.push_str(&reads);
+        }
+        if !self.around.is_empty() {
+            let names: Vec<String> = self.around.iter().map(|name| quoted(name)).collect();
+            let around = format!(" around {}", names.join(" "));
+            line.push_str(&around);
+        }
+        if self.by_them {
+            line.push_str(", theirs");
+        }
+        if self.connects.is_none() {
+            let at = format!(", {}", self.at);
+            line.push_str(&at);
+        }
+        line
+    }
+}
+
+/// The board as `look` finds it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Look {
+    pub(crate) things: Vec<Seen>,
+    pub(crate) problems: Vec<Problem>,
+    /// What changed since the last look, when that was asked for.
+    pub(crate) changed: Option<Vec<String>>,
+    pub(crate) pictures: Vec<Picture>,
+    pub(crate) note: Option<String>,
 }

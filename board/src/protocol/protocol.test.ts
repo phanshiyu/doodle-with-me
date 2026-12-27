@@ -12,8 +12,8 @@ describe("the examples the app tests against", () => {
     expect(parseToApp(message)).toEqual(message);
   });
   test("there is one of every message", () => {
-    expect(new Set(examples.to_page.map((m) => m.type)).size).toBe(8);
-    expect(new Set(examples.to_app.map((m) => m.type)).size).toBe(7);
+    expect(new Set(examples.to_page.map((m) => m.type)).size).toBe(10);
+    expect(new Set(examples.to_app.map((m) => m.type)).size).toBe(11);
   });
 });
 

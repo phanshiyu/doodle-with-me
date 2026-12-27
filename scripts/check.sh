@@ -21,6 +21,16 @@ if [ -n "${DOODLE_MODELS:-}" ]; then
   python3 -I scripts/limit 300 cargo test --locked --workspace --release -- --ignored
 fi
 cargo deny --locked check
+# An eval whose tests fail has to fail: a stand-in for cargo that fails, and one eval run with it.
+fake=$(mktemp -d)
+printf '#!/bin/sh\nexit 1\n' > "$fake/cargo"
+chmod +x "$fake/cargo"
+if PATH="$fake:$PATH" scripts/eval drawing > /dev/null 2>&1; then
+  rm -rf "$fake"
+  echo "scripts/eval passes when its tests fail" >&2
+  exit 1
+fi
+rm -rf "$fake"
 driftwall lint speech --strict
 driftwall lint app --strict
 

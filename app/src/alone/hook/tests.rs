@@ -49,6 +49,15 @@ fn only_our_own_tools_are_let_past() {
 
 #[test]
 fn the_words_are_quoted() {
-    let reason = reason("say \"hi\"\nnow", "").unwrap_or_default();
+    let answer = Answer {
+        said: None,
+        heard_of_you: String::new(),
+        on_board: vec!["erased your \"API\"".to_owned()],
+        note: None,
+        board: vec!["\"API\": box, left".to_owned()],
+        not_drawn: Vec::new(),
+    };
+    let reason = reason("say \"hi\"\nnow", &answer).unwrap_or_default();
+    assert!(reason.contains("erased your"), "{reason}");
     assert!(reason.contains(r#""say \"hi\"\nnow""#), "{reason}");
 }

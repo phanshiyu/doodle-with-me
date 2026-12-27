@@ -4,6 +4,7 @@
 //! agent (`agent`), so that two agents can be told apart by their processes.
 
 mod agent;
+mod looking;
 mod mcp;
 mod page;
 mod scenes;
@@ -17,6 +18,8 @@ type Test = (&'static str, fn() -> Option<()>);
 const TESTS: &[Test] = &[
     ("a_whole_call", scenes::a_whole_call),
     ("a_second_tab_takes_over", scenes::a_second_tab_takes_over),
+    ("the_board_is_seen", looking::the_board_is_seen),
+    ("what_a_stop_takes_back", looking::what_a_stop_takes_back),
     (
         "speech_dies_and_a_new_call_follows",
         scenes::speech_dies_and_a_new_call_follows,

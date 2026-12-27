@@ -29,6 +29,21 @@ interface Signature {
   own: string;
 }
 
+/** An arrow or line tied to something: Excalidraw moves it when that moves. */
+const tied = (element: Seen): boolean =>
+  ("startBinding" in element && element.startBinding !== null && element.startBinding !== undefined) ||
+  ("endBinding" in element && element.endBinding !== null && element.endBinding !== undefined);
+
+/** What a tied arrow's owner decides: what it is tied to and how many corners it has, not where. */
+const owned = ([key, value]: [string, unknown]): [string, unknown] | [] => {
+  if (PLACED_BY_BOX.has(key)) return [];
+  if (key === "points" && Array.isArray(value)) return [key, value.length];
+  if ((key === "startBinding" || key === "endBinding") && typeof value === "object" && value !== null) {
+    return [key, "elementId" in value ? value.elementId : null];
+  }
+  return [key, value];
+};
+
 const signature = (element: Seen): Signature => {
   const bound = typeof element.containerId === "string";
   const fields = Object.entries(element)
@@ -37,7 +52,9 @@ const signature = (element: Seen): Signature => {
     .sort(([a], [b]) => a.localeCompare(b));
   return {
     all: JSON.stringify(fields),
-    own: JSON.stringify(fields.filter(([key]) => key !== "boundElements")),
+    own: JSON.stringify(
+      fields.filter(([key]) => key !== "boundElements").map((field) => (tied(element) ? owned(field) : field)),
+    ),
   };
 };
 
@@ -47,6 +64,8 @@ export const unitOf = (element: Seen): string => element.containerId ?? element.
 export interface Report<T> {
   changed: T[];
   removed: string[];
+  /** The agent's own, moved by Excalidraw to keep up with something the person moved. */
+  followed: T[];
 }
 
 export class Changes {
@@ -78,6 +97,12 @@ export class Changes {
     return this.#theirs.has(unit);
   }
 
+  /** Whether someone has changed `element` since the page or the app last had it. */
+  edited(element: Seen): boolean {
+    const known = this.#known.get(element.id);
+    return known !== undefined && known.all !== signature(element).all;
+  }
+
   /** The elements that look as they did when last recorded. */
   clean(elements: readonly Seen[]): Set<string> {
     return new Set(
@@ -102,7 +127,7 @@ export class Changes {
       if (members === undefined) units.set(unitOf(element), [element]);
       else members.push(element);
     }
-    const report: Report<T> = { changed: [], removed: [] };
+    const report: Report<T> = { changed: [], removed: [], followed: [] };
     for (const [unit, members] of units) {
       if (busy.has(unit)) continue;
       const dirty = new Set(
@@ -111,6 +136,10 @@ export class Changes {
       // Something drawn and thrown away before the app ever saw it is nothing to report.
       const news = members.some((m) => dirty.has(m.id) && (!m.isDeleted || this.#known.has(m.id)));
       if (!news) continue;
+      if (members.some((m) => this.#mine.has(m.id)) && !this.isTheirs(members)) {
+        report.followed.push(...members.filter((m) => !m.isDeleted && dirty.has(m.id)));
+        continue;
+      }
       for (const member of members) {
         if (!member.isDeleted) report.changed.push(member);
         else if (dirty.has(member.id) && this.#known.has(member.id)) report.removed.push(member.id);
@@ -126,6 +155,10 @@ export class Changes {
 
   /** The report went out. */
   sent<T extends Seen>(elements: readonly T[], report: Report<T>): void {
+    const followed = new Set(report.followed.map((element) => element.id));
+    for (const element of elements) {
+      if (followed.has(element.id)) this.#known.set(element.id, signature(element));
+    }
     const ids = new Set([...report.removed, ...report.changed.map((element) => element.id)]);
     for (const element of elements) {
       if (!ids.delete(element.id)) continue;
