@@ -58,11 +58,13 @@ The thinking is done by whatever model your agent uses.
 
 ## App and board page
 
+Both sides test against the same [example messages](../board/src/protocol/examples.json). Sentence numbers only go up for as long as the app runs, also when the page reconnects.
+
 One WebSocket at `/call`. Text frames are JSON tagged by `type`. Binary frames start with one byte, `1` for microphone sound (as above) and `2` for voice (as above, with the sentence number).
 
 App to page:
 
-- `board { shapes }`: what is on the board. Sent on connecting.
+- `board { shapes }`: what is on the board. Sent on connecting. The person's shapes are Excalidraw elements. The agent's boxes are strokes without the times, until the person changes one; from then on it's an element like any other.
 - `call { state }`: `waiting`, `open` or `ended`.
 - `say { sentence, rate, words, length_ms, strokes }`: a sentence is about to play. Its sound follows.
 - `say_done { sentence }`: all its sound has been sent.
@@ -72,14 +74,14 @@ App to page:
 - `stop { sentence }`: stop this sentence and drop everything belonging to it or an earlier one, including what arrives later.
 - `caption { who, text }`: `who` is `you` or `agent`.
 
-A stroke in this slice is `{ shape, kind: "box", x, y, width, height, label, colour, start_ms, end_ms }`. Times count from the start of the sentence's sound. Colours are `blue`, `green`, `yellow`, `red` and `plain`.
+A stroke in this slice is `{ shape, kind: "box", x, y, width, height, label, colour, start_ms, end_ms }`. Times count from the start of the sentence's sound. `shape` is a string the app makes up and never reuses. Colours are `blue`, `green`, `yellow`, `red` and `plain`.
 
 Page to app:
 
 - `join {}`, `mute { on }`, `hang_up {}`
 - `progress { sentence, played_ms, finished }`: every 100 ms while a sentence plays. `finished` lists the shapes completed.
-- `played { sentence }`: the sentence and its strokes ended.
-- `stopped { sentence, played_ms, finished }`: the answer to `stop`.
+- `played { sentence }`: the sentence and its strokes ended. While ducked it can come with a box unfinished. The pen finishes it on `resume`, and a later `stop` removes it.
+- `stopped { sentence, played_ms, finished }`: the answer to `stop`, with the same number. Any earlier sentence it cuts off sends a last `progress` first.
 - `shapes { changed, removed }`: what the person changed, as Excalidraw elements. Never the agent's own strokes.
 
 ## The agent's tools

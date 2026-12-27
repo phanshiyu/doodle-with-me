@@ -8,7 +8,7 @@ flowchart TB
   end
   subgraph screen["2 Screen"]
     canvas["canvas: the Excalidraw editor, both cursors, and the person's edits"]
-    call-bar["call-bar: join, time, who is talking, mute, hang up"]
+    call-bar["call-bar: join, time, who is talking, captions, mute, hang up"]
     notes-panel["notes-panel: decided, rejected, open, and the plan at the end"]
   end
   subgraph playback["3 Playback"]
@@ -18,7 +18,7 @@ flowchart TB
   subgraph base["4 Base"]
     link["link: sends and hands out messages, and reconnects"]
     store["store: what the page knows right now"]
-    protocol["protocol: the messages, generated from the app's types"]
+    protocol["protocol: the messages, checked against the same examples as the app"]
   end
 
   main --> canvas
