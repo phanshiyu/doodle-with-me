@@ -1,84 +1,63 @@
-# doodle-with-me: how it should work
+# The idea
 
-*Draft, 27 December 2026. Nothing here is built except the tests and the concept video.*
+*27 December 2026. This was written before any code.*
 
-[Watch the concept video](concept.mp4) (90 seconds, scripted, with generated voices).
+You're about to build something and want to talk it through first. So you open a whiteboard with your coding agent and just talk. It has read your code. It draws while it speaks, you draw on top, and either of you can butt in. At the end it reads back what you agreed and writes the plan.
 
-You're about to build something and want to think it through first. You open a whiteboard with the coding agent you already use, and you talk. It has read your code. It sketches while it speaks, you sketch over it, and either of you can cut in. When you're done, it reads back what you decided and writes the plan.
+[Watch the video](concept.mp4). It's 90 seconds and scripted, and nobody in it is real.
 
-## What a session is like
+## What it's like
 
-1. In Claude Code you say "let's whiteboard this". A page opens in your browser with an Excalidraw board and an open call.
-2. The agent reads the code that matters, then draws what is there today. It draws the way you would: drag out a box, type a word in it, pull an arrow across.
-3. You talk and draw too. Circle a gap and say "put it here", and it knows where "here" is.
-4. Cut in whenever you like. The voice and the pen stop together, and the agent knows how far it got. A "mm-hm" doesn't stop it.
-5. Notes at the side collect what you decided, what you rejected and what is still open.
-6. The agent reads the notes back. If you agree, it writes a short plan and an architecture diagram into your repository.
+1. You say "let's whiteboard this". A board opens and you're on a call.
+2. Your agent draws what you have today: a box, a word in it, an arrow.
+3. You circle a gap and say "put it here". It gets what "here" means.
+4. You interrupt and it stops, voice and pen. You say "mm-hm" and it doesn't.
+5. Notes on the side keep track of what you decided, what you dropped and what's still open.
+6. It reads the notes back. If you're happy, it writes a short plan and an architecture diagram.
 
 ## Getting it
+
+This will be the whole install:
 
 ```sh
 npx doodle-with-me
 ```
 
-The first run adds a skill to your coding agent and downloads the speech models. After that you ask your agent for a whiteboard and the page opens. There's no account and no extra model API key, because the agent in your session does the thinking. The page is served to your own machine only.
+You don't need an account or another API key, because your own agent does the thinking. Your voice stays on your computer. What you say goes to your agent as text, as if you'd typed it.
 
-Speech is recognised and spoken on your machine, so your voice stays there. What you say reaches your agent's provider as text, as if you had typed it.
+## Is it fast enough?
 
-## How it fits together
+We timed Claude Code with six scripted lines and no microphone. There were two ways to do it: let your own session join the call, or have our app start a new Claude Code session.
 
-| Part | Its job |
-|---|---|
-| Board page | The Excalidraw editor, the call bar, the notes, the microphone and the speaker. The browser cancels the echo, so the agent doesn't hear itself. |
-| Local app (Rust) | Runs the call. It decides whose turn it is, guides the agent's pen and stops voice and pen when you cut in. |
-| Speech (Rust, its own process) | Hears when you start and stop, turns your words into text and makes the agent's voice. |
-| Agent tools | How the agent takes part: listen, say, draw, point, look at the board, note a decision. |
-| Skill | Teaches the agent to talk in short sentences, keep words off the board, ask questions, and never read code or paths aloud. |
-
-The agent says what it wants, such as "a box called Queue, to the right of API". The app works out the position and draws it stroke by stroke. The agent never moves or deletes what you drew, and undo treats its changes and yours separately.
-
-## What we measured
-
-We compared two ways to connect the agent, with six scripted lines per model, one run each, on Claude Code 2.1.330 at low effort. There was no microphone or voice in these tests.
-
-| | Agent joins from your own session, through tools | Our app starts Claude Code and streams its words |
+| | Your own session | A session we start |
 |---|---|---|
 | First sentence ready, Sonnet 5.6 | 1.4 s (slowest 1.6) | 1.6 s (slowest 5.3) |
 | First sentence ready, Opus 5.6 | 1.6 s (slowest 2.8) | 1.6 s (slowest 2.7) |
-| Answer after "stop" during a 6-second command | 7.3 and 7.7 s | 1.5 and 1.7 s |
+| Answers "stop" during a 6-second command | 7.3 and 7.7 s | 1.5 and 1.7 s |
 
-The figures in the first two rows are medians. The slowest ones came mostly from turns where the agent drew before it spoke.
+The times in the first two rows are the middle ones of six, from one run each, on Claude Code 2.1.330 at low effort. Hearing you and starting the voice should add about 0.4 s. So expect a pause of about 2 seconds. A person takes 0.2 to 0.7, so you'll notice.
 
-Hearing that you have finished and starting the voice should add about 0.4 s, going by an earlier voice project of ours. That makes a pause of about 2 s. People usually leave 0.2 to 0.7 s, so you'll notice it.
-
-**We suggest joining your own session.** It's as quick, and the agent keeps everything it already knows about your work. Its weakness is the last row: a session hears you only between commands. The voice and the pen would still stop at once, because the app controls them, but the answer waits. So the skill should hand slow work to a background agent and keep the one you're talking to free. We haven't tested that yet.
+**We're going with your own session.** It's just as quick, and it already knows what you're working on. The catch is the last row: a busy agent only hears you between commands. The voice and pen still stop right away, but the answer has to wait. So we'll teach it to hand slow work to a helper and stay on the call. We haven't tried that yet.
 
 ## The first version
 
-One board, one person and one agent, on one computer, with Claude Code first. It has no accounts, sharing or cloud, and doesn't support several agents.
+It's for one person with one agent, one board and one computer. Claude Code comes first.
 
-It's ready when:
+It's done when:
 
-- the usual pause before an answer is 2 s or less, measured from a real microphone to a real speaker
-- the voice drops within 0.3 s when you make a sound, and voice and pen stop within 0.6 s when you cut in
-- "mm-hm", a cough or a pause to think doesn't stop or start a turn
-- nothing you drew is ever changed by the agent
-- the plan matches the notes, with open questions still marked open
+- it usually answers within 2 seconds, with a real microphone and speaker
+- it goes quiet within 0.3 seconds of you making a sound, and stops within 0.6 if you're really cutting in
+- "mm-hm", a cough or a pause to think doesn't confuse it
+- it never changes your drawings
+- the plan says what you agreed, and what's still open stays open
 
-## Things to settle on the way
+## Things that might bite us
 
-- **Memory.** Speech models need several hundred megabytes at least. On a computer that already runs some, sharing them or loading a second set needs a decision.
-- **Excalidraw's dependencies.** The editor is MIT licensed. `npm audit` lists 12 packages with known problems in version 0.18.1's install, 9 of them rated high. Most come in through its Mermaid import, which we'd leave out if the editor allows it.
-- **Talking over each other.** Recognising words while both sides speak is still hard, and headphones will help.
-- **Licences.** The project itself would be MIT. Each speech model has its own terms, which need a check before we ship or download it for anyone.
-
-## Next steps
-
-1. ~~Agree on the feel, using the concept video.~~ Done.
-2. ~~Pick a name and a logo.~~ Done: doodle-with-me, and the marker tipping its cap.
-3. ~~Draw up the architecture as a contract and have it reviewed.~~ Done.
-4. Build the thinnest real session: talk, hear an answer, see one box drawn, cut in.
+- **Memory.** Speech models are big, which hurts on a small computer.
+- **Excalidraw's baggage.** `npm audit` flags 12 packages that come with version 0.18.1, 9 of them as high. Most are there for a Mermaid feature we don't need, so we want to leave it out.
+- **Talking at the same time.** Computers are still bad at this. Headphones help.
+- **Licences.** Ours is MIT, but every speech model has its own rules. We'll check them before we hand any out.
 
 ## Credits for the video
 
-The board is [Excalidraw](https://github.com/excalidraw/excalidraw) (MIT). Both voices are generated: Claude's with Chatterbox Turbo by Resemble AI, and the person's with ZONOS3-Mini by Zyphra. Nobody real is speaking.
+The board is [Excalidraw](https://github.com/excalidraw/excalidraw) (MIT). Claude's voice comes from Chatterbox Turbo by Resemble AI, and the person's from ZONOS3-Mini by Zyphra.

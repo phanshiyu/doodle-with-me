@@ -1,10 +1,10 @@
-# Slice 1: the thinnest real session
+# First build: talk, one box, cut in
 
-You talk, Claude answers aloud, draws one box, and you can cut in. It's done when somebody has done that with a real microphone and we have numbers for it.
+You talk, Claude answers out loud and draws one box, and you can interrupt it. We're done when somebody has done that with a real microphone and we've timed it.
 
-Out of scope: notes, plan, arrows, moving shapes, pointing, the npm launcher, model downloads, Linux. The parts that stay out keep their dotted arrows in the contracts.
+We're leaving out notes, the plan, arrows, moving things, pointing, the installer, downloading models and Linux.
 
-## Numbers to measure
+## What we'll time
 
 | What | Target |
 |---|---|
@@ -12,11 +12,11 @@ Out of scope: notes, plan, arrows, moving shapes, pointing, the npm launcher, mo
 | From the person's first sound over Claude to the voice dropping | 0.3 s |
 | From the person's first sound over Claude to voice and pen stopping, when it's an interruption | 0.6 s |
 
-The app logs the time of every step of a turn, without the words.
+The app logs when each step happens, never what was said.
 
 ## App and speech process
 
-The app listens on a Unix socket in a new folder only the user can open, starts `doodle-speech <socket path>`, and the child connects. Stdout and stderr of the child are never read as messages, because native libraries write to them.
+The app listens on a Unix socket in a new folder only the user can open, starts `doodle-speech <socket path>`, and the child connects. Messages never go over stdout, because the speech libraries like to print there.
 
 Each frame is `kind: u8`, `length: u32` little endian, then the payload. A payload over 1 MiB ends the connection.
 
@@ -26,7 +26,7 @@ Each frame is `kind: u8`, `length: u32` little endian, then the payload. A paylo
 | 1 | app to speech | microphone sound: 16-bit little endian mono at 16 kHz |
 | 2 | speech to app | voice: `sentence: u64` little endian, then 16-bit little endian mono at the rate its `voice` message gave |
 
-Times called `at_ms` count microphone sound received since the connection opened, so no two clocks have to agree.
+`at_ms` counts how much microphone sound has arrived since the connection opened. That way nobody has to compare clocks.
 
 App to speech:
 
@@ -46,15 +46,15 @@ Speech to app:
 
 ## Swapping models
 
-Hearing speech start and stop (`ears`), sound to text (`words`) and text to sound (`voice`) are three slots. Each slot has one small interface, and every model is an adapter behind it, in its own file. Nothing outside the adapter knows the model's sample rate, file names or quirks.
+There are three jobs: hearing you start and stop (`ears`), speech to text (`words`) and text to speech (`voice`). You pick a model for each. Every model gets one file of code, its adapter, and that's the only place that knows how the model works.
 
-- `speech/models.json` lists the models: name, slot, adapter, files with their SHA-256, licence, and settings such as the voice's name. A second voice for the same adapter is a new entry and needs no code.
+- `speech/models.json` lists the models: name, job, adapter, files with their SHA-256, licence, and settings such as the voice's name. A second voice for the same adapter is a new entry and needs no code.
 - `doodle-speech --ears NAME --words NAME --voice NAME` picks them. The defaults are in `models.json`.
 - An adapter may run the model itself or talk to another program that does.
-- Every adapter passes the same tests for its slot: it cancels in time, says what it can't do, and never sends sound after a cancel.
-- An unknown name, a missing file or a wrong hash stops the start with a message that names the model. It never falls back to another model in silence.
+- Every adapter for the same job passes the same tests: it cancels in time, says what it can't do, and sends no sound after a cancel.
+- An unknown name, a missing file or a wrong hash stops the start with a message that names the model. It never quietly picks another one.
 
-The model that does the thinking is whichever one your agent runs, so there's nothing to swap here.
+The thinking is done by whatever model your agent uses.
 
 ## App and board page
 

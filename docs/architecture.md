@@ -1,68 +1,60 @@
-# Architecture
+# How it's put together
 
-Three contracts hold the design, and `driftwall lint` checks the code against them: [the app](../app/architecture.mmd), [the speech process](../speech/architecture.mmd) and [the board page](../board/architecture.mmd). Nothing is built yet.
+Three programs work together, plus your agent. Each has a drawing of its parts and which part may use which: [the app](../app/architecture.mmd), [speech](../speech/architecture.mmd) and [the board](../board/architecture.mmd). `driftwall lint` fails if the code breaks a drawing.
 
-## Processes
+## The pieces
 
-- **App.** The coding agent starts it as its MCP server, over stdio. It stays idle until the agent calls `start`, which opens the page and the speech process. When the agent's session closes the pipe, the app shuts everything down.
-- **Speech.** Holds the speech models. Each one is picked by name and can be swapped without touching the app or the board. The app talks to it over a pipe and restarts it if it dies. The call and the board carry on meanwhile, with a note on screen.
-- **Hook.** Runs for a moment before each of the agent's tool calls, asks the app whether the person has said something, and exits. If there's no whiteboard open, it does nothing. It never blocks `listen` or `end`.
+- **The app** runs the call. Your agent starts it, and it quits when your agent does. Until you ask for a whiteboard, it does nothing.
+- **Speech** listens and talks. It's a separate program, so if it crashes, your call and your drawing survive and the app starts it again. You can swap its models by name.
+- **The board** is the page in your browser: Excalidraw, plus the call.
+- **The hook** is a tiny command your agent runs before each thing it does. It asks the app, "did they say something?" That's how you can interrupt an agent that's busy.
 
-## Starting a call
+## Starting
 
-`start` opens the board in the browser. The person clicks **Join**, which lets the page use the microphone and play sound, since browsers allow neither without a click. The agent can draw what exists before anybody speaks.
+Your agent opens the board and you click **Join**. Browsers won't turn on the microphone or play sound until you click something.
 
-## One turn
+## You talk, it answers
 
-1. `microphone` sends sound to the app through `link`, and `speech` passes it on. `ears` reports when talking starts and stops, and `words` turns it into text.
-2. `turns` decides that the person has finished. The agent's waiting `listen` returns with the words, and with what they pointed at or drew from 5 seconds before they spoke.
-3. The agent calls `say` with one sentence and the strokes that go with it, each tied to a word. `draw` is for drawing in silence.
-4. `voice` makes the sound and the time of each word. `pen` uses those times to schedule the strokes. `session` sends both to the page.
-5. `player` plays them on one clock, the sound's, and reports how far it got.
+1. The board sends your voice to the app, and speech turns it into words.
+2. When you've been quiet long enough, your agent gets the words, plus whatever you drew or pointed at since 5 seconds before you started.
+3. Your agent answers one sentence at a time. Each sentence says what to draw and on which word.
+4. The board plays the voice and moves the pen together.
 
-`listen` returns after 90 seconds even if nobody spoke, and the agent calls it again. Claude Code would otherwise move a call to the background after 2 minutes.
+If you say nothing for 90 seconds, your agent checks in with the app and goes back to listening. Claude Code gets impatient at 2 minutes.
 
-## Cutting in
+## You cut in
 
-1. `ears` hears the person while the agent is talking. The voice drops low and the pen pauses at once.
-2. If it was a "mm-hm" or a cough, both carry on. If it was an interruption, both stop.
-3. `player` answers with the last sound played and the last stroke finished. If no answer comes within 150 ms, for example because the tab closed, `session` uses the last progress report.
-4. A half-drawn shape is removed.
-5. The agent is told which of its words were heard, which shapes were finished and what the person said.
+1. You make a sound. The voice goes quiet and the pen pauses.
+2. If it was just "mm-hm", they carry on.
+3. If you're really talking, they stop, and the half-drawn box goes away.
+4. Your agent finds out what you said, and how much of its own sentence you heard.
 
-What the person says can reach the agent through `listen`, through the `say` it was making, or through the hook. `turns` keeps one count of what has been delivered, so nothing arrives twice or gets lost. Every sentence has a number, and `player` ignores anything belonging to a sentence that was stopped.
+You never have to repeat yourself, and your agent never hears the same thing twice. Once a sentence is stopped, none of it comes back. [We checked these rules with a model](../models/README.md).
 
-## Who owns the board
+## Whose drawing is it
 
-- The page holds the live Excalidraw board. `scene` in the app keeps a copy with the author of every shape.
-- A page that opens empty, after a reload for example, is filled from `scene`. After a dropped connection the two are merged shape by shape, and the newer version of each shape wins.
-- The agent can change only shapes it drew. As soon as the person edits one, it's theirs.
-- The agent's strokes stay out of Excalidraw's undo history, so Cmd+Z undoes only what the person did. The agent's own changes are undone separately.
-- An idea starts as "maybe rejected" and turns to "rejected" after the agent has read it back in full and the person has answered.
+- Your agent can only change what it drew. If you edit one of its shapes, that shape is yours.
+- Cmd+Z undoes your changes, never your agent's.
+- Reload the page and the board comes back.
+- If the connection drops, the newest version of each shape wins.
+- An idea counts as rejected only after your agent has read it back and you've answered.
 
-## Safety
+## Staying safe
 
-- `page` listens on 127.0.0.1 only and refuses a wrong host, origin or token. The link it opens carries a code that works once and is swapped for a cookie. The page loads nothing from outside.
-- `cut-in` listens on a socket file only the user can open.
-- `files` writes only inside the project's `.doodle-with-me/` folder, which git ignores. It saves as the call goes, so a crash loses nothing that was said. The agent writes the plan itself, through its usual permission to write files.
-- Sound is never written to disk or logged.
-- `agent` and `cut-in` mark everything the person says or draws as the person's words. Text pasted on the board is marked as board content, not as a request.
-- `models` downloads from pinned addresses and checks a hash before it puts a file in place.
+- The page works on your computer only. Its link works once, and it loads nothing from the internet.
+- Your voice is never saved. Your words are, in `.doodle-with-me/` inside your project, and git ignores that folder.
+- The app writes nowhere else. Your agent writes the plan itself and asks permission the way it always does.
+- Your agent is told which words are yours and which text was just sitting on the board, so a pasted note can't boss it around.
+- Speech models come from fixed addresses, and we check every file before using it.
 
-## How we test it
+## Not sure yet
 
-- `turns` gets a formal model before it's written, covering interruptions, "mm-hm", pauses, hang-ups and what has been delivered.
-- `turns`, `pen`, `notes` and `scene` never read a clock. Time comes in as data.
-- Recorded calls are replayed through the app to check interruptions, "mm-hm" and coughs.
-- The same example messages are checked by the Rust and the TypeScript tests.
+- **Two agents at once.** If you have two sessions open, does your "stop" reach the right one?
+- **Echo.** Will it hear itself through your speakers? Browsers differ, so we'll try Chrome, Safari and Firefox.
+- **Speed.** Planning the drawing along with the sentence might make it slower to start talking.
 
-## To prove in the first slice
+## How we test
 
-- **Finding the right app from the hook.** With two agent sessions open, the hook has to reach its own session's app. The hook is told its session's id. We need to test how the app can learn the same id.
-- **Echo.** Browsers differ in how well they cancel sound a page plays itself. We test Chrome, Safari and Firefox without headphones.
-- **Speed.** Strokes inside `say` make each call longer to write, which may slow the first sentence.
+The parts that make decisions never look at a clock or touch a microphone, so we can test them in milliseconds. We also play recorded sound through the whole thing, and the app and the board check the same example messages so they can't drift apart.
 
-## Beside the contracts
-
-- `npm/` holds a small launcher that picks the right binary for the computer. It has no install script.
-- `skill/` teaches the agent how to behave on a call: short sentences, no code or paths aloud, slow work goes to a background agent.
+Two pieces sit outside the drawings: `npm/`, which picks the right download for your computer, and `skill/`, which teaches your agent some phone manners.
