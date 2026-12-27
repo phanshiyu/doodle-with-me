@@ -10,7 +10,7 @@ export interface State {
   line: "connecting" | "open" | "lost";
   call: CallState;
   joined: boolean;
-  microphone: "off" | "asking" | "on" | "refused" | "missing";
+  microphone: "off" | "asking" | "on" | "refused" | "missing" | "failed" | "lost";
   muted: boolean;
   youTalking: boolean;
   agentTalking: boolean;

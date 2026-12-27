@@ -6,6 +6,12 @@ import workletUrl from "./worklet.ts?worker&url";
 const TALKING = 0.02;
 const TALK_HOLD_MS = 300;
 
+const why = (error: unknown): "refused" | "missing" | "failed" => {
+  const name = error instanceof DOMException ? error.name : "";
+  if (name === "NotAllowedError" || name === "SecurityError") return "refused";
+  return name === "NotFoundError" ? "missing" : "failed";
+};
+
 export class Microphone {
   readonly #link: Link;
   readonly #store: Store;
@@ -43,16 +49,34 @@ export class Microphone {
       });
       capture.port.start();
       context.createMediaStreamSource(stream).connect(capture);
+      this.#watch(context, stream, generation);
     } catch (error) {
       if (generation !== this.#generation) return false;
       this.stop();
-      const refused = error instanceof DOMException && error.name === "NotAllowedError";
-      this.#store.set({ microphone: refused ? "refused" : "missing" });
+      this.#store.set({ microphone: why(error) });
       return false;
     }
-    this.#store.set({ microphone: "on" });
     this.mute(this.#store.get().muted);
     return true;
+  }
+
+  /** Says so when the microphone is unplugged, or the system takes the sound away. */
+  #watch(context: AudioContext, stream: MediaStream, generation: number): void {
+    const look = (): void => {
+      if (generation !== this.#generation) return;
+      const live = stream.getAudioTracks().every((track) => track.readyState === "live");
+      const on = live && context.state === "running";
+      this.#store.set(on ? { microphone: "on" } : { microphone: "lost", youTalking: false });
+    };
+    for (const track of stream.getAudioTracks()) {
+      track.addEventListener("ended", () => {
+        if (generation === this.#generation) {
+          this.#store.set({ microphone: "lost", youTalking: false });
+        }
+      });
+    }
+    context.addEventListener("statechange", look);
+    look();
   }
 
   /** Muted sound still goes out, as silence, so the app's count of time keeps running. */

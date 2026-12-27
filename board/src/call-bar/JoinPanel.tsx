@@ -1,17 +1,12 @@
 import { useEffect, useRef } from "react";
 import type { State } from "../store/store";
+import { problem } from "./problems";
 
 interface Props {
   microphone: State["microphone"];
   onJoin: () => void;
   onLook: () => void;
 }
-
-const PROBLEM: Partial<Record<State["microphone"], string>> = {
-  refused:
-    "No microphone, no call. Click the icon at the left of the address bar, allow the microphone, then press Join again.",
-  missing: "Your computer isn't offering a microphone. Plug one in, or pick one in the system's sound settings, then press Join again.",
-};
 
 /** Who is calling, and a button. A native dialog keeps focus inside and closes on Esc. */
 export function JoinPanel({ microphone, onJoin, onLook }: Props) {
@@ -34,7 +29,7 @@ export function JoinPanel({ microphone, onJoin, onLook }: Props) {
         computer.
       </p>
       <p className="problem" role="alert">
-        {PROBLEM[microphone]}
+        {problem(microphone, "Join")}
       </p>
       <div className="choices">
         <button type="button" onClick={onLook}>

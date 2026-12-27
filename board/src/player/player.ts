@@ -25,6 +25,8 @@ export class Player {
   readonly #sources = new Map<number, Set<AudioBufferSourceNode>>();
   #sound: Sound | undefined;
   #ticker: ReturnType<typeof setInterval> | undefined;
+  #unlocked = false;
+  #closed = false;
 
   constructor(link: Link, store: Store) {
     this.#link = link;
@@ -49,11 +51,37 @@ export class Player {
 
   /** Call from a click: browsers play nothing before one. */
   unlock(): void {
-    const { context, element } = this.#open();
-    void context.resume();
-    void element.play().catch(() => {
-      console.warn("The browser would not play sound.");
-    });
+    if (this.#closed) return;
+    this.#unlocked = true;
+    this.#open();
+    this.#wake();
+  }
+
+  /** The call is over: stop, and give the sound card back. */
+  close(): void {
+    this.hush();
+    this.#closed = true;
+    if (this.#sound === undefined) return;
+    this.#sound.element.pause();
+    this.#sound.element.srcObject = null;
+    void this.#sound.context.close();
+    this.#sound = undefined;
+  }
+
+  // A suspended sound card stops the clock, and `played` would never go out.
+  #wake(): void {
+    if (!this.#unlocked || this.#sound === undefined) return;
+    const { context, element } = this.#sound;
+    if (context.state !== "running" && context.state !== "closed") {
+      void context.resume().catch(() => {
+        console.warn("The browser would not resume the sound.");
+      });
+    }
+    if (element.paused) {
+      void element.play().catch(() => {
+        console.warn("The browser would not play sound.");
+      });
+    }
   }
 
   hush(): void {
@@ -97,6 +125,9 @@ export class Player {
     gain.connect(out);
     const element = new Audio();
     element.srcObject = out.stream;
+    context.addEventListener("statechange", () => {
+      this.#wake();
+    });
     this.#sound = { context, gain, element };
     return this.#sound;
   }
@@ -110,9 +141,11 @@ export class Player {
   }
 
   #run(step: (clock: Clock) => Effect[]): void {
+    if (this.#closed) return;
     for (const effect of step(this.#clock())) this.#apply(effect);
     if (this.#timeline.busy && this.#ticker === undefined) {
       this.#ticker = setInterval(() => {
+        this.#wake();
         this.#run((clock) => this.#timeline.tick(clock));
       }, TICK_MS);
     } else if (!this.#timeline.busy) {
