@@ -85,6 +85,8 @@ export async function open(page: Page): Promise<Opened> {
   page.on("console", (message) => {
     // The tests' own reading of pixels sets this one off.
     if (message.text().startsWith("Canvas2D: Multiple readback operations")) return;
+    // Excalidraw listens for `unload`, which newer Chromes don't allow any more. It loses nothing by it.
+    if (message.text().startsWith("Permissions policy violation: unload")) return;
     if (message.type() === "error" || message.type() === "warning") problems.push(message.text());
   });
   page.on("request", (request) => {

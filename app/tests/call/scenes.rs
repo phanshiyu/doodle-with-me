@@ -190,11 +190,13 @@ pub(crate) fn a_whole_call() -> Option<()> {
 /// Words said while the agent is busy reach it through the hook, once.
 fn hooked(mcp: &mut Mcp, scratch: &Scratch, page: &Page) {
     page.say(STOP_THAT, 600);
-    pause(1_500);
     // The hook has to be a child of the app's parent: this program.
-    // On a slow computer a hook can run out of time. It then says nothing, and the words wait.
-    let printed = (0..10)
-        .map(|_| hook(scratch, "a"))
+    // It says nothing until the app has decided that they finished, which takes a second or so.
+    let printed = (0..100)
+        .map(|_| {
+            pause(100);
+            hook(scratch, "a")
+        })
         .find(|printed| !printed.is_empty())
         .unwrap_or_default();
     let decision: Value = serde_json::from_str(&printed).unwrap_or_default();
