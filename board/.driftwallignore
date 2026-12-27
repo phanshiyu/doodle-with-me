@@ -1,0 +1,11 @@
+# Not part of the page, so no component of the contract owns them. TypeScript and ESLint still check them.
+# Tooling around the page: the stand-in app and the browser tests.
+/dev/
+/e2e/
+# Stands in for a third-party package.
+/stubs/
+# Build and lint settings.
+/*.config.js
+/*.config.ts
+# The empty HTML shell that loads src/main.tsx.
+/index.html

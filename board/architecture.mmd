@@ -21,30 +21,30 @@ flowchart TB
     protocol["protocol: the messages, generated from the app's types"]
   end
 
-  main -.-> canvas
-  main -.-> call-bar
+  main --> canvas
+  main --> call-bar
   main -.-> notes-panel
-  main -.-> player
-  main -.-> microphone
-  main -.-> link
-  main -.-> store
+  main --> player
+  main --> microphone
+  main --> link
+  main --> store
   main -.-> protocol
-  canvas -.-> player
-  canvas -.-> link
-  canvas -.-> store
-  canvas -.-> protocol
-  call-bar -.-> player
-  call-bar -.-> microphone
-  call-bar -.-> link
-  call-bar -.-> store
+  canvas --> player
+  canvas --> link
+  canvas --> store
+  canvas --> protocol
+  call-bar --> player
+  call-bar --> microphone
+  call-bar --> link
+  call-bar --> store
   notes-panel -.-> store
-  player -.-> link
-  player -.-> store
-  player -.-> protocol
-  microphone -.-> link
-  microphone -.-> store
-  link -.-> protocol
-  store -.-> protocol
+  player --> link
+  player --> store
+  player --> protocol
+  microphone --> link
+  microphone --> store
+  link --> protocol
+  store --> protocol
 
   %% order: entry > screen > playback > base
   %% no-cycles
@@ -52,7 +52,6 @@ flowchart TB
   %% map main: src/main.tsx
   %% map canvas: src/canvas/
   %% map call-bar: src/call-bar/
-  %% map notes-panel: src/notes-panel/
   %% map player: src/player/
   %% map microphone: src/microphone/
   %% map link: src/link/
@@ -61,7 +60,7 @@ flowchart TB
   %% packages main: react, react-dom
   %% packages canvas: react, @excalidraw/excalidraw
   %% packages call-bar: react
-  %% packages notes-panel: react
+  %% packages notes-panel:
   %% packages player:
   %% packages microphone:
   %% packages link:

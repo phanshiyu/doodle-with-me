@@ -1,0 +1,263 @@
+/* The call bar, captions and join panel. They follow the theme picked inside Excalidraw. */
+:root {
+  --paper: #fff;
+  --ink: #1b1b1f;
+  --soft: #ececf4;
+  --faint: #5c5c66;
+  --you: #c2255c;
+  --agent: #3f7409;
+  --danger-paper: #ffe3e3;
+  --danger-ink: #b02525;
+  --accent: #6965db;
+  --shadow: 0 0 1px rgb(0 0 0 / 35%), 0 3px 12px rgb(0 0 0 / 10%);
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --paper: #232329;
+  --ink: #e3e3e8;
+  --soft: #31303b;
+  --faint: #b0b0ba;
+  --you: #faa2c1;
+  --agent: #a9e34b;
+  --danger-paper: #4a2327;
+  --danger-ink: #ffb3b3;
+  --accent: #a8a5ff;
+  --shadow: 0 0 1px rgb(255 255 255 / 30%), 0 3px 12px rgb(0 0 0 / 50%);
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: Assistant, system-ui, sans-serif;
+}
+
+.call,
+.captions,
+.join {
+  color: var(--ink);
+}
+
+.call {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  z-index: 5;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 8px 0 16px;
+  font-size: 14px;
+  white-space: nowrap;
+  background: var(--paper);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  transform: translateX(-50%);
+}
+
+.call > span:last-child {
+  padding-right: 8px;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.dot.on {
+  background: #2f9e44;
+}
+
+.time {
+  min-width: 30px;
+  margin-right: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.call button,
+.join button {
+  height: 30px;
+  padding: 0 12px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  background: var(--soft);
+  border: 0;
+  border-radius: 7px;
+}
+
+.call button:focus-visible,
+.join button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.call button.hang {
+  color: var(--danger-ink);
+  background: var(--danger-paper);
+}
+
+.call button[aria-pressed="true"] {
+  color: var(--paper);
+  background: var(--ink);
+}
+
+.voice {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.voice.you {
+  --bar: var(--you);
+}
+
+.voice.agent {
+  --bar: var(--agent);
+}
+
+.bars {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+  height: 18px;
+}
+
+.bars i {
+  width: 3px;
+  height: 4px;
+  background: var(--bar);
+  border-radius: 2px;
+}
+
+.talking .bars i {
+  animation: talk 0.5s ease-in-out infinite alternate;
+}
+
+.talking .bars i:nth-child(2) {
+  animation-delay: -0.3s;
+}
+
+.talking .bars i:nth-child(3) {
+  animation-delay: -0.15s;
+}
+
+.talking .bars i:nth-child(4) {
+  animation-delay: -0.4s;
+}
+
+@keyframes talk {
+  to {
+    height: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .talking .bars i {
+    height: 12px;
+    animation: none;
+  }
+}
+
+.hidden {
+  position: absolute;
+  overflow: hidden;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+}
+
+.captions {
+  position: fixed;
+  left: 50%;
+  bottom: 74px;
+  z-index: 5;
+  width: min(760px, calc(100vw - 32px));
+  font-size: 21px;
+  line-height: 1.35;
+  text-align: center;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.captions p {
+  display: table;
+  margin: 4px auto 0;
+  padding: 2px 12px;
+  overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--paper) 92%, transparent);
+  border-radius: 8px;
+}
+
+.captions b {
+  margin-right: 8px;
+}
+
+.captions b.you {
+  color: var(--you);
+}
+
+.captions b.agent {
+  color: var(--agent);
+}
+
+.join {
+  width: min(400px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 24px 28px;
+  background: var(--paper);
+  border: 0;
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+
+.join::backdrop {
+  background: rgb(0 0 0 / 30%);
+}
+
+.join h1 {
+  margin: 0 0 8px;
+  font-size: 22px;
+}
+
+.join p {
+  margin: 0 0 16px;
+  line-height: 1.45;
+}
+
+.join p:empty {
+  margin: 0;
+}
+
+.join .problem {
+  color: var(--danger-ink);
+}
+
+.join .choices {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.join button.primary {
+  color: var(--paper);
+  background: var(--accent);
+}
+
+/* Excalidraw puts its own buttons along the bottom edge on narrow screens. */
+@media (max-width: 730px) {
+  .call {
+    bottom: 76px;
+    gap: 8px;
+  }
+
+  .captions {
+    bottom: 134px;
+    font-size: 17px;
+  }
+}

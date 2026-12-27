@@ -1,0 +1,9 @@
+.board {
+  position: fixed;
+  inset: 0;
+}
+
+/* Mermaid import is left out of this build, so its menu entry goes too. */
+[data-testid="toolbar-mermaid"] {
+  display: none !important;
+}
