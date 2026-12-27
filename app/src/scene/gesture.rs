@@ -34,6 +34,8 @@ const MOST_OF_A_TURN: f64 = 4.7;
 /// How far from an oval a loop may stray and still be a circle. A rectangle's corners are
 /// further out than this.
 const OFF_ROUND: f64 = 0.3;
+/// How far a hand misses the same spot by.
+const SHAKE: f64 = 9.0;
 /// Strokes nearer than this belong to the same writing.
 const NEAR: f64 = 36.0;
 
@@ -65,8 +67,27 @@ fn oval(path: &[Point], rect: Rect) -> bool {
         .all(|(x, y)| (((x - cx) / rx).hypot((y - cy) / ry) - 1.0).abs() < OFF_ROUND)
 }
 
-fn single(path: &[Point]) -> Option<Gesture> {
-    let rect = Rect::around(path)?;
+/// The path without the points a shaking hand adds, which would make it much longer than it is.
+fn steadied(path: &[Point]) -> Vec<Point> {
+    let mut kept: Vec<Point> = Vec::new();
+    for &point in path {
+        if kept
+            .last()
+            .is_none_or(|last| distance(*last, point) >= SHAKE)
+        {
+            kept.push(point);
+        }
+    }
+    // Where it ends matters, however near the point before.
+    if let (Some(&end), true) = (path.last(), kept.last() != path.last()) {
+        kept.push(end);
+    }
+    kept
+}
+
+fn single(drawn: &[Point]) -> Option<Gesture> {
+    let rect = Rect::around(drawn)?;
+    let path = &steadied(drawn);
     let across = rect.width.hypot(rect.height);
     let long = length(path);
     let (&start, &end) = (path.first()?, path.last()?);
@@ -90,10 +111,13 @@ fn single(path: &[Point]) -> Option<Gesture> {
         });
     }
     // Straight up to the farthest point; a little more after it is a head drawn in one go.
+    // The first time it gets as far as it goes, give or take a shake: a head drawn by going back
+    // to the tip gets there again.
+    let farthest = path.iter().map(|p| distance(start, *p)).fold(0.0, f64::max);
     let (far_at, &far) = path
         .iter()
         .enumerate()
-        .max_by(|a, b| distance(start, *a.1).total_cmp(&distance(start, *b.1)))?;
+        .find(|(_, p)| distance(start, **p) >= farthest - SHAKE)?;
     let shaft = length(path.get(..=far_at)?);
     let tail = long - shaft;
     if distance(start, far) < 60.0 || distance(start, far) < shaft * 0.88 || tail > shaft * 0.6 {
@@ -197,17 +221,16 @@ pub(super) fn read(strokes: &[Vec<Point>]) -> Vec<Gesture> {
         .filter_map(|path| Some((single(path)?, path.clone())))
         .collect();
     let mut gestures: Vec<Gesture> = Vec::new();
-    for (gesture, _) in joined(found) {
-        // Small scribbles close together are one piece of writing.
-        let near = gestures.iter_mut().find(|other| {
-            other.meaning == Meaning::Drawing
-                && gesture.meaning == Meaning::Drawing
-                && other.rect.touches(gesture.rect, NEAR)
-        });
-        match near {
-            Some(other) => other.rect = other.rect.union(gesture.rect),
-            None => gestures.push(gesture),
+    for (mut gesture, _) in joined(found) {
+        // Small scribbles close together are one piece of writing, and may bridge two.
+        while gesture.meaning == Meaning::Drawing {
+            let near = gestures.iter().position(|other| {
+                other.meaning == Meaning::Drawing && other.rect.touches(gesture.rect, NEAR)
+            });
+            let Some(near) = near else { break };
+            gesture.rect = gesture.rect.union(gestures.remove(near).rect);
         }
+        gestures.push(gesture);
     }
     within(gestures)
 }

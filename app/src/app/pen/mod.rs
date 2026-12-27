@@ -247,6 +247,11 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             return layout::after(size, last, &world(&things, &[]));
         };
         match way {
+            // Where they drew is where they mean.
+            Side::Inside if anchor.kind == ThingKind::Drawing => {
+                let (cx, cy) = anchor.rect.centre();
+                Rect::new(cx - size.0 / 2.0, cy - size.1 / 2.0, size.0, size.1)
+            }
             Side::Inside if anchor.kind == ThingKind::Box => self.inside(size, &anchor, what),
             Side::Inside => {
                 self.notes.push(format!(

@@ -108,6 +108,18 @@ const CASES: &[Case] = &[
         },
     },
     Case {
+        name: "arrow with its head doubled back",
+        truth: "drew an arrow from your \"API\" to your \"Cache\"",
+        strokes: |s, d| {
+            let tip = (500.0, 495.0);
+            vec![drawn(
+                &[(390.0, 362.0), tip, (478.0, 488.0), tip, (498.0, 470.0)],
+                s,
+                d,
+            )]
+        },
+    },
+    Case {
         name: "arrow with its head apart",
         truth: "drew an arrow from your \"API\" to your \"Cache\"",
         strokes: |s, d| {

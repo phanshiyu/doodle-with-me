@@ -624,3 +624,20 @@ fn each_thing_starts_on_the_word_that_names_it() {
         .collect();
     assert_eq!(starts, [1_000, 6_000]);
 }
+
+#[test]
+fn a_thing_put_inside_what_they_drew_goes_right_there() {
+    let mut scene = Scene::default();
+    let made = element(serde_json::json!({
+        "id": "f", "type": "freedraw", "version": 1, "x": 600, "y": 500,
+        "points": [[0, 0], [80, -40], [160, 0], [80, 40], [0, 0]],
+    }));
+    scene.person(made.into_iter().collect(), &[]);
+    let (_, notes) = say(
+        &mut scene,
+        &mut numbered(),
+        &[thing("Cache", Some((Side::Inside, "drawing 1")))],
+    );
+    assert_eq!(notes, Vec::<String>::new());
+    assert_eq!(Rect::of(&mark_of(&scene, "Cache")).centre(), (680.0, 500.0));
+}

@@ -47,7 +47,8 @@ Draw only what helps with what is being talked about: no decorations, and nothin
 person has said what they want.
 
 The person draws on the board too. on_board says what they did: \"it\" or \"here\" may mean \
-what they just circled or drew. board_now is the whole board again, sent when you may have \
+what they just circled or drew. To put a thing right where they drew, use inside with the \
+drawing's name. board_now is the whole board again, sent when you may have \
 forgotten it. (guess) means the app read it from a freehand stroke: if it \
 matters and you are not sure, ask briefly, such as \"Did you mean the cache?\" Call look before you change things if you are not sure what is \
 there.
@@ -173,7 +174,8 @@ fn draw_schema() -> Value {
                 "left_of": name_of("Name of a thing."),
                 "above": name_of("Name of a thing."),
                 "below": name_of("Name of a thing."),
-                "inside": name_of("Name of a box to put it in. Only boxes hold things."),
+                "inside": name_of("Name of a box to put it in, or of the person's drawing to \
+                    put it where they drew."),
                 "over": name_of("For path: the name of an earlier path to draw on, so several \
                     strokes make one picture."),
                 "from": name_of("Name of the thing an arrow or line starts at."),

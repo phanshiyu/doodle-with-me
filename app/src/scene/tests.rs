@@ -333,7 +333,7 @@ fn handwriting_is_a_drawing_and_wants_a_picture() {
     ]);
     assert_eq!(
         lines,
-        ["made a drawing by hand next to your \"Queue\" (guess)"]
+        ["made a drawing by hand next to your \"Queue\", \"drawing 1\" (guess)"]
     );
     assert!(picture);
 }

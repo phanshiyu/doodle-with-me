@@ -225,13 +225,35 @@ fn way(moves: &[(&Thing, &Thing)]) -> &'static str {
     }
 }
 
+/// What a freehand stroke is called, so that the agent can put something there.
+fn named(things: &[Thing], rect: Rect, among: &[String]) -> String {
+    things
+        .iter()
+        .find(|t| among.contains(&t.id) && rect.grown(1.0).holds(t.rect.centre()))
+        .map_or_else(String::new, |t| format!(", {}", quoted(&t.name)))
+}
+
+/// "over your "Cache"" when it lies on something, else where it is.
+fn lying(things: &[Thing], rect: Rect, but: &[String]) -> String {
+    let under = landmarks(things, but)
+        .find(|thing| thing.rect.shared(rect) > thing.rect.width * thing.rect.height * 0.2);
+    under.map_or_else(
+        || whereabouts(things, rect, but),
+        |thing| format!("over {}", called(thing)),
+    )
+}
+
 fn gestured(things: &[Thing], gesture: &Gesture, but: &[String]) -> (String, bool) {
     let rect = gesture.rect;
     match gesture.meaning {
         Meaning::Circle => around(things, rect, but).map_or_else(
             || {
                 (
-                    format!("drew a circle {}", whereabouts(things, rect, but)),
+                    format!(
+                        "drew a circle {}{}",
+                        whereabouts(things, rect, but),
+                        named(things, rect, but)
+                    ),
                     false,
                 )
             },
@@ -258,7 +280,11 @@ fn gestured(things: &[Thing], gesture: &Gesture, but: &[String]) -> (String, boo
             (text, false)
         }
         Meaning::Drawing => (
-            format!("made a drawing by hand {}", whereabouts(things, rect, but)),
+            format!(
+                "made a drawing by hand {}{}",
+                lying(things, rect, but),
+                named(things, rect, but)
+            ),
             true,
         ),
     }
