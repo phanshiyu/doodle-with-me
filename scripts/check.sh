@@ -1,8 +1,15 @@
 #!/bin/sh
-# The gate for the speech process. With DOODLE_MODELS set to a models folder it also runs the
-# tests that need the model files. Run it as `heavy scripts/check.sh` on a small computer.
+# The gate for the Rust side: the app and the speech process. With DOODLE_MODELS set to a models
+# folder it also runs the tests that need the model files. Run it as `heavy scripts/check.sh` on a
+# small computer.
 set -eu
 cd "$(dirname "$0")/.."
+
+# The app puts the built board page into the program, and its tests load it.
+if [ ! -f board/dist/index.html ]; then
+  echo "build the board first: cd board && npm ci && npm run build" >&2
+  exit 1
+fi
 
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -15,12 +22,13 @@ if [ -n "${DOODLE_MODELS:-}" ]; then
 fi
 cargo deny --locked check
 driftwall lint speech --strict
+driftwall lint app --strict
 
 # clippy refuses an `allow` or `expect` without a reason; this also covers the compiler's lints.
 python3 -I - <<'PY'
 import pathlib, re, sys
 bad = []
-for path in pathlib.Path("speech").rglob("*.rs"):
+for path in [*pathlib.Path("app").rglob("*.rs"), *pathlib.Path("speech").rglob("*.rs")]:
     text = path.read_text()
     for match in re.finditer(r"#!?\[\s*(?:allow|expect|cfg_attr[^\]]*\b(?:allow|expect))\s*\(", text):
         depth, end = 1, match.end()
