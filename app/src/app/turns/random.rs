@@ -1,0 +1,473 @@
+//! Random calls, checked against what `models/turns/Turns.tla` promises. The person, speech and the
+//! page are played by a small world that delays messages the way they can be delayed.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use super::*;
+use crate::domain::talk::Told;
+
+const STEP: u64 = 20;
+
+/// xorshift64*, so a failing run can be run again from its seed.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: u64) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0
+            .wrapping_mul(0x2545_F491_4F6C_DD1D)
+            .checked_rem(sides)
+            .unwrap_or(0)
+    }
+
+    fn one_in(&mut self, sides: u64) -> bool {
+        self.roll(sides) == 0
+    }
+}
+
+/// What the person is saying: nothing, a nod, or words that name the remark.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Cough,
+    Nod,
+    Words,
+}
+
+struct Person {
+    from: u64,
+    kind: Kind,
+    token: u64,
+}
+
+#[derive(Default)]
+struct World {
+    clock: Clock,
+    turns: Turns,
+    person: Option<Person>,
+    /// Messages from speech, in order.
+    speech: VecDeque<Input>,
+    /// Messages to the page, in order.
+    to_page: VecDeque<Output>,
+    from_page: VecDeque<Input>,
+    /// The page: sentences in line, the one sounding, how far, ducked, and what it has stopped.
+    line: VecDeque<u64>,
+    playing: Option<(u64, u64)>,
+    soft: bool,
+    page_dead: u64,
+    /// Words that must reach the agent, and how often each did.
+    owed: BTreeSet<u64>,
+    told: BTreeMap<u64, u32>,
+    /// Nods that were answers, and how many of them reached the agent.
+    owed_nods: usize,
+    told_nods: usize,
+    /// The last call that was handed words, which a late cancel takes back.
+    last_given: Option<(u64, Vec<u64>, usize)>,
+    calls: u64,
+    listening: Option<u64>,
+    hook: Option<(u64, Vec<u64>, usize)>,
+    tokens: u64,
+    duck_open: bool,
+    /// Whether the current stretch may stop the agent.
+    may_stop: bool,
+    seed: u64,
+}
+
+fn said_again(tokens: &[u64], nods: usize) -> String {
+    let mut words: Vec<String> = tokens.iter().map(|token| format!("w{token}")).collect();
+    words.extend(std::iter::repeat_n("yeah".to_owned(), nods));
+    words.join(" ")
+}
+
+fn tokens_in(text: &str) -> Vec<u64> {
+    text.split_whitespace()
+        .filter_map(|word| word.strip_prefix('w'))
+        .filter_map(|n| n.parse().ok())
+        .collect()
+}
+
+impl World {
+    fn give(&mut self, input: Input) {
+        let lost = matches!(input, Input::PageLost | Input::SpeechLost);
+        let out = self.turns.step(self.clock, input);
+        for output in out {
+            self.check(&output, lost);
+        }
+    }
+
+    fn record(&mut self, call: u64, text: Option<&String>) {
+        let Some(text) = text else { return };
+        let tokens = tokens_in(text);
+        let nods = text.split_whitespace().filter(|w| *w == "yeah").count();
+        self.told_nods = self.told_nods.saturating_add(nods);
+        for token in &tokens {
+            let count = self.told.entry(*token).or_default();
+            *count = count.saturating_add(1);
+            assert_eq!(*count, 1, "seed {}: told twice: w{token}", self.seed);
+        }
+        self.last_given = Some((call, tokens, nods));
+    }
+
+    fn check(&mut self, output: &Output, lost: bool) {
+        let seed = self.seed;
+        match output {
+            Output::Duck { .. } => {
+                self.duck_open = true;
+                self.to_page.push_back(output.clone());
+            }
+            Output::Resume { .. } => {
+                self.duck_open = false;
+                self.to_page.push_back(output.clone());
+            }
+            Output::Stop { .. } => {
+                self.duck_open = false;
+                // A stop needs real words or a long silence about them, never a nod.
+                let patient = self
+                    .turns
+                    .stretch
+                    .as_ref()
+                    .is_some_and(|s| s.words == Words::None);
+                assert!(
+                    lost || self.may_stop || patient,
+                    "seed {seed}: a nod stopped the agent"
+                );
+                self.to_page.push_back(output.clone());
+            }
+            Output::Queued { sentence, .. } => {
+                assert!(!self.turns.is_dead(*sentence), "seed {seed}");
+                let real = self.turns.stretch.as_ref().map(|s| s.words);
+                assert!(
+                    self.turns.stretch.is_none()
+                        || (self.turns.floor == Floor::Ducked && real != Some(Words::Real)),
+                    "seed {seed}: queued over the person"
+                );
+                assert!(self.turns.waiting.is_empty(), "seed {seed}: unheard words");
+                self.to_page.push_back(output.clone());
+            }
+            Output::CutIn { call, told } | Output::Listened { call, told } => {
+                if matches!(output, Output::Listened { .. }) && self.listening == Some(*call) {
+                    self.listening = None;
+                }
+                self.record(*call, told.said.as_ref());
+            }
+            Output::Hooked {
+                hook,
+                told: Some(Told {
+                    said: Some(said), ..
+                }),
+            } => {
+                let nods = said.split_whitespace().filter(|w| *w == "yeah").count();
+                self.hook = Some((*hook, tokens_in(said), nods));
+            }
+            _ => {}
+        }
+    }
+
+    fn person_acts(&mut self, dice: &mut Dice) {
+        let Some(person) = &self.person else {
+            if dice.one_in(25) {
+                self.tokens = self.tokens.saturating_add(1);
+                let kind = match dice.roll(5) {
+                    0 => Kind::Cough,
+                    1 => Kind::Nod,
+                    _ => Kind::Words,
+                };
+                let from = self.clock.mic_ms;
+                self.person = Some(Person {
+                    from,
+                    kind,
+                    token: self.tokens,
+                });
+                self.may_stop = false;
+                self.speech.push_back(Input::Talking { at_ms: from });
+            }
+            return;
+        };
+        let (from, kind, token) = (person.from, person.kind, person.token);
+        let text = match kind {
+            Kind::Cough => String::new(),
+            Kind::Nod => "yeah".to_owned(),
+            Kind::Words => format!("w{token}"),
+        };
+        if dice.one_in(40) && self.turns.taken_ms > 0 {
+            // A reading that reaches back over words already taken.
+            self.speech.push_back(Input::Heard {
+                from_ms: 0,
+                until_ms: self.clock.mic_ms,
+                text: "w0".to_owned(),
+                settled: false,
+            });
+        }
+        if dice.one_in(20) {
+            let at_ms = self.clock.mic_ms;
+            self.speech.push_back(Input::Quiet { at_ms });
+            self.speech.push_back(Input::Heard {
+                from_ms: from,
+                until_ms: at_ms,
+                text,
+                settled: true,
+            });
+            if kind == Kind::Words {
+                self.owed.insert(token);
+            }
+            self.person = None;
+        } else if dice.one_in(8) {
+            self.speech.push_back(Input::Heard {
+                from_ms: from,
+                until_ms: self.clock.mic_ms,
+                text,
+                settled: false,
+            });
+        }
+    }
+
+    /// Hands over what speech said.
+    fn deliver(&mut self, input: Input) {
+        if let Input::Heard {
+            from_ms,
+            text,
+            settled,
+            ..
+        } = &input
+        {
+            let stale = !settled && *from_ms < self.turns.taken_ms;
+            self.may_stop = self.may_stop || (!stale && classify(text) == Words::Real);
+            // A "yeah" after the agent has finished is an answer.
+            if *settled && text == "yeah" && !self.turns.live() && !self.turns.closing.is_empty() {
+                self.owed_nods = self.owed_nods.saturating_add(1);
+            }
+        }
+        self.give(input);
+    }
+
+    fn page_acts(&mut self, dice: &mut Dice) {
+        let next = if dice.one_in(2) {
+            self.to_page.pop_front()
+        } else {
+            None
+        };
+        match next {
+            Some(Output::Queued { sentence, .. }) if sentence > self.page_dead => {
+                self.line.push_back(sentence);
+            }
+            Some(Output::Stop { sentence }) => {
+                self.page_dead = sentence;
+                self.soft = false;
+                self.line.retain(|n| *n > sentence);
+                if let Some((n, played_ms)) = self.playing
+                    && n <= sentence
+                {
+                    self.playing = None;
+                    self.from_page.push_back(Input::Progress {
+                        sentence: n,
+                        played_ms,
+                    });
+                }
+            }
+            Some(Output::Duck { .. }) => self.soft = true,
+            Some(Output::Resume { .. }) => self.soft = false,
+            _ => {}
+        }
+        match &mut self.playing {
+            None => {
+                if let Some(next) = self.line.pop_front() {
+                    assert!(next > self.page_dead, "seed {}: stopped sound", self.seed);
+                    self.playing = Some((next, 0));
+                }
+            }
+            Some((n, played)) => {
+                *played = played.saturating_add(STEP);
+                if dice.one_in(30) {
+                    self.from_page.push_back(Input::Played { sentence: *n });
+                    self.playing = None;
+                }
+            }
+        }
+        if dice.one_in(3)
+            && let Some(input) = self.from_page.pop_front()
+        {
+            self.give(input);
+        }
+    }
+
+    fn agent_acts(&mut self, dice: &mut Dice) {
+        // Calls overlap, so the agent does other things while a hook holds words.
+        if let Some((hook, shown, nods)) = self.hook.clone()
+            && dice.one_in(12)
+        {
+            self.hook = None;
+            // The hold may have timed out, and then the acknowledgement counts for nothing.
+            let held = self.turns.hook.as_ref().is_some_and(|h| h.hook == hook);
+            if dice.one_in(4) {
+                self.give(Input::HookDies { hook });
+            } else if held {
+                self.record(hook, Some(&said_again(&shown, nods)));
+                self.give(Input::HookAcks { hook });
+            }
+            return;
+        }
+        if !dice.one_in(30) {
+            return;
+        }
+        self.calls = self.calls.saturating_add(1);
+        let call = self.calls;
+        match dice.roll(9) {
+            0..=2 => {
+                if self.listening.is_none() {
+                    self.listening = Some(call);
+                    self.give(Input::Listen { call });
+                }
+            }
+            3..=5 => self.give(Input::Say {
+                call,
+                text: "one two".to_owned(),
+            }),
+            6 => self.give(Input::HookAsks { hook: call }),
+            7 => self.cancel_late(),
+            _ => {
+                if let Some(call) = self.listening.take() {
+                    self.give(Input::Cancel { call });
+                }
+            }
+        }
+    }
+
+    fn pass(&mut self) {
+        self.clock.now_ms = self.clock.now_ms.saturating_add(STEP);
+        self.clock.mic_ms = self.clock.mic_ms.saturating_add(STEP);
+    }
+
+    /// A cancel that crossed its answer: the words are to be told again.
+    fn cancel_late(&mut self) {
+        let Some((call, tokens, nods)) = self.last_given.take() else {
+            return;
+        };
+        if !self.turns.given.iter().any(|given| given.call == call) {
+            return;
+        }
+        for token in &tokens {
+            self.told.remove(token);
+        }
+        self.told_nods = self.told_nods.saturating_sub(nods);
+        self.give(Input::Cancel { call });
+    }
+
+    fn tick(&mut self, dice: &mut Dice) {
+        self.pass();
+        self.person_acts(dice);
+        if dice.one_in(2)
+            && let Some(input) = self.speech.pop_front()
+        {
+            self.deliver(input);
+        }
+        self.page_acts(dice);
+        self.agent_acts(dice);
+        if dice.one_in(4_000) {
+            // Speech dies: what it hadn't delivered is gone.
+            self.speech.clear();
+            self.person = None;
+            let kept = self.turns.stretch.as_ref().map(|s| tokens_in(&s.text));
+            let closing: Vec<u64> = self
+                .turns
+                .closing
+                .iter()
+                .flat_map(|c| tokens_in(&c.text))
+                .collect();
+            let known: BTreeSet<u64> = kept
+                .into_iter()
+                .flatten()
+                .chain(closing)
+                .chain(
+                    self.turns
+                        .remark
+                        .segments
+                        .iter()
+                        .flat_map(|s| tokens_in(&s.text)),
+                )
+                .chain(self.turns.waiting.iter().flat_map(|t| tokens_in(t)))
+                .collect();
+            self.owed_nods = self.told_nods;
+            let told = &self.told;
+            self.owed
+                .retain(|token| known.contains(token) || told.contains_key(token));
+            self.give(Input::SpeechLost);
+        }
+        self.give(Input::Tick);
+    }
+
+    /// Everybody stops doing new things, and the agent keeps listening until all is quiet.
+    fn drain(&mut self, dice: &mut Dice) {
+        if let Some(person) = self.person.take() {
+            let at_ms = self.clock.mic_ms;
+            let text = if person.kind == Kind::Words {
+                self.owed.insert(person.token);
+                self.may_stop = true;
+                format!("w{}", person.token)
+            } else {
+                String::new()
+            };
+            self.speech.push_back(Input::Quiet { at_ms });
+            self.speech.push_back(Input::Heard {
+                from_ms: person.from,
+                until_ms: at_ms,
+                text,
+                settled: true,
+            });
+        }
+        for round in 0..3_000 {
+            self.pass();
+            if let Some(input) = self.speech.pop_front() {
+                self.deliver(input);
+            }
+            self.page_acts(dice);
+            if let Some((hook, shown, nods)) = self.hook.take()
+                && self.turns.hook.as_ref().is_some_and(|h| h.hook == hook)
+            {
+                self.record(hook, Some(&said_again(&shown, nods)));
+                self.give(Input::HookAcks { hook });
+            }
+            if self.listening.is_none() && round % 50 == 0 {
+                self.calls = self.calls.saturating_add(1);
+                self.listening = Some(self.calls);
+                self.give(Input::Listen { call: self.calls });
+            }
+            self.give(Input::Tick);
+        }
+    }
+}
+
+#[test]
+fn random_calls_keep_the_promises_of_the_model() {
+    for seed in 1..=400_u64 {
+        let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut world = World {
+            seed,
+            ..World::default()
+        };
+        for _ in 0..3_000 {
+            world.tick(&mut dice);
+        }
+        world.drain(&mut dice);
+        for token in &world.owed {
+            assert_eq!(
+                world.told.get(token),
+                Some(&1),
+                "seed {seed}: w{token} never arrived"
+            );
+        }
+        assert!(!world.duck_open && !world.soft, "seed {seed}: still ducked");
+        assert!(
+            world.told_nods >= world.owed_nods,
+            "seed {seed}: an answer was lost: {} of {}",
+            world.told_nods,
+            world.owed_nods
+        );
+        assert!(
+            world.turns.sentences.iter().all(|s| s.ended.is_some())
+                || world.playing.is_some()
+                || !world.line.is_empty(),
+            "seed {seed}: a sentence never ends"
+        );
+    }
+}

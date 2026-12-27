@@ -1,0 +1,208 @@
+//! One call from hello to goodbye. It asks `turns` what to do and does it, keeping the voice, the
+//! pen and the board in step.
+//!
+//! Everything arrives as a message on one queue and is dealt with one at a time, so nothing here
+//! needs a lock. The outside world is reached through the ports in `domain`.
+
+mod handle;
+mod live;
+
+use std::time::{Duration, Instant};
+
+use tokio::sync::{mpsc, oneshot};
+
+use crate::app::turns::{Clock, Turns};
+use crate::domain::page::{FromPage, ToPage};
+use crate::domain::ports::{Journal, Running, Speech, SpeechEvent};
+use crate::domain::talk::{Told, Want};
+use crate::scene::Scene;
+
+pub(crate) use handle::Handle;
+use live::Live;
+
+/// How often the clocks are looked at while a call is open.
+const TICK: Duration = Duration::from_millis(20);
+/// The most that can wait to be dealt with.
+const MOST_WAITING: usize = 1_024;
+/// Microphone samples per millisecond.
+const PER_MS: u64 = 16;
+
+/// What a call is made of, as `main` puts it together.
+pub(crate) struct Call {
+    pub(crate) speech: Box<dyn Speech>,
+    pub(crate) journal: Box<dyn Journal>,
+    pub(crate) page: Box<dyn Running>,
+    pub(crate) hooks: Box<dyn Running>,
+    /// The link that opens the board, once.
+    pub(crate) link: String,
+}
+
+/// Opens what a call needs.
+pub(crate) trait Outside: Send + 'static {
+    /// # Errors
+    ///
+    /// A sentence for the agent, when the call cannot be opened.
+    fn open(&mut self, session: Handle) -> Result<Call, String>;
+}
+
+/// What goes to the page's socket.
+#[derive(Debug, PartialEq)]
+pub(crate) enum PageOut {
+    Message(ToPage),
+    Voice {
+        sentence: u64,
+        samples: Vec<i16>,
+    },
+    /// A newer tab has the call.
+    Moved,
+}
+
+/// The answer to `start`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Started {
+    Joined {
+        note: Option<String>,
+    },
+    /// Nobody has joined yet.
+    Waiting {
+        link: String,
+        note: Option<String>,
+    },
+    Failed(String),
+}
+
+/// The answer to `listen`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Listened {
+    Said(Told),
+    Ended,
+}
+
+/// The answer to `say`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Sayed {
+    /// The notes say what could not be drawn as asked.
+    Queued {
+        notes: Vec<String>,
+    },
+    CutIn(Told),
+    Refused(String),
+    Ended,
+}
+
+/// One thing for the session to deal with.
+#[derive(Debug)]
+pub(crate) enum Msg {
+    Start {
+        reply: oneshot::Sender<Started>,
+    },
+    Listen {
+        call: u64,
+        reply: oneshot::Sender<Listened>,
+    },
+    Say {
+        call: u64,
+        text: String,
+        boxes: Vec<Want>,
+        reply: oneshot::Sender<Sayed>,
+    },
+    End {
+        done: oneshot::Sender<()>,
+    },
+    /// The agent gave up on a call.
+    Cancel {
+        call: u64,
+    },
+    PageConnected {
+        page: u64,
+        sender: mpsc::Sender<PageOut>,
+    },
+    PageGone {
+        page: u64,
+    },
+    FromPage {
+        page: u64,
+        message: FromPage,
+    },
+    Microphone {
+        page: u64,
+        samples: Vec<i16>,
+    },
+    Speech(SpeechEvent),
+    HookAsks {
+        hook: u64,
+        reply: oneshot::Sender<Option<Told>>,
+    },
+    HookAcks {
+        hook: u64,
+    },
+    HookDies {
+        hook: u64,
+    },
+}
+
+/// The session's state between messages.
+struct Session<O> {
+    outside: O,
+    handle: Handle,
+    turns: Turns,
+    scene: Scene,
+    live: Option<Live>,
+    /// Whether a call has been and gone.
+    ended: bool,
+    began: Instant,
+    /// Shape ids are never reused.
+    shapes: u64,
+}
+
+/// Starts a session. It ends, taking any call with it, when told to through the handle.
+pub(crate) fn run<O: Outside>(outside: O) -> (Handle, tokio::task::JoinHandle<()>) {
+    let (sender, mut inbox) = mpsc::channel(MOST_WAITING);
+    let (stop, mut stopping) = mpsc::channel::<oneshot::Sender<()>>(1);
+    let handle = Handle::new(sender, stop);
+    let mut session = Session {
+        outside,
+        handle: handle.clone(),
+        turns: Turns::default(),
+        scene: Scene::default(),
+        live: None,
+        ended: false,
+        began: Instant::now(),
+        shapes: 0,
+    };
+    let task = tokio::spawn(async move {
+        let mut tick = tokio::time::interval(TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                biased;
+                done = stopping.recv() => {
+                    session.end().await;
+                    if let Some(done) = done {
+                        done.send(()).ok();
+                    }
+                    break;
+                }
+                msg = inbox.recv() => match msg {
+                    Some(msg) => session.take(msg).await,
+                    None => break,
+                },
+                _ = tick.tick(), if session.live.is_some() => session.tick(),
+            }
+        }
+    });
+    (handle, task)
+}
+
+impl<O: Outside> Session<O> {
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.began.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn clock(&self) -> Clock {
+        Clock {
+            mic_ms: self.live.as_ref().map_or(0, |live| live.samples / PER_MS),
+            now_ms: self.now_ms(),
+        }
+    }
+}

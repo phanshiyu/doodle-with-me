@@ -1,0 +1,54 @@
+//! What the hook and the app say to each other, and where they meet.
+//!
+//! Each app with a call listens on a socket in one folder only its user can open. The app greets
+//! whoever connects with the process that started it; the hook decides whether that is its own.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+/// The app's first line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Greeting {
+    /// The agent session the app was started for, if it was told.
+    pub(crate) session: Option<String>,
+    /// The process that started the app: the agent.
+    pub(crate) agent: u32,
+}
+
+/// What the hook sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum FromHook {
+    /// Has the person said something?
+    Ask,
+    /// The words were printed.
+    Ack,
+}
+
+/// The app's answer to `Ask`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Answer {
+    /// What the person said, or nothing.
+    pub(crate) said: Option<String>,
+    /// The part of the agent's last sentences that was played.
+    pub(crate) heard_of_you: String,
+}
+
+/// The longest line either side accepts.
+pub(crate) const MOST_LINE: u64 = 1 << 20;
+
+/// The longest socket path macOS takes, with room to spare.
+pub(crate) const MOST_PATH: usize = 100;
+
+/// The folder the sockets are in. It is under the user's own temporary folder, which the agent
+/// hands to the hook and the app alike.
+pub(crate) fn folder() -> PathBuf {
+    let own = std::env::temp_dir().join("doodle-with-me");
+    // Room for "/<pid>-<n>.sock".
+    if own.as_os_str().len().saturating_add(24) <= MOST_PATH {
+        own
+    } else {
+        PathBuf::from("/tmp/doodle-with-me")
+    }
+}

@@ -1,0 +1,621 @@
+//! What happens while a call is open.
+
+use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
+
+use tokio::sync::{mpsc, oneshot};
+
+use crate::app::pen::{self, Planned};
+use crate::app::turns::{Input, Output};
+use crate::domain::page::{CallState, FromPage, ToPage, Who, Word};
+use crate::domain::ports::{SpeechEvent, SpeechLost};
+
+use crate::domain::talk::{Told, Want};
+
+use super::{Call, Listened, Msg, Outside, PageOut, Sayed, Session, Started};
+
+/// How long `start` waits for the person to join.
+const JOIN_MS: u64 = 60_000;
+/// How long the page is given to take the goodbye.
+const GOODBYE: Duration = Duration::from_millis(100);
+/// The most sentences whose sound and drawing are followed.
+const MOST_VOICING: usize = 64;
+
+/// A sentence on its way to the page.
+#[derive(Debug, Default)]
+pub(super) struct Voicing {
+    text: String,
+    boxes: Vec<Planned>,
+    /// The page has its `say`.
+    sent: bool,
+    sounded: bool,
+    played: bool,
+}
+
+struct Asked {
+    reply: oneshot::Sender<Sayed>,
+    text: String,
+    boxes: Vec<Want>,
+    at_ms: u64,
+}
+
+pub(super) struct Live {
+    pub(super) call: Call,
+    /// Microphone samples handed to speech.
+    pub(super) samples: u64,
+    page: Option<(u64, mpsc::Sender<PageOut>)>,
+    joined: bool,
+    ready: bool,
+    lost: Option<SpeechLost>,
+    ducked: bool,
+    starting: Vec<(oneshot::Sender<Started>, u64)>,
+    listens: HashMap<u64, oneshot::Sender<Listened>>,
+    says: HashMap<u64, Asked>,
+    hooks: HashMap<u64, oneshot::Sender<Option<Told>>>,
+    /// By sentence number.
+    voicing: BTreeMap<u64, Voicing>,
+}
+
+impl Live {
+    fn new(call: Call) -> Self {
+        Self {
+            call,
+            samples: 0,
+            page: None,
+            joined: false,
+            ready: false,
+            lost: None,
+            ducked: false,
+            starting: Vec::new(),
+            listens: HashMap::new(),
+            says: HashMap::new(),
+            hooks: HashMap::new(),
+            voicing: BTreeMap::new(),
+        }
+    }
+
+    /// Queues something for the page. `false` when the page has stopped taking it.
+    fn send(&mut self, out: PageOut) -> bool {
+        let Some((_, sender)) = &self.page else {
+            return true;
+        };
+        if sender.try_send(out).is_ok() {
+            return true;
+        }
+        // It is too far behind to catch up; it will dial again and be told the board.
+        self.page = None;
+        self.joined = false;
+        false
+    }
+}
+
+/// One line of the log: a step and when it happened, never what was said.
+fn step(name: &'static str, at_ms: u64, sentence: Option<u64>) {
+    tracing::info!(step = name, t = at_ms, sentence, "timing");
+}
+
+impl<O: Outside> Session<O> {
+    pub(super) async fn take(&mut self, msg: Msg) {
+        match msg {
+            Msg::Start { reply } => self.start(reply),
+            Msg::Listen { call, reply } => match &mut self.live {
+                Some(live) => {
+                    live.listens.insert(call, reply);
+                    self.turn(Input::Listen { call });
+                }
+                None => {
+                    reply.send(Listened::Ended).ok();
+                }
+            },
+            Msg::Say {
+                call,
+                text,
+                boxes,
+                reply,
+            } => self.say(call, text, boxes, reply),
+            Msg::End { done } => {
+                self.end().await;
+                done.send(()).ok();
+            }
+            Msg::Cancel { call } => {
+                if let Some(live) = &mut self.live {
+                    live.listens.remove(&call);
+                    live.says.remove(&call);
+                    self.turn(Input::Cancel { call });
+                }
+            }
+            Msg::PageConnected { page, sender } => self.page_connected(page, sender),
+            Msg::PageGone { page } => {
+                if let Some(live) = &mut self.live
+                    && live.page.as_ref().is_some_and(|(p, _)| *p == page)
+                {
+                    live.page = None;
+                    live.joined = false;
+                    self.page_lost();
+                }
+            }
+            Msg::FromPage { page, message } => {
+                let current = self.live.as_ref().and_then(|live| live.page.as_ref());
+                if current.is_some_and(|(p, _)| *p == page) {
+                    if message == (FromPage::HangUp {}) {
+                        self.end().await;
+                    } else {
+                        self.page_says(message);
+                    }
+                }
+            }
+            Msg::Microphone { page, samples } => {
+                if let Some(live) = &mut self.live
+                    && live.page.as_ref().is_some_and(|(p, _)| *p == page)
+                {
+                    let count = u64::try_from(samples.len()).unwrap_or(0);
+                    live.samples = live.samples.saturating_add(count);
+                    live.call.speech.microphone(samples);
+                    self.turn(Input::Tick);
+                }
+            }
+            Msg::Speech(event) => self.speech(event),
+            Msg::HookAsks { hook, reply } => match &mut self.live {
+                Some(live) => {
+                    live.hooks.insert(hook, reply);
+                    self.turn(Input::HookAsks { hook });
+                }
+                None => {
+                    reply.send(None).ok();
+                }
+            },
+            Msg::HookAcks { hook } => self.turn(Input::HookAcks { hook }),
+            Msg::HookDies { hook } => self.turn(Input::HookDies { hook }),
+        }
+        self.answer_start();
+    }
+
+    pub(super) fn tick(&mut self) {
+        self.turn(Input::Tick);
+        self.answer_start();
+    }
+
+    fn start(&mut self, reply: oneshot::Sender<Started>) {
+        if self.live.is_none() {
+            match self.outside.open(self.handle.clone()) {
+                Ok(call) => {
+                    self.turns.new_call();
+                    self.scene = crate::scene::Scene::default();
+                    self.live = Some(Live::new(call));
+                    step("call_opened", self.now_ms(), None);
+                }
+                Err(why) => {
+                    reply.send(Started::Failed(why)).ok();
+                    return;
+                }
+            }
+        }
+        let until = self.now_ms().saturating_add(JOIN_MS);
+        if let Some(live) = &mut self.live {
+            live.starting.push((reply, until));
+        }
+    }
+
+    fn answer_start(&mut self) {
+        let now = self.now_ms();
+        let Some(live) = &mut self.live else { return };
+        if live.starting.is_empty() {
+            return;
+        }
+        let note = live.call.journal.trouble();
+        let mut waiting = Vec::new();
+        for (reply, until) in live.starting.drain(..) {
+            let answer = if let Some(lost) = live.lost {
+                Started::Failed(lost.why().to_owned())
+            } else if live.joined && live.ready {
+                Started::Joined { note: note.clone() }
+            } else if now < until {
+                waiting.push((reply, until));
+                continue;
+            } else if live.joined {
+                Started::Joined {
+                    note: Some("speech is still loading".to_owned()),
+                }
+            } else {
+                Started::Waiting {
+                    link: live.call.link.clone(),
+                    note: note.clone(),
+                }
+            };
+            reply.send(answer).ok();
+        }
+        live.starting = waiting;
+    }
+
+    fn say(&mut self, call: u64, text: String, boxes: Vec<Want>, reply: oneshot::Sender<Sayed>) {
+        let at_ms = self.now_ms();
+        let ended = self.ended;
+        let Some(live) = &mut self.live else {
+            let answer = if ended {
+                Sayed::Ended
+            } else {
+                Sayed::Refused("no call is open; call start first".to_owned())
+            };
+            reply.send(answer).ok();
+            return;
+        };
+        let refusal = if let Some(lost) = live.lost {
+            Some(lost.why())
+        } else if !live.joined {
+            Some("nobody is on the board yet; call listen to wait for them")
+        } else {
+            None
+        };
+        if let Some(why) = refusal {
+            reply.send(Sayed::Refused(why.to_owned())).ok();
+            return;
+        }
+        live.says.insert(
+            call,
+            Asked {
+                reply,
+                text: text.clone(),
+                boxes,
+                at_ms,
+            },
+        );
+        self.turn(Input::Say { call, text });
+    }
+
+    fn page_connected(&mut self, page: u64, sender: mpsc::Sender<PageOut>) {
+        let Some(live) = &mut self.live else { return };
+        live.joined = false;
+        if let Some((_, old)) = live.page.take() {
+            old.try_send(PageOut::Moved).ok();
+            self.page_lost();
+        }
+        if let Some(live) = &mut self.live {
+            live.page = Some((page, sender));
+        }
+        let shapes = self.scene.shapes();
+        if let Some(live) = &mut self.live {
+            live.send(PageOut::Message(ToPage::Board { shapes }));
+            live.send(PageOut::Message(ToPage::Call {
+                state: CallState::Waiting,
+            }));
+        }
+    }
+
+    /// Nothing unfinished will be played or drawn.
+    fn page_lost(&mut self) {
+        self.turn(Input::PageLost);
+        if self.scene.drop_unfinished(|_| true) {
+            self.save_board();
+        }
+    }
+
+    fn save_board(&mut self) {
+        if let Some(live) = &mut self.live {
+            live.call.journal.board(&self.scene.shapes());
+        }
+    }
+
+    fn page_says(&mut self, message: FromPage) {
+        let now = self.now_ms();
+        let Some(live) = &mut self.live else { return };
+        match message {
+            FromPage::Join {} => {
+                live.joined = true;
+                live.send(PageOut::Message(ToPage::Call {
+                    state: CallState::Open,
+                }));
+            }
+            // Muted sound still arrives, as silence.
+            FromPage::Mute { .. } | FromPage::HangUp {} => {}
+            FromPage::Progress {
+                sentence,
+                played_ms,
+                finished,
+            } => {
+                if played_ms > 0
+                    && let Some(voicing) = live.voicing.get_mut(&sentence)
+                    && !voicing.played
+                {
+                    voicing.played = true;
+                    step(
+                        "first_sound_played",
+                        now.saturating_sub(played_ms),
+                        Some(sentence),
+                    );
+                }
+                if self.scene.finish(&finished) {
+                    self.save_board();
+                }
+                self.turn(Input::Progress {
+                    sentence,
+                    played_ms,
+                });
+            }
+            FromPage::Played { sentence } => {
+                // While ducked the pen still has work, which a stop may yet take away.
+                if !live.ducked {
+                    self.scene.finish_sentences(|n| n <= sentence);
+                    self.save_board();
+                }
+                self.turn(Input::Played { sentence });
+            }
+            FromPage::Stopped {
+                sentence,
+                played_ms,
+                finished,
+            } => {
+                step("stopped", now, Some(sentence));
+                self.scene.finish(&finished);
+                self.scene.drop_unfinished(|n| n <= sentence);
+                self.save_board();
+                self.turn(Input::Progress {
+                    sentence,
+                    played_ms,
+                });
+            }
+            FromPage::Shapes { changed, removed } => {
+                self.scene.person(changed, &removed);
+                self.save_board();
+            }
+        }
+    }
+
+    fn speech(&mut self, event: SpeechEvent) {
+        let Some(live) = &mut self.live else { return };
+        match event {
+            SpeechEvent::Ready => live.ready = true,
+            SpeechEvent::Talking { at_ms } => self.turn(Input::Talking { at_ms }),
+            SpeechEvent::Quiet { at_ms } => self.turn(Input::Quiet { at_ms }),
+            SpeechEvent::Heard {
+                from_ms,
+                until_ms,
+                text,
+                settled,
+            } => self.turn(Input::Heard {
+                from_ms,
+                until_ms,
+                text,
+                settled,
+            }),
+            SpeechEvent::Voice {
+                sentence,
+                rate,
+                words,
+                length_ms,
+            } => self.voice(sentence, rate, words, length_ms),
+            SpeechEvent::Sound { sentence, samples } => {
+                let dead = self.turns.is_dead(sentence);
+                let now = self.now_ms();
+                let Some(live) = &mut self.live else { return };
+                let Some(voicing) = live.voicing.get_mut(&sentence) else {
+                    return;
+                };
+                if dead || !voicing.sent {
+                    return;
+                }
+                if !voicing.sounded {
+                    voicing.sounded = true;
+                    step("first_sound_sent", now, Some(sentence));
+                }
+                if !live.send(PageOut::Voice { sentence, samples }) {
+                    self.page_lost();
+                }
+            }
+            SpeechEvent::VoiceDone { sentence } => {
+                if !self.turns.is_dead(sentence)
+                    && live.voicing.get(&sentence).is_some_and(|v| v.sent)
+                {
+                    live.send(PageOut::Message(ToPage::SayDone { sentence }));
+                }
+            }
+            SpeechEvent::Failed {
+                sentence: Some(sentence),
+            } => {
+                tracing::warn!(sentence, "a sentence could not be made");
+                if live.voicing.remove(&sentence).is_some_and(|v| v.sent) {
+                    live.send(PageOut::Message(ToPage::SayDone { sentence }));
+                }
+                if self.scene.drop_unfinished(|n| n == sentence) {
+                    self.save_board();
+                }
+                self.turn(Input::Failed { sentence });
+            }
+            SpeechEvent::Failed { sentence: None } => {
+                tracing::warn!("speech reported a failure");
+            }
+            SpeechEvent::Restarted => {
+                live.ready = false;
+                self.turn(Input::SpeechLost);
+            }
+            SpeechEvent::Lost(lost) => {
+                tracing::error!(why = lost.why(), "speech is gone");
+                live.lost = Some(lost);
+                self.turn(Input::SpeechLost);
+            }
+        }
+    }
+
+    fn voice(&mut self, sentence: u64, rate: u32, words: Vec<Word>, length_ms: u64) {
+        self.turn(Input::Voice {
+            sentence,
+            words: words.clone(),
+        });
+        if self.turns.is_dead(sentence) {
+            return;
+        }
+        let Some(live) = &mut self.live else { return };
+        let Some(voicing) = live.voicing.get_mut(&sentence) else {
+            return;
+        };
+        voicing.sent = true;
+        let strokes = pen::strokes(&self.scene, &voicing.boxes, &words);
+        let text = voicing.text.clone();
+        live.call.journal.words(Who::Agent, &text);
+        let taken = live.send(PageOut::Message(ToPage::Say {
+            sentence,
+            rate,
+            words,
+            length_ms,
+            strokes,
+        })) && live.send(PageOut::Message(ToPage::Caption {
+            who: Who::Agent,
+            text,
+        }));
+        self.save_board();
+        if !taken {
+            self.page_lost();
+        }
+    }
+
+    /// Lets `turns` take something in, and does what it says.
+    pub(super) fn turn(&mut self, input: Input) {
+        if self.live.is_none() {
+            return;
+        }
+        let clock = self.clock();
+        for output in self.turns.step(clock, input) {
+            self.act(output);
+        }
+    }
+
+    fn act(&mut self, output: Output) {
+        let now = self.now_ms();
+        let Some(live) = &mut self.live else { return };
+        let mut taken = true;
+        match output {
+            Output::Duck { sentence } => {
+                live.ducked = true;
+                step("duck_sent", now, Some(sentence));
+                taken = live.send(PageOut::Message(ToPage::Duck { sentence }));
+            }
+            Output::Resume { sentence } => {
+                live.ducked = false;
+                taken = live.send(PageOut::Message(ToPage::Resume { sentence }));
+                // The pen catches up on whatever had finished playing.
+                let voicing = &live.voicing;
+                self.scene
+                    .finish_sentences(|n| voicing.get(&n).is_some_and(|v| v.played));
+            }
+            Output::Stop { sentence } => {
+                live.ducked = false;
+                live.call.speech.cancel(sentence);
+                step("stop_sent", now, Some(sentence));
+                taken = live.send(PageOut::Message(ToPage::Stop { sentence }));
+                // Boxes the page never had go now; for the others it says what it finished.
+                let unsent: Vec<u64> = live
+                    .voicing
+                    .iter()
+                    .filter(|(n, v)| **n <= sentence && !v.sent)
+                    .map(|(n, _)| *n)
+                    .collect();
+                self.scene.drop_unfinished(|n| unsent.contains(&n));
+            }
+            Output::Queued { call, sentence } => self.queued(call, sentence),
+            Output::CutIn { call, told } => {
+                if let Some(asked) = live.says.remove(&call)
+                    && asked.reply.send(Sayed::CutIn(told)).is_err()
+                {
+                    self.turn(Input::Cancel { call });
+                }
+            }
+            Output::Listened { call, told } => {
+                if let Some(reply) = live.listens.remove(&call)
+                    && reply.send(Listened::Said(told)).is_err()
+                {
+                    // Nobody is there to take the words, so they are still to be told.
+                    self.turn(Input::Cancel { call });
+                }
+            }
+            Output::Hooked { hook, told } => {
+                if let Some(reply) = live.hooks.remove(&hook)
+                    && reply.send(told).is_err()
+                {
+                    self.turn(Input::HookDies { hook });
+                }
+            }
+            Output::Taken { until_ms } => live.call.speech.taken(until_ms),
+            Output::Hearing { text } => {
+                taken = live.send(PageOut::Message(ToPage::Caption {
+                    who: Who::You,
+                    text,
+                }));
+            }
+            Output::Remark { text } => live.call.journal.words(Who::You, &text),
+            Output::Talked { started, ago_ms } => {
+                let name = if started { "talking" } else { "person_stopped" };
+                step(name, now.saturating_sub(ago_ms), None);
+            }
+            Output::Settled => step("words_settled", now, None),
+            Output::HandedOver => step("words_handed_over", now, None),
+        }
+        if !taken {
+            self.page_lost();
+        }
+    }
+
+    fn queued(&mut self, call: u64, sentence: u64) {
+        let Some(live) = &mut self.live else { return };
+        let Some(asked) = live.says.remove(&call) else {
+            return;
+        };
+        let shapes = &mut self.shapes;
+        let (boxes, notes) =
+            pen::place(&mut self.scene, sentence, &asked.text, &asked.boxes, || {
+                *shapes = shapes.saturating_add(1);
+                format!("s{shapes}")
+            });
+        live.call.speech.speak(sentence, &asked.text);
+        step("say_received", asked.at_ms, Some(sentence));
+        if live.voicing.len() >= MOST_VOICING {
+            live.voicing.pop_first();
+        }
+        live.voicing.insert(
+            sentence,
+            Voicing {
+                text: asked.text,
+                boxes,
+                ..Voicing::default()
+            },
+        );
+        asked.reply.send(Sayed::Queued { notes }).ok();
+    }
+
+    /// Ends the call, if one is open. Everything it started is stopped.
+    pub(super) async fn end(&mut self) {
+        let Some(mut live) = self.live.take() else {
+            return;
+        };
+        self.ended = true;
+        live.send(PageOut::Message(ToPage::Call {
+            state: CallState::Ended,
+        }));
+        live.call.journal.board(&self.scene.shapes());
+        for (_, reply) in live.listens.drain() {
+            reply.send(Listened::Ended).ok();
+        }
+        for (_, asked) in live.says.drain() {
+            asked.reply.send(Sayed::Ended).ok();
+        }
+        for (_, reply) in live.hooks.drain() {
+            reply.send(None).ok();
+        }
+        for (reply, _) in live.starting.drain(..) {
+            reply
+                .send(Started::Failed("the call ended".to_owned()))
+                .ok();
+        }
+        live.page = None;
+        tokio::time::sleep(GOODBYE).await;
+        let Call {
+            speech,
+            page,
+            hooks,
+            ..
+        } = live.call;
+        hooks.close().await;
+        page.close().await;
+        speech.close().await;
+        self.turns.new_call();
+        step("call_ended", self.now_ms(), None);
+    }
+}

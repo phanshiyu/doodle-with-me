@@ -1,0 +1,307 @@
+//! `doodle-with-me`: the MCP server a coding agent starts to talk with its person over a shared
+//! whiteboard. `doodle-with-me hook` is what the agent runs before each tool call.
+//!
+//! Only MCP messages go to stdout. The log goes to stderr and never holds what anyone said.
+
+mod edge {
+    pub(crate) mod agent;
+    pub(crate) mod cut_in;
+    pub(crate) mod page;
+}
+mod alone {
+    pub(crate) mod hook;
+}
+mod app {
+    pub(crate) mod pen;
+    pub(crate) mod session;
+    pub(crate) mod turns;
+}
+mod scene;
+mod infra {
+    pub(crate) mod files;
+    pub(crate) mod speech;
+}
+mod domain;
+
+use std::ffi::OsString;
+use std::io::{BufRead, Read};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex, TryLockError};
+use std::time::Duration;
+
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::mpsc;
+
+use crate::alone::hook;
+use crate::app::session::{self, Call, Handle, Outside};
+use crate::domain::hook::Greeting;
+use crate::domain::ports::{Later, Running};
+use crate::edge::{agent, cut_in, page};
+use crate::infra::{files, speech};
+
+/// The longest line the agent may send.
+const MOST_LINE: u64 = 1 << 20;
+
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "usage: doodle-with-me [--models PATH] [--speech PATH] [--ears NAME] [--words NAME] \
+     [--voice NAME] [--browser PROGRAM], or doodle-with-me hook"
+)]
+struct Usage;
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Options {
+    models: Option<PathBuf>,
+    speech: Option<PathBuf>,
+    /// The model choices, passed on to speech.
+    picks: Vec<OsString>,
+    browser: Option<OsString>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Mode {
+    Hook,
+    Serve(Options),
+}
+
+fn arguments(mut given: impl Iterator<Item = OsString>) -> Option<Mode> {
+    let mut options = Options::default();
+    let mut first = true;
+    while let Some(argument) = given.next() {
+        match argument.to_str()? {
+            "hook" if first => return given.next().is_none().then_some(Mode::Hook),
+            "--models" => options.models = Some(given.next()?.into()),
+            "--speech" => options.speech = Some(given.next()?.into()),
+            "--browser" => options.browser = Some(given.next()?),
+            "--ears" | "--words" | "--voice" => {
+                options.picks.push(argument);
+                options.picks.push(given.next()?);
+            }
+            _ => return None,
+        }
+        first = false;
+    }
+    Some(Mode::Serve(options))
+}
+
+/// What a panic would leave behind: nothing runs after it, so it is taken away from its hook.
+static LEFTOVERS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn remember(path: PathBuf) {
+    if let Ok(mut leftovers) = LEFTOVERS.lock() {
+        leftovers.push(path);
+    }
+}
+
+fn clear_up() {
+    let mut leftovers = match LEFTOVERS.try_lock() {
+        Ok(leftovers) => leftovers,
+        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(TryLockError::WouldBlock) => return,
+    };
+    for path in leftovers.drain(..) {
+        let removed = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        if removed.is_err() {
+            // It was already taken away.
+            tracing::debug!("nothing to remove");
+        }
+    }
+}
+
+/// The hook's door when it could not be made: the call goes on, and `listen` hands the words over.
+struct NoDoor;
+
+impl Running for NoDoor {
+    fn close(self: Box<Self>) -> Later<'static> {
+        Box::pin(std::future::ready(()))
+    }
+}
+
+/// The real speech process, page, hook's door and files.
+struct World {
+    options: Options,
+    session_id: Option<String>,
+}
+
+impl Outside for World {
+    fn open(&mut self, session: Handle) -> Result<Call, String> {
+        let Some(models) = self.options.models.clone() else {
+            return Err(
+                "there is no models folder; start doodle-with-me with --models PATH".into(),
+            );
+        };
+        let program = match &self.options.speech {
+            Some(path) => path.clone(),
+            None => std::env::current_exe()
+                .map_err(|error| format!("cannot find doodle-speech: {error}"))?
+                .with_file_name("doodle-speech"),
+        };
+        if !program.is_file() {
+            return Err("doodle-speech is not there; build it or pass --speech PATH".into());
+        }
+        let config = speech::Config {
+            program,
+            models,
+            picks: self.options.picks.clone(),
+        };
+        let (talker, folder) = speech::start(config, Arc::new(session.clone()))?;
+        remember(folder);
+        let browser = self
+            .options
+            .browser
+            .clone()
+            .unwrap_or_else(|| "open".into());
+        let (page, link) = page::open(session.clone(), Some(&browser))?;
+        let greeting = Greeting {
+            session: self.session_id.clone(),
+            agent: std::os::unix::process::parent_id(),
+        };
+        let hooks: Box<dyn Running> = match cut_in::listen(session, greeting) {
+            Ok((door, socket)) => {
+                remember(socket);
+                door
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the hook will not be able to reach this call");
+                Box::new(NoDoor)
+            }
+        };
+        let project = std::env::current_dir()
+            .map_err(|error| format!("cannot tell which project this is: {error}"))?;
+        Ok(Call {
+            speech: talker,
+            journal: files::open(&project),
+            page,
+            hooks,
+            link,
+        })
+    }
+}
+
+/// The agent's lines, read on a thread of their own so that nothing waits on stdin at the end.
+fn lines() -> mpsc::Receiver<String> {
+    let (sender, receiver) = mpsc::channel(64);
+    std::thread::spawn(move || {
+        let mut input = std::io::stdin().lock();
+        loop {
+            let mut line = String::new();
+            let read = (&mut input).take(MOST_LINE).read_line(&mut line);
+            // The end, or a line too long to make sense of.
+            let whole = matches!(read, Ok(length) if length > 0) && line.ends_with('\n');
+            if !whole || sender.blocking_send(line).is_err() {
+                return;
+            }
+        }
+    });
+    receiver
+}
+
+async fn serve(world: World) -> std::io::Result<()> {
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut hang_up = signal(SignalKind::hangup())?;
+    let (session, running) = session::run(world);
+    tokio::select! {
+        () = agent::run(session.clone(), lines(), tokio::io::stdout()) => {}
+        _ = terminate.recv() => {}
+        _ = interrupt.recv() => {}
+        _ = hang_up.recv() => {}
+    }
+    session.shutdown().await;
+    running.await.map_err(std::io::Error::other)
+}
+
+/// The agent says which session it is only through the environment.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Claude Code gives a server its session id no other way; it only tells calls apart"
+)]
+fn session_id() -> Option<String> {
+    std::env::var("CLAUDE_CODE_SESSION_ID").ok()
+}
+
+fn main() -> ExitCode {
+    let mode = arguments(std::env::args_os().skip(1));
+    if mode == Some(Mode::Hook) {
+        // Quick and quiet: it runs before every tool call.
+        hook::run();
+        return ExitCode::SUCCESS;
+    }
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_max_level(tracing::Level::INFO)
+        .with_ansi(false)
+        .init();
+    let Some(Mode::Serve(options)) = mode else {
+        tracing::error!(error = %Usage, "stopping");
+        return ExitCode::FAILURE;
+    };
+    let print = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        clear_up();
+        print(panic);
+    }));
+    let world = World {
+        options,
+        session_id: session_id(),
+    };
+    let served = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .and_then(|runtime| {
+            let served = runtime.block_on(serve(world));
+            // The thread reading stdin may still be waiting.
+            runtime.shutdown_timeout(Duration::from_millis(200));
+            served
+        });
+    match served {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!(%error, "stopping");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(given: &[&str]) -> Option<Mode> {
+        arguments(given.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn the_hook_stands_alone() {
+        assert_eq!(parse(&["hook"]), Some(Mode::Hook));
+        assert_eq!(parse(&["hook", "now"]), None);
+        assert_eq!(parse(&["--models", "m", "hook"]), None);
+    }
+
+    #[test]
+    fn the_model_choices_are_passed_on_as_given() {
+        let parsed = parse(&["--models", "m", "--voice", "v", "--speech", "s"]);
+        let Some(Mode::Serve(options)) = parsed else {
+            assert!(parsed.is_some());
+            return;
+        };
+        assert_eq!(options.picks, ["--voice", "v"]);
+        assert_eq!(options.models, Some("m".into()));
+        assert_eq!(parse(&["--models"]), None);
+        assert_eq!(parse(&["--shout"]), None);
+    }
+
+    #[test]
+    fn what_a_panic_would_leave_is_taken_away() {
+        let folder = std::env::temp_dir().join(format!("dwm-leftover-{}", std::process::id()));
+        assert!(std::fs::create_dir_all(folder.join("inside")).is_ok());
+        remember(folder.clone());
+        clear_up();
+        assert!(!folder.exists());
+    }
+}

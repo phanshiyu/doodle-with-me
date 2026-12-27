@@ -32,36 +32,36 @@ flowchart TB
     domain["domain: shared types and the ports the app layer calls"]
   end
 
-  main -.-> agent
-  main -.-> cut-in
-  main -.-> page
-  main -.-> hook
+  main --> agent
+  main --> cut-in
+  main --> page
+  main --> hook
   main -.-> setup
-  main -.-> session
-  main -.-> speech
-  main -.-> files
-  main -.-> domain
-  agent -.-> session
-  agent -.-> domain
-  cut-in -.-> session
-  cut-in -.-> domain
-  page -.-> session
-  page -.-> domain
-  hook -.-> domain
+  main --> session
+  main --> speech
+  main --> files
+  main --> domain
+  agent --> session
+  agent --> domain
+  cut-in --> session
+  cut-in --> domain
+  page --> session
+  page --> domain
+  hook --> domain
   setup -.-> speech
   setup -.-> domain
-  session -.-> turns
-  session -.-> pen
+  session --> turns
+  session --> pen
   session -.-> notes
-  session -.-> scene
-  session -.-> domain
-  turns -.-> domain
-  pen -.-> scene
-  pen -.-> domain
+  session --> scene
+  session --> domain
+  turns --> domain
+  pen --> scene
+  pen --> domain
   notes -.-> domain
-  scene -.-> domain
-  speech -.-> domain
-  files -.-> domain
+  scene --> domain
+  speech --> domain
+  files --> domain
 
   %% order: entry > edge > app > state > infra > core
   %% order: entry > alone > infra > core
@@ -72,11 +72,9 @@ flowchart TB
   %% map cut-in: src/edge/cut_in/
   %% map page: src/edge/page/
   %% map hook: src/alone/hook/
-  %% map setup: src/alone/setup/
   %% map session: src/app/session/
   %% map turns: src/app/turns/
   %% map pen: src/app/pen/
-  %% map notes: src/app/notes/
   %% map scene: src/scene/
   %% map speech: src/infra/speech/
   %% map files: src/infra/files/
@@ -84,14 +82,13 @@ flowchart TB
   %% packages main: tokio, tracing, tracing_subscriber, thiserror
   %% packages agent: tokio, serde, serde_json, thiserror, tracing
   %% packages cut-in: tokio, serde, serde_json, thiserror, tracing
-  %% packages page: tokio, axum, include_dir, serde, serde_json, getrandom, subtle, thiserror, tracing
-  %% packages hook: serde, serde_json, thiserror
-  %% packages setup: serde, serde_json, thiserror
-  %% packages session: tokio, thiserror, tracing
+  %% packages page: tokio, axum, include_dir, serde_json, getrandom, subtle, tracing
+  %% packages hook: serde, serde_json
+  %% packages session: tokio, tracing
   %% packages turns:
   %% packages pen:
   %% packages notes:
   %% packages scene:
-  %% packages speech: tokio, doodle_speech_protocol, thiserror, tracing
-  %% packages files: tokio, serde, serde_json, thiserror, tracing
-  %% packages domain: serde, thiserror
+  %% packages speech: tokio, doodle_speech_protocol, tracing
+  %% packages files: serde, serde_json, tracing
+  %% packages domain: serde

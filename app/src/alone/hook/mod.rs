@@ -1,0 +1,206 @@
+//! `doodle-with-me hook`: run by the agent before each of its tool calls. It asks the app of its
+//! own session whether the person said something. If so the tool call is held back and the agent
+//! gets the words; if not, or if anything at all goes wrong, nothing is printed and the tool runs.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::domain::hook::{Answer, FromHook, Greeting, MOST_LINE, folder};
+
+/// The longest the hook takes, not counting the time to start the program.
+const LIMIT: Duration = Duration::from_millis(45);
+/// How long one app is given to greet.
+const GREETING: Duration = Duration::from_millis(15);
+/// The most apps asked.
+const MOST_APPS: usize = 32;
+/// The most that is read of what the agent hands us. A file being written can be large.
+const MOST_INPUT: u64 = 64 << 20;
+/// Our own tools, which are never held back.
+const OURS: &[&str] = &["start", "listen", "say", "end"];
+
+/// The part of the agent's input we need.
+#[derive(Deserialize)]
+struct Input {
+    #[serde(default)]
+    session_id: String,
+    #[serde(default)]
+    tool_name: String,
+    /// Set when a subagent is calling.
+    #[serde(default)]
+    agent_id: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Decision {
+    #[serde(rename = "hookSpecificOutput")]
+    output: Specific,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Specific {
+    hook_event_name: &'static str,
+    permission_decision: &'static str,
+    permission_decision_reason: String,
+}
+
+type Line = BufReader<UnixStream>;
+
+/// Whether the call is one of our own tools, `mcp__doodle-with-me__say`.
+fn ours(tool: &str) -> bool {
+    tool.strip_prefix("mcp__")
+        .and_then(|rest| rest.rsplit_once("__"))
+        .is_some_and(|(server, tool)| server.contains("doodle") && OURS.contains(&tool))
+}
+
+/// Which of the apps is ours: its place in `apps`. Nobody hears another session's words, so when
+/// in doubt there is none.
+///
+/// The app and the hook are both started by the agent's own process. When a shell stands between
+/// the agent and the hook, the session id has to agree as well.
+fn pick(
+    apps: &[Greeting],
+    session: &str,
+    parent: u32,
+    grandparent: impl FnOnce() -> Option<u32>,
+) -> Option<usize> {
+    let ours = |app: &Greeting| app.session.as_deref() == Some(session);
+    let only = |of: &dyn Fn(&Greeting) -> bool| {
+        let mut found = apps.iter().enumerate().filter(|(_, app)| of(app));
+        let first = found.next()?;
+        found.next().is_none().then_some(first.0)
+    };
+    if apps.iter().any(|app| app.agent == parent) {
+        return only(&|app| app.agent == parent)
+            .or_else(|| only(&|app| app.agent == parent && ours(app)));
+    }
+    if !apps.iter().any(ours) {
+        return None;
+    }
+    let grandparent = grandparent()?;
+    only(&|app| app.agent == grandparent && ours(app))
+}
+
+fn parent_of(process: u32) -> Option<u32> {
+    let output = Command::new("/bin/ps")
+        .args(["-o", "ppid=", "-p"])
+        .arg(process.to_string())
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    String::from_utf8(output.stdout).ok()?.trim().parse().ok()
+}
+
+fn read_line<T: for<'a> Deserialize<'a>>(from: &mut Line) -> Option<T> {
+    let mut line = String::new();
+    from.take(MOST_LINE).read_line(&mut line).ok()?;
+    serde_json::from_str(&line).ok()
+}
+
+fn write_line(to: &mut UnixStream, value: &impl Serialize) -> Option<()> {
+    let mut json = serde_json::to_vec(value).ok()?;
+    json.push(b'\n');
+    to.write_all(&json).ok()
+}
+
+/// Every app with a call open.
+fn apps(folder: &Path) -> (Vec<Greeting>, Vec<Line>) {
+    let mut found = (Vec::new(), Vec::new());
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return found;
+    };
+    for path in entries.flatten().map(|entry| entry.path()).take(MOST_APPS) {
+        let Ok(stream) = UnixStream::connect(path) else {
+            continue;
+        };
+        if stream.set_read_timeout(Some(GREETING)).is_err() {
+            continue;
+        }
+        let mut line = BufReader::new(stream);
+        if let Some(greeting) = read_line(&mut line) {
+            found.0.push(greeting);
+            found.1.push(line);
+        }
+    }
+    found
+}
+
+/// What the agent is told in place of running its tool.
+fn reason(said: &str, heard_of_you: &str) -> Option<String> {
+    let said = serde_json::to_string(said).ok()?;
+    let heard = if heard_of_you.is_empty() {
+        String::new()
+    } else {
+        let heard = serde_json::to_string(heard_of_you).ok()?;
+        format!(" Of what you said last, they heard: {heard}.")
+    };
+    Some(format!(
+        "The person on the whiteboard call spoke while you were working, so this tool call was \
+         held back. The person said: {said}.{heard} Answer them with say first. Run the tool \
+         again afterwards if it still makes sense."
+    ))
+}
+
+/// What to print, and the line to acknowledge it on.
+fn ask(input: &[u8]) -> Option<(String, UnixStream)> {
+    let input: Input = serde_json::from_slice(input).ok()?;
+    // A subagent is not the one on the call.
+    if input.agent_id.is_some() || ours(&input.tool_name) {
+        return None;
+    }
+    let (greetings, mut lines) = apps(&folder());
+    if greetings.is_empty() {
+        return None;
+    }
+    let parent = std::os::unix::process::parent_id();
+    let at = pick(&greetings, &input.session_id, parent, || parent_of(parent))?;
+    let mut line = (at < lines.len()).then(|| lines.swap_remove(at))?;
+    write_line(line.get_mut(), &FromHook::Ask)?;
+    let answer: Answer = read_line(&mut line)?;
+    let decision = Decision {
+        output: Specific {
+            hook_event_name: "PreToolUse",
+            permission_decision: "deny",
+            permission_decision_reason: reason(&answer.said?, &answer.heard_of_you)?,
+        },
+    };
+    Some((serde_json::to_string(&decision).ok()?, line.into_inner()))
+}
+
+/// Runs the hook. It never fails: a fault of ours lets the tool run.
+pub(crate) fn run() {
+    let (found, answer) = mpsc::channel();
+    // A thread, so that nothing it waits for can hold the agent up past the limit.
+    std::thread::spawn(move || {
+        let mut input = Vec::new();
+        if std::io::stdin()
+            .lock()
+            .take(MOST_INPUT)
+            .read_to_end(&mut input)
+            .is_ok()
+            && let Some(decision) = ask(&input)
+        {
+            found.send(decision).ok();
+        }
+    });
+    let Ok((decision, mut line)) = answer.recv_timeout(LIMIT) else {
+        return;
+    };
+    let mut out = std::io::stdout().lock();
+    if writeln!(out, "{decision}")
+        .and_then(|()| out.flush())
+        .is_ok()
+    {
+        write_line(&mut line, &FromHook::Ack);
+    }
+}
+
+#[cfg(test)]
+mod tests;

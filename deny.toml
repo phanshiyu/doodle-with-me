@@ -27,7 +27,18 @@ multiple-versions = "deny"
 wildcards = "deny"
 # A path dependency inside the workspace names no version.
 allow-wildcard-paths = true
-skip = []
+# Older lines that only axum's WebSocket still asks for, next to the ones speech already uses.
+# Each goes when axum and tungstenite move on; `cargo deny` then says the entry is unused.
+skip = [
+  { crate = "digest@0.10", reason = "SHA-1 in tungstenite; speech hashes its models with 0.11" },
+  { crate = "block-buffer@0.10", reason = "under digest 0.10" },
+  { crate = "crypto-common@0.1", reason = "under digest 0.10" },
+  { crate = "cpufeatures@0.2", reason = "under sha1 0.10" },
+  { crate = "base64@0.22", reason = "axum; ort's download script is on 0.23" },
+  { crate = "getrandom@0.3", reason = "tungstenite's random numbers; the app uses it too" },
+  { crate = "r-efi@5", reason = "under getrandom 0.3, for a platform we don't build" },
+  { crate = "windows-sys@0.52", reason = "tokio's signal handling, on Windows only" },
+]
 deny = [
   { name = "openssl", reason = "rustls only" },
   { name = "openssl-sys", reason = "rustls only" },

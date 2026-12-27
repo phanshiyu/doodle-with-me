@@ -1,0 +1,5 @@
+# Cargo's build script: it only looks for the built board page, and is no part of the program the
+# contract describes.
+build.rs
+# Whole calls run against the built program from outside. They import none of its parts.
+tests/
