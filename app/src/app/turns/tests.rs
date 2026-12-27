@@ -197,6 +197,7 @@ fn talking_to_a_silent_agent_ducks_nothing() {
 fn a_nod_resumes_and_is_dropped() {
     for nod in [
         "mm-hm",
+        "M M.",
         "Yeah.",
         "Right, right.",
         "okay",

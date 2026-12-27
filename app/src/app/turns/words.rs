@@ -11,7 +11,7 @@ pub(crate) enum Words {
 
 /// Sounds that mean "I'm listening" and nothing more.
 const NODS: &[&str] = &[
-    "mm", "mmm", "hm", "hmm", "mhm", "mhmm", "mmhm", "mm-hm", "mm-hmm", "uh-huh", "uh", "um",
+    "m", "mm", "mmm", "hm", "hmm", "mhm", "mhmm", "mmhm", "mm-hm", "mm-hmm", "uh-huh", "uh", "um",
     "yeah", "yep", "yes", "right", "okay", "ok", "嗯",
 ];
 /// The same, when they come as two words.
