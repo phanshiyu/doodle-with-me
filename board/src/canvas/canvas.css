@@ -7,3 +7,48 @@
 [data-testid="toolbar-mermaid"] {
   display: none !important;
 }
+
+.agent-cursor {
+  --cursor: #4c8a0b;
+  --cursor-ink: #fff;
+  --cursor-edge: #fff;
+
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  /* Over the drawing, under Excalidraw's own panels. */
+  z-index: 3;
+  pointer-events: none;
+}
+
+:root[data-theme="dark"] .agent-cursor {
+  --cursor: #a9e34b;
+  --cursor-ink: #14210a;
+  --cursor-edge: #121212;
+}
+
+.agent-cursor[hidden] {
+  display: none;
+}
+
+.agent-cursor svg {
+  display: block;
+  fill: var(--cursor);
+  stroke: var(--cursor-edge);
+}
+
+.agent-cursor span {
+  display: inline-block;
+  margin-left: 10px;
+  padding: 1px 7px;
+  font: 600 13px/1.4 Assistant, system-ui, sans-serif;
+  color: var(--cursor-ink);
+  background: var(--cursor);
+  border: 1px solid var(--cursor-edge);
+  border-radius: 7px;
+}
+
+.agent-cursor.talking span {
+  outline: 2px solid var(--cursor);
+  outline-offset: 2px;
+}
