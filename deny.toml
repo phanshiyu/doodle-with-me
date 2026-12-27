@@ -1,0 +1,42 @@
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+# A licence is added only when a dependency needs it.
+allow = [
+  "Apache-2.0",
+  "MIT",
+  # unicode-ident, pulled in by the proc macros.
+  "Unicode-3.0",
+  # rustls-webpki and untrusted, used by the build script that fetches ONNX Runtime.
+  "ISC",
+  # subtle, under rustls in the same build script.
+  "BSD-3-Clause",
+  # webpki-root-certs, the roots that build script trusts.
+  "CDLA-Permissive-2.0",
+]
+unused-allowed-license = "deny"
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+# A path dependency inside the workspace names no version.
+allow-wildcard-paths = true
+skip = []
+deny = [
+  { name = "openssl", reason = "rustls only" },
+  { name = "openssl-sys", reason = "rustls only" },
+  { name = "native-tls", reason = "rustls only" },
+  # espeak-ng is GPL and runs as its own process.
+  { name = "espeak-rs", reason = "espeak-ng is never linked" },
+  { name = "espeak-rs-sys", reason = "espeak-ng is never linked" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

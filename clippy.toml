@@ -1,0 +1,11 @@
+disallowed-methods = [
+  # Settings come in as arguments, so what a run does can be read off its command line.
+  { path = "std::env::var", reason = "settings are command line arguments" },
+  { path = "std::env::var_os", reason = "settings are command line arguments" },
+  { path = "std::env::vars", reason = "settings are command line arguments" },
+  { path = "std::env::vars_os", reason = "settings are command line arguments" },
+  # Threads wait on channels, so cancelling is never stuck behind a timer.
+  { path = "std::thread::sleep", reason = "wait on a channel, so the wait can be ended" },
+  # Times are counted in microphone sound, not read from the wall clock.
+  { path = "std::time::SystemTime::now", reason = "times count microphone sound; durations use Instant" },
+]
