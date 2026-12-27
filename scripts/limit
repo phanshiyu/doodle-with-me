@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""limit SECONDS COMMAND...: kills the command and everything it started after SECONDS.
+
+A hung test would otherwise hold the machine's one build slot. The test runner prints the name of
+a test that runs long, so the output above the message says which it was.
+"""
+import os, signal, subprocess, sys
+
+seconds, command = float(sys.argv[1]), sys.argv[2:]
+child = subprocess.Popen(command, start_new_session=True)
+
+
+def stop(*_):
+    try:
+        os.killpg(child.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+signal.signal(signal.SIGTERM, lambda *_: (stop(), sys.exit(143)))
+try:
+    sys.exit(child.wait(seconds))
+except subprocess.TimeoutExpired:
+    stop()
+    print(f"limit: killed after {seconds:.0f} s: {' '.join(command)}", file=sys.stderr, flush=True)
+    sys.exit(124)
+except KeyboardInterrupt:
+    stop()
+    sys.exit(130)

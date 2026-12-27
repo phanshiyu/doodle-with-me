@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Drives a doodle-speech process as the app would, and times it.
+
+    scripts/speech-check --binary target/release/doodle-speech --models DIR [WAV]
+
+The WAV (16 kHz mono, 16 bit) is sent as a microphone in real time. Without one, macOS `say`
+makes a sentence in a temporary folder, which is removed afterwards.
+"""
+import argparse, array, json, os, socket, struct, subprocess, sys, tempfile, threading, time, wave
+
+RATE = 16_000
+CHUNK = 320  # 20 ms
+AUDIBLE = 330
+SHORT = "Sure."
+LONG = ("The queue sits between the two services, so a slow consumer never holds up the producer, "
+        "and when something fails we can replay it from where it stopped without losing any work.")
+
+
+class Speech:
+    def __init__(self, binary, models, folder, extra):
+        path = os.path.join(folder, "s")
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(path)
+        listener.listen(1)
+        listener.settimeout(20)
+        self.log = open(os.path.join(folder, "log"), "w+")
+        self.started = time.monotonic()
+        self.child = subprocess.Popen([binary, path, "--models", models, *extra], stderr=self.log)
+        self.socket, _ = listener.accept()
+        listener.close()
+        # A send or a read that waits this long is a hang.
+        self.socket.settimeout(120)
+        self.events, self.wake = [], threading.Condition()
+        self.peak_kb = 0
+        self.lock = threading.Lock()
+        threading.Thread(target=self._read, daemon=True).start()
+        threading.Thread(target=self._memory, daemon=True).start()
+
+    def _exactly(self, count):
+        data = b""
+        while len(data) < count:
+            part = self.socket.recv(count - len(data))
+            if not part:
+                raise EOFError
+            data += part
+        return data
+
+    def _read(self):
+        try:
+            while True:
+                kind, length = struct.unpack("<BI", self._exactly(5))
+                payload = self._exactly(length)
+                if kind == 0:
+                    event = json.loads(payload)
+                else:
+                    event = {"type": "sound", "sentence": struct.unpack("<Q", payload[:8])[0],
+                             "samples": (length - 8) // 2}
+                with self.wake:
+                    self.events.append((time.monotonic(), event))
+                    self.wake.notify_all()
+        except (EOFError, OSError):
+            with self.wake:
+                self.events.append((time.monotonic(), {"type": "closed"}))
+                self.wake.notify_all()
+
+    def _memory(self):
+        while self.child.poll() is None:
+            found = subprocess.run(["ps", "-o", "rss=", "-p", str(self.child.pid)],
+                                   capture_output=True, text=True).stdout.strip()
+            self.peak_kb = max(self.peak_kb, int(found or 0))
+            time.sleep(0.2)
+
+    def wait(self, wanted, since=0, seconds=60):
+        """The first event from index `since` that `wanted` accepts."""
+        deadline = time.monotonic() + seconds
+        with self.wake:
+            while True:
+                for index in range(since, len(self.events)):
+                    at, event = self.events[index]
+                    if event["type"] == "closed" or wanted(event):
+                        if event["type"] == "closed":
+                            sys.exit("doodle-speech closed the connection:\n" + self.tail())
+                        return index, at, event
+                if not self.wake.wait(max(0, deadline - time.monotonic())):
+                    sys.exit("nothing arrived in time:\n" + self.tail())
+
+    def send(self, kind, payload):
+        with self.lock:
+            self.socket.sendall(struct.pack("<BI", kind, len(payload)) + payload)
+
+    def ask(self, **message):
+        mark = len(self.events)
+        self.send(0, json.dumps(message).encode())
+        return mark, time.monotonic()
+
+    def tail(self):
+        self.log.seek(0)
+        return self.log.read()[-4000:]
+
+
+def of(kind, sentence=None):
+    return lambda e: e["type"] == kind and (sentence is None or e.get("sentence") == sentence)
+
+
+def made(folder):
+    spoken, wav = os.path.join(folder, "say.aiff"), os.path.join(folder, "say.wav")
+    subprocess.run(["say", "-o", spoken, "Put a queue between the API and the worker, please."], check=True)
+    subprocess.run(["afconvert", "-f", "WAVE", "-d", f"LEI16@{RATE}", "-c", "1", spoken, wav], check=True)
+    return wav
+
+
+def microphone(speech, path):
+    with wave.open(path) as recording:
+        if (recording.getframerate(), recording.getnchannels(), recording.getsampwidth()) != (RATE, 1, 2):
+            sys.exit("the WAV must be 16 kHz mono 16 bit")
+        samples = array.array("h", recording.readframes(recording.getnframes()))
+    loud = [i for i, s in enumerate(samples) if abs(s) > AUDIBLE]
+    lead = RATE  # a second of silence, so the onset is a real one
+    sound = array.array("h", [0] * lead) + samples + array.array("h", [0] * RATE * 2)
+    onset, end = (lead + loud[0]) / RATE, (lead + loud[-1]) / RATE
+    mark = len(speech.events)
+    start = time.monotonic()
+    for offset in range(0, len(sound), CHUNK):
+        # A chunk goes once its last sample would have been recorded.
+        due = start + (offset + CHUNK) / RATE
+        time.sleep(max(0, due - time.monotonic()))
+        speech.send(1, sound[offset:offset + CHUNK].tobytes())
+    time.sleep(1)
+    quiet_at = None
+    for at, event in speech.events[mark:]:
+        kind = event["type"]
+        if kind == "talking":
+            print(f"talking   at_ms={event['at_ms']}  {1000 * (at - start - onset):.0f} ms after the first sound "
+                  f"(sound starts at {1000 * onset:.0f})")
+        elif kind == "quiet":
+            quiet_at = at
+            print(f"quiet     at_ms={event['at_ms']}  {1000 * (at - start - end):.0f} ms after the last sound "
+                  f"(sound ends at {1000 * end:.0f})")
+        elif kind == "heard":
+            since = f"  {1000 * (at - quiet_at):.0f} ms after quiet" if event["settled"] and quiet_at else ""
+            print(f"heard     settled={event['settled']} sure={event['sure']} {event['text']!r}{since}")
+    speech.ask(type="taken", until_ms=int(1000 * len(sound) / RATE))
+
+
+def speaking(speech, sentence, text, label):
+    mark, asked = speech.ask(type="speak", sentence=sentence, text=text)
+    _, timed, voice = speech.wait(of("voice", sentence), mark)
+    _, first, _ = speech.wait(of("sound", sentence), mark)
+    _, done, _ = speech.wait(of("voice_done", sentence), mark)
+    samples = sum(e["samples"] for _, e in speech.events[mark:] if of("sound", sentence)(e))
+    print(f"speak     {label}: first sound {1000 * (first - asked):.0f} ms, all sent {1000 * (done - asked):.0f} ms, "
+          f"sound {1000 * samples / voice['rate']:.0f} ms, length_ms said {voice['length_ms']}, {len(voice['words'])} words")
+
+
+def cancelling(speech, sentence, during):
+    mark, _ = speech.ask(type="speak", sentence=sentence, text=LONG)
+    if during:
+        time.sleep(0.3)  # in the middle of the first run of the model
+    else:
+        speech.wait(of("sound", sentence), mark)
+    mark, asked = speech.ask(type="cancel", sentence=sentence)
+    index, at, _ = speech.wait(of("cancelled", sentence), mark)
+    after, sent = speech.ask(type="speak", sentence=sentence + 1, text=SHORT)
+    _, next_sound, _ = speech.wait(of("sound", sentence + 1), after)
+    speech.wait(of("voice_done", sentence + 1), after)
+    late = sum(1 for _, e in speech.events[index:] if e["type"] == "sound" and e["sentence"] == sentence)
+    where = "during synthesis" if during else "after the first sound"
+    print(f"cancel    {where}: cancelled after {1000 * (at - asked):.1f} ms, {late} sound frames after it, "
+          f"next short sentence's sound after {1000 * (next_sound - sent):.0f} ms")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    parser.add_argument("--binary", default="target/release/doodle-speech")
+    parser.add_argument("--models", required=True)
+    parser.add_argument("--voice")
+    parser.add_argument("wav", nargs="?")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="dsc-") as folder:
+        extra = ["--voice", args.voice] if args.voice else []
+        speech = Speech(args.binary, args.models, folder, extra)
+        try:
+            _, at, ready = speech.wait(of("ready"))
+            print(f"ready     after {1000 * (at - speech.started):.0f} ms: "
+                  f"{ready['ears']}, {ready['words']}, {ready['voice']}")
+            microphone(speech, args.wav or made(folder))
+            for round_, sentence in ((1, 1), (2, 3)):
+                speaking(speech, sentence, SHORT, f"short #{round_}")
+                speaking(speech, sentence + 1, LONG, f"long #{round_}")
+            cancelling(speech, 10, during=True)
+            cancelling(speech, 20, during=False)
+            print(f"memory    peak resident {speech.peak_kb / 1024:.0f} MB")
+        finally:
+            speech.socket.close()
+            try:
+                code = speech.child.wait(10)
+                print(f"exit      {code} after the app closed the connection")
+            except subprocess.TimeoutExpired:
+                speech.child.kill()
+                print("exit      it did not stop and was killed")
+
+
+if __name__ == "__main__":
+    main()

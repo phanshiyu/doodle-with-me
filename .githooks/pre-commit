@@ -1,0 +1,11 @@
+#!/bin/sh
+# Turned on with: git config core.hooksPath .githooks
+# Runs the speech gate when the commit touches the Rust side. board/ is not checked here yet.
+set -eu
+root=$(git rev-parse --show-toplevel)
+if git diff --cached --name-only | grep -q -E '^(speech/|Cargo\.(toml|lock)$|(rust-toolchain|rustfmt|clippy|deny)\.toml$|scripts/check\.sh$)'; then
+  if command -v heavy >/dev/null 2>&1; then
+    exec heavy "$root/scripts/check.sh"
+  fi
+  exec "$root/scripts/check.sh"
+fi

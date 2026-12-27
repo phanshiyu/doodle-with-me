@@ -1,0 +1,34 @@
+#!/bin/sh
+# The gate for the speech process. With DOODLE_MODELS set to a models folder it also runs the
+# tests that need the model files. Run it as `heavy scripts/check.sh` on a small computer.
+set -eu
+cd "$(dirname "$0")/.."
+
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+# Building has no limit; a test run that hangs is killed and names the test.
+cargo test --locked --workspace --no-run
+python3 -I scripts/limit 300 cargo test --locked --workspace
+if [ -n "${DOODLE_MODELS:-}" ]; then
+  cargo test --locked --workspace --release --no-run
+  python3 -I scripts/limit 300 cargo test --locked --workspace --release -- --ignored
+fi
+cargo deny --locked check
+driftwall lint speech --strict
+
+# clippy refuses an `allow` or `expect` without a reason; this also covers the compiler's lints.
+python3 -I - <<'PY'
+import pathlib, re, sys
+bad = []
+for path in pathlib.Path("speech").rglob("*.rs"):
+    text = path.read_text()
+    for match in re.finditer(r"#!?\[\s*(?:allow|expect|cfg_attr[^\]]*\b(?:allow|expect))\s*\(", text):
+        depth, end = 1, match.end()
+        while depth and end < len(text):
+            depth += {"(": 1, ")": -1}.get(text[end], 0)
+            end += 1
+        if not re.search(r'\breason\s*=\s*"[^"]+', text[match.end():end]):
+            bad.append(f"{path}:{text[:match.start()].count(chr(10)) + 1}")
+if bad:
+    sys.exit("lint suppressions without a reason: " + ", ".join(bad))
+PY
