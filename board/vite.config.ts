@@ -26,7 +26,11 @@ function noFontCdn(): Plugin {
 
 export default defineConfig({
   define: { "process.env.IS_PREACT": JSON.stringify("false") },
-  build: { target: "es2023", assetsInlineLimit: 0, chunkSizeWarningLimit: 2000 },
+  build: {
+    target: "es2023",
+    assetsInlineLimit: 0,
+    chunkSizeWarningLimit: 2000, // Excalidraw is one 1.3 MB chunk, and the page loads from this computer.
+  },
   plugins: [
     noFontCdn(),
     {
