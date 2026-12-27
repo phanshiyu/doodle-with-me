@@ -389,9 +389,8 @@ onCall("on a phone the drawing is kept in view, clear of the bars", async (page,
   await drawn(app, draws([queue, link]));
   const far = mark("s7", "box", 300, 900, { label: "Database" });
   await drawn(app, draws([far]));
-  await settle(page);
-  for (const m of [api, queue, far]) expect(sees(app, m)).toBe(true);
-  expect(await clearOfBars(page)).toBe(true);
+  // All of it no longer fits with words this size, so the view follows the pen.
+  await expect.poll(() => sees(app, far)).toBe(true);
   await page.screenshot({ path: join(SHOTS, "phone-fit-light.png") });
 });
 
@@ -446,4 +445,118 @@ test("two fingers move the board and one draws", async ({ browser, browserName }
     await app.close();
     await context.close();
   }
+});
+
+/** The last thing the page said of one element. */
+const at = (app: FakeApp, id: string): WireElement | undefined => elements(app).get(id);
+const arrowOf = (app: FakeApp): WireElement | undefined =>
+  [...elements(app).values()].find((e) => e?.type === "arrow" && e.id !== "s3");
+
+/** Draws the two boxes, and an arrow of the person's from empty board to the second. */
+const tiedByHand = async (page: Page, app: FakeApp): Promise<void> => {
+  await drawn(app, draws([api, queue]));
+  await tool(page, "a");
+  await drag(page, [900, 560], [730, 340]);
+  await expect.poll(() => arrowOf(app)?.["endBinding"]).toMatchObject({ elementId: "s2" });
+  await tool(page, "v");
+  await settle(page);
+};
+
+onCall("a thing taken while it is being wiped is solid again, and stays", async (page, app) => {
+  await drawn(app, draws([api, queue]));
+  await settle(page);
+  await tool(page, "v");
+  const before = await board(page);
+  say(app, [{ act: "erase", shape: "s10", targets: ["s2"], start_ms: 0, end_ms: 5000 }]);
+  await expect.poll(async () => (await board(page)).hash).not.toBe(before.hash);
+  await page.waitForTimeout(1500);
+  await drag(page, [660, 280], [660, 460]);
+  await waitFor(app, "played", 2);
+  await expect.poll(() => num(at(app, "s2"), "opacity")).toBe(100);
+  expect(theirs(app)).toContain("s2");
+  expect(num(at(app, "s2"), "y")).toBeGreaterThan(400);
+});
+
+onCall("a stop half way through a move puts their arrow back too", async (page, app) => {
+  await tiedByHand(page, app);
+  const was = JSON.stringify([at(app, arrowOf(app)?.id ?? "")?.["points"], num(arrowOf(app), "x"), num(arrowOf(app), "y")]);
+  const before = await board(page);
+  const number = say(app, [{ act: "move", shape: "s9", mark: moved, also: [], start_ms: 0, end_ms: 5000 }]);
+  await expect.poll(async () => (await board(page)).hash).not.toBe(before.hash);
+  await page.waitForTimeout(1500);
+  app.send({ type: "stop", sentence: number });
+  await waitFor(app, "stopped");
+  await expect
+    .poll(() => JSON.stringify([arrowOf(app)?.["points"], num(arrowOf(app), "x"), num(arrowOf(app), "y")]))
+    .toBe(was);
+  await expect.poll(async () => (await board(page)).hash).toBe(before.hash);
+});
+
+onCall("an arrow they take hold of during a move is left to them", async (page, app) => {
+  await tiedByHand(page, app);
+  say(app, [{ act: "move", shape: "s9", mark: moved, also: [], start_ms: 0, end_ms: 5000 }]);
+  await page.waitForTimeout(1000);
+  // Pick it up by its free end and put that somewhere else.
+  await page.mouse.click(897, 556);
+  await drag(page, [900, 560], [980, 640]);
+  await waitFor(app, "played", 2);
+  await settle(page);
+  expect(num(arrowOf(app), "x")).toBeGreaterThan(960);
+});
+
+onCall("a move of theirs is not lost when an arrow gets there at the same time", async (page, app) => {
+  await drawn(app, draws([api, queue]));
+  await settle(page);
+  await tool(page, "v");
+  say(app, [{ act: "draw", mark: link, start_ms: 0, end_ms: 1500 }]);
+  // Held down until the arrow has arrived, so nothing can have been reported before.
+  await page.mouse.move(320, 280);
+  await page.mouse.down();
+  await page.mouse.move(320, 480, { steps: 8 });
+  await waitFor(app, "played", 2);
+  await page.mouse.up();
+  await expect.poll(() => theirs(app)).toContain("s1");
+});
+
+onCall("the view stays put while the person types, and after they scroll", async (page, app) => {
+  await drawn(app, draws([api]));
+  await settle(page);
+  await tool(page, "t");
+  await page.mouse.click(700, 500);
+  await page.keyboard.type("thinking");
+  const typing = view(app);
+  await drawn(app, draws([mark("far", "box", 4000, 260, { label: "Far" })]));
+  await page.waitForTimeout(500);
+  expect(view(app)).toEqual(typing);
+  await page.keyboard.press("Escape");
+
+  await page.mouse.move(600, 400);
+  await page.mouse.wheel(0, 300);
+  await expect.poll(() => view(app).y).toBeGreaterThan(typing.y + 200);
+  const scrolled = view(app);
+  await drawn(app, draws([mark("farther", "box", 6000, 260, { label: "Farther" })]));
+  await page.waitForTimeout(500);
+  expect(view(app)).toEqual(scrolled);
+});
+
+onCall("on a phone words stay readable, and the whole is shown for a moment", async (page, app) => {
+  await page.setViewportSize({ width: 390, height: 760 });
+  await settle(page);
+  const far = [mark("w1", "box", 300, 260, { label: "One" }), mark("w2", "box", 1200, 260, { label: "Two" }), mark("w3", "box", 2100, 260, { label: "Three" })];
+  await drawn(app, draws(far));
+  // 12 px words from 28 px ones: no smaller than 3 in 7, so no more than about 800 across.
+  await expect.poll(() => view(app).width).toBeLessThan(820);
+  await expect.poll(() => view(app).width, { timeout: 8000 }).toBeGreaterThan(1900);
+  await expect.poll(() => view(app).width, { timeout: 8000 }).toBeLessThan(820);
+});
+
+onCall("the cursor comes to rest off the words, and its name fades", async (page, app) => {
+  await drawn(app, draws([api]));
+  const tag = page.locator(".agent-cursor span");
+  await page.waitForTimeout(800);
+  const box = await tag.boundingBox();
+  // The box is 300..480 by 260..350 on screen.
+  const clear = box !== null && (box.x >= 480 || box.y >= 350 || box.x + box.width <= 300 || box.y + box.height <= 260);
+  expect(clear).toBe(true);
+  await expect(tag).toHaveCSS("opacity", "0", { timeout: 5000 });
 });

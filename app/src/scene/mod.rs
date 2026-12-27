@@ -36,6 +36,8 @@ const MOST_ITEMS: usize = 500;
 const MOST_IMAGES: usize = 16 << 20;
 /// The most requests that could not be drawn are remembered.
 const MOST_MISSED: usize = 16;
+/// The most things a stop took back that are remembered until the agent is told.
+const MOST_TAKEN_BACK: usize = 16;
 
 /// Something of the agent's and the sentence that made it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,8 +62,9 @@ pub(crate) enum Act {
 #[derive(Debug, Clone)]
 enum Undo {
     Draw(String),
-    Change(Vec<Item>),
-    Erase(Vec<(usize, Item)>),
+    /// The things as they were, and who each was inside.
+    Change(Vec<(Item, Option<String>)>),
+    Erase,
 }
 
 #[derive(Debug, Clone)]
@@ -78,6 +81,13 @@ pub(crate) struct Scene {
     /// In the order the agent made them.
     items: Vec<Item>,
     pending: Vec<Pending>,
+    /// What each thing of the agent's is inside, as it was put there.
+    parents: BTreeMap<String, String>,
+    /// The things the pen has still to wipe away, each with the stroke that does it. They stay
+    /// among the things until it has.
+    erasing: BTreeMap<String, String>,
+    /// What a stop took back that the agent hasn't been told of.
+    taken_back: Vec<String>,
     /// The person's shapes, and the agent's that the person has changed.
     elements: BTreeMap<String, Element>,
     /// The room `elements` take.
@@ -175,12 +185,44 @@ impl Scene {
         self.items.iter().find(|item| item.mark.shape == shape)
     }
 
+    /// Whether the board holds as many things of the agent's as it may.
+    pub(crate) const fn full(&self) -> bool {
+        self.items.len() >= MOST_ITEMS
+    }
+
+    /// Notes what a thing has been put inside.
+    pub(crate) fn put_inside(&mut self, shape: &str, container: Option<&str>) {
+        match container {
+            Some(container) if !self.around(container).iter().any(|up| up == shape) => {
+                self.parents.insert(shape.to_owned(), container.to_owned());
+            }
+            _ => {
+                self.parents.remove(shape);
+            }
+        }
+    }
+
+    /// Whether the pen is still to wipe this away.
+    pub(crate) fn erasing(&self, shape: &str) -> bool {
+        self.erasing.contains_key(shape)
+    }
+
+    /// What holds a thing, then what holds that, and so on out. The thing itself is not in it.
+    pub(crate) fn around(&self, shape: &str) -> Vec<String> {
+        let mut found: Vec<String> = Vec::new();
+        let mut at = shape;
+        while let Some(parent) = self.parents.get(at) {
+            if parent == shape || found.contains(parent) {
+                break;
+            }
+            found.push(parent.clone());
+            at = parent;
+        }
+        found
+    }
+
     /// Puts a new thing of the agent's on the board; the pen has yet to draw it.
     pub(crate) fn draw(&mut self, item: Item) {
-        if self.items.len() >= MOST_ITEMS {
-            let old = self.items.remove(0);
-            self.seen.remove(&old.mark.shape);
-        }
         // Drawing something of that name settles that it was missing.
         self.missed.retain(|(name, _)| *name != item.name);
         self.pending.push(Pending {
@@ -196,8 +238,9 @@ impl Scene {
     pub(crate) fn change(&mut self, id: String, sentence: u64, mark: Mark, also: Vec<Mark>) {
         let mut before = Vec::new();
         for new in std::iter::once(&mark).chain(&also) {
+            let parent = self.parents.get(&new.shape).cloned();
             if let Some(item) = self.items.iter_mut().find(|i| i.mark.shape == new.shape) {
-                before.push(item.clone());
+                before.push((item.clone(), parent));
                 item.mark = new.clone();
             }
         }
@@ -210,19 +253,14 @@ impl Scene {
     }
 
     pub(crate) fn erase(&mut self, id: String, sentence: u64, targets: Vec<String>) {
-        let mut gone = Vec::new();
-        for (at, item) in self.items.iter().enumerate() {
-            if targets.contains(&item.mark.shape) {
-                gone.push((at, item.clone()));
-            }
+        for target in &targets {
+            self.erasing.insert(target.clone(), id.clone());
         }
-        self.items
-            .retain(|item| !targets.contains(&item.mark.shape));
         self.pending.push(Pending {
             id,
             sentence,
             act: Act::Erase { targets },
-            undo: Undo::Erase(gone),
+            undo: Undo::Erase,
         });
     }
 
@@ -297,18 +335,14 @@ impl Scene {
     pub(crate) fn person(&mut self, changed: Vec<Element>, removed: &[String]) {
         // The last pictures show the board before this.
         self.pictures.clear();
-        for element in &changed {
-            let unit = unit_of(element).to_owned();
-            self.news_about(&unit);
-        }
-        for id in removed {
-            let unit = self
-                .elements
+        let mut units: Vec<String> = changed.iter().map(|e| unit_of(e).to_owned()).collect();
+        units.extend(removed.iter().map(|id| {
+            self.elements
                 .get(id)
                 .or_else(|| self.seen.get(id))
-                .map_or_else(|| id.clone(), |element| unit_of(element).to_owned());
-            self.news_about(&unit);
-        }
+                .map_or_else(|| id.clone(), |element| unit_of(element).to_owned())
+        }));
+        self.news_about(&units);
         for element in changed {
             let unit = unit_of(&element).to_owned();
             self.take_over(&unit);
@@ -371,6 +405,13 @@ impl Scene {
         let item = self.items.remove(at);
         self.names.insert(item.mark.shape.clone(), item.name);
         self.pending.retain(|pending| pending.id != shape);
+        // What they have taken hold of is no longer the pen's to wipe.
+        self.erasing.remove(shape);
+        for pending in &mut self.pending {
+            if let Act::Erase { targets } = &mut pending.act {
+                targets.retain(|target| target != shape);
+            }
+        }
         let members: Vec<String> = self
             .seen
             .values()
@@ -392,10 +433,13 @@ impl Scene {
 
     /// Keeps the person's shape, unless the board is already as large as it may be.
     fn keep(&mut self, element: Element) {
-        let new = !self.elements.contains_key(&element.id);
-        self.forget(&element.id);
-        let weight = self.weight.saturating_add(element.weight());
-        if weight > MOST_WEIGHT || (new && self.elements.len() >= MOST_ELEMENTS) {
+        let old = self.elements.get(&element.id).map(Element::weight);
+        let weight = self
+            .weight
+            .saturating_sub(old.unwrap_or(0))
+            .saturating_add(element.weight());
+        // Better the shape as it was than none at all.
+        if weight > MOST_WEIGHT || (old.is_none() && self.elements.len() >= MOST_ELEMENTS) {
             return;
         }
         self.weight = weight;
@@ -411,28 +455,68 @@ impl Scene {
 
     /// The pen finished these.
     pub(crate) fn finish(&mut self, shapes: &[String]) -> bool {
+        self.done(|pending| shapes.contains(&pending.id))
+    }
+
+    /// The pen finishes whatever these sentences draw, as the tests' stand-in page does.
+    #[cfg(test)]
+    pub(crate) fn finish_sentences(&mut self, which: impl Fn(u64) -> bool) {
+        self.done(|pending| which(pending.sentence));
+    }
+
+    fn done(&mut self, which: impl Fn(&Pending) -> bool) -> bool {
         let before = self.pending.len();
-        self.pending.retain(|pending| !shapes.contains(&pending.id));
+        let (done, waiting): (Vec<Pending>, Vec<Pending>) = std::mem::take(&mut self.pending)
+            .into_iter()
+            .partition(which);
+        self.pending = waiting;
+        for pending in done {
+            if let Act::Erase { targets } = pending.act {
+                self.items
+                    .retain(|item| !targets.contains(&item.mark.shape));
+                for target in &targets {
+                    self.erasing.remove(target);
+                    self.parents.remove(target);
+                }
+            }
+        }
         before != self.pending.len()
     }
 
-    /// The pen finishes whatever these sentences draw.
-    pub(crate) fn finish_sentences(&mut self, which: impl Fn(u64) -> bool) {
-        self.pending.retain(|pending| !which(pending.sentence));
+    /// What a stop took back since the agent was last told.
+    pub(crate) fn taken_back(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.taken_back)
+    }
+
+    /// It was never told after all.
+    pub(crate) fn still_taken_back(&mut self, held: Vec<String>) {
+        let newer = std::mem::replace(&mut self.taken_back, held);
+        for name in newer {
+            self.take_back(name);
+        }
+    }
+
+    fn take_back(&mut self, what: String) {
+        if !self.taken_back.contains(&what) {
+            if self.taken_back.len() >= MOST_TAKEN_BACK {
+                self.taken_back.remove(0);
+            }
+            self.taken_back.push(what);
+        }
+    }
+
+    /// The name of one of the agent's things, quoted as board text.
+    fn name_of(&self, shape: &str) -> Option<String> {
+        self.item(shape)
+            .map(|item| format!("\"{}\"", item.name.replace('"', "'")))
     }
 
     /// Takes back what these sentences had not finished: a half-drawn thing goes, a half-done move
     /// goes back, and what was being erased stays. Says whether there was anything.
     pub(crate) fn drop_unfinished(&mut self, which: impl Fn(u64) -> bool) -> bool {
-        let mut dropped = Vec::new();
-        let mut kept = Vec::new();
-        for pending in std::mem::take(&mut self.pending) {
-            if which(pending.sentence) {
-                dropped.push(pending);
-            } else {
-                kept.push(pending);
-            }
-        }
+        let (dropped, kept): (Vec<Pending>, Vec<Pending>) = std::mem::take(&mut self.pending)
+            .into_iter()
+            .partition(|pending| which(pending.sentence));
         self.pending = kept;
         let any = !dropped.is_empty();
         // The newest first, so that each goes back to what it was before.
@@ -440,25 +524,45 @@ impl Scene {
             match pending.undo {
                 Undo::Draw(shape) => {
                     if let Some(at) = self.items.iter().position(|i| i.mark.shape == shape) {
-                        let item = self.items.remove(at);
-                        self.miss(&item.name, "it was stopped before it was drawn");
+                        let name = self.name_of(&shape);
+                        self.items.remove(at);
+                        self.parents.remove(&shape);
+                        if let Some(name) = name {
+                            self.take_back(name);
+                        }
                     }
                     self.seen.retain(|_, element| unit_of(element) != shape);
                 }
                 Undo::Change(before) => {
-                    for old in before {
-                        if let Some(item) = self
-                            .items
-                            .iter_mut()
-                            .find(|i| i.mark.shape == old.mark.shape)
-                        {
+                    if let Some(name) = before
+                        .first()
+                        .and_then(|(i, _)| self.name_of(&i.mark.shape))
+                    {
+                        self.take_back(format!("the move of {name}"));
+                    }
+                    for (old, parent) in before {
+                        let shape = old.mark.shape.clone();
+                        if let Some(item) = self.items.iter_mut().find(|i| i.mark.shape == shape) {
                             *item = old;
+                            match parent {
+                                Some(parent) => self.parents.insert(shape, parent),
+                                None => self.parents.remove(&shape),
+                            };
                         }
                     }
                 }
-                Undo::Erase(gone) => {
-                    for (at, item) in gone {
-                        self.items.insert(at.min(self.items.len()), item);
+                Undo::Erase => {
+                    let spared: Vec<String> = self
+                        .erasing
+                        .iter()
+                        .filter(|(_, stroke)| **stroke == pending.id)
+                        .map(|(shape, _)| shape.clone())
+                        .collect();
+                    if let Some(name) = spared.first().and_then(|shape| self.name_of(shape)) {
+                        self.take_back(format!("erasing {name}"));
+                    }
+                    for shape in spared {
+                        self.erasing.remove(&shape);
                     }
                 }
             }
@@ -488,6 +592,11 @@ impl Scene {
             })
             .map(|item| item.mark.shape.clone())
             .collect();
+        for shape in &lost {
+            if let Some(name) = self.name_of(shape) {
+                self.take_back(name);
+            }
+        }
         self.items.retain(|item| !lost.contains(&item.mark.shape));
         self.pending.retain(|pending| !lost.contains(&pending.id));
     }

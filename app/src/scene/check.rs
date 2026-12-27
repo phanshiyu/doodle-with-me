@@ -83,10 +83,11 @@ fn overlaps(found: &mut Found<'_>) {
             if !(a.mine || b.mine) || a.rect.grown(-SLACK).shared(b.rect.grown(-SLACK)) <= 0.0 {
                 continue;
             }
+            // Inside one of the agent's only what it put there; round anything, a frame of theirs.
             let meant = |outer: &Thing, inner: &Thing| {
                 outer.rect.contains(inner.rect)
                     && if outer.mine {
-                        outer.titled
+                        inner.inside.contains(&outer.id)
                     } else {
                         outer.hollow
                     }
@@ -191,10 +192,11 @@ fn arrows(found: &mut Found<'_>) {
             found.add("loose_end", Severity::High, &[arrow], what, again.clone());
         }
         for thing in things.iter().filter(|t| t.kind.solid()) {
-            let an_end = ends
-                .iter()
-                .flatten()
-                .any(|end| end.id == thing.id || thing.rect.contains(end.rect));
+            let an_end = ends.iter().flatten().any(|end| {
+                end.id == thing.id
+                    || end.inside.contains(&thing.id)
+                    || (!thing.mine && thing.rect.contains(end.rect))
+            });
             if !an_end && thing.rect.grown(-SLACK * 2.0).crossed(&arrow.path) {
                 let what = format!("{} runs through {}", called(arrow), called(thing));
                 let fix = if thing.mine {

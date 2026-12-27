@@ -281,12 +281,14 @@ const MOST_CHANGED: usize = 5_000;
 const MOST_ID: usize = 128;
 /// The most shapes one sentence can have finished.
 const MOST_FINISHED: usize = 64;
-/// The longest picture, in base64 characters.
-pub(crate) const MOST_PICTURE: usize = 2 << 20;
+/// The most one message from the page may hold. The other limits follow from it.
+pub(crate) const MOST_MESSAGE: usize = 4 << 20;
+/// The most the pictures of one answer may take together, in base64 characters.
+pub(crate) const MOST_PICTURES: usize = MOST_MESSAGE / 2;
 /// The most pictures one answer may carry.
 const MOST_PARTS: usize = 3;
 /// The longest pasted image, as a data URL.
-pub(crate) const MOST_IMAGE: usize = 3 << 20;
+pub(crate) const MOST_IMAGE: usize = MOST_MESSAGE / 4 * 3;
 
 impl FromPage {
     /// Whether the sizes are ones a real page would send.
@@ -303,7 +305,8 @@ impl FromPage {
                     && removed.iter().all(id)
             }
             Self::Picture { pngs, .. } => {
-                pngs.len() <= MOST_PARTS && pngs.iter().all(|png| png.len() <= MOST_PICTURE)
+                let together: usize = pngs.iter().map(String::len).sum();
+                pngs.len() <= MOST_PARTS && together <= MOST_PICTURES
             }
             Self::Image { id: file, data } => {
                 id(file) && data.len() <= MOST_IMAGE && data.starts_with("data:image/")
@@ -314,5 +317,23 @@ impl FromPage {
             | Self::Played { .. }
             | Self::View { .. } => true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whatever passes has to fit in one message, or the socket is closed on the page.
+    #[test]
+    fn the_largest_answers_fit_in_one_message() {
+        let answer = |each: usize| FromPage::Picture {
+            id: 1,
+            pngs: vec!["x".repeat(each); 3],
+        };
+        assert!(answer(MOST_PICTURES / 3).is_sane());
+        assert!(!answer(MOST_PICTURES / 3 + 100).is_sane());
+        assert!(MOST_PICTURES.saturating_add(1_024) < MOST_MESSAGE);
+        assert!(MOST_IMAGE.saturating_add(1_024) < MOST_MESSAGE);
     }
 }

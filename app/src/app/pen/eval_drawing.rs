@@ -256,6 +256,9 @@ fn want(ask: Ask) -> Want {
     }
 }
 
+/// For each case in turn: the longest drawing past the words, and the size of a `look`.
+const FLOORS: [(u64, usize); 4] = [(750, 165), (1_650, 85), (715, 81), (330, 37)];
+
 struct Score {
     name: &'static str,
     held_out: bool,
@@ -264,7 +267,6 @@ struct Score {
     of: usize,
     /// How far things that were already there went when something was added, in pixels.
     moved: f64,
-    most_in_a_sentence: usize,
     silence_ms: u64,
     millis: f64,
     tokens: usize,
@@ -283,7 +285,7 @@ fn run(case: &Case) -> Score {
     let began = Instant::now();
     let mut scene = Scene::default();
     let mut shapes = 0_u32;
-    let (mut moved, mut most, mut silence) = (0.0_f64, 0_usize, 0_u64);
+    let (mut moved, mut silence) = (0.0_f64, 0_u64);
     for (sentence, (text, asks)) in (1_u64..).zip(case.sentences) {
         let wants: Vec<Want> = asks.iter().copied().map(want).collect();
         let before = places(&scene);
@@ -313,11 +315,6 @@ fn run(case: &Case) -> Score {
             .max()
             .unwrap_or(0);
         silence = silence.max(last.saturating_sub(spoken));
-        most = most.max(
-            asks.iter()
-                .filter(|a| matches!(a, B(..) | Arrow(..)))
-                .count(),
-        );
         fake_page::draw(&mut scene);
         // A move the agent asked for is not a shift it did not expect.
         if !asks.iter().any(|a| matches!(a, Move(..))) {
@@ -348,7 +345,6 @@ fn run(case: &Case) -> Score {
         joined,
         of: case.joined.len(),
         moved,
-        most_in_a_sentence: most,
         silence_ms: silence,
         millis: began.elapsed().as_secs_f64() * 1_000.0,
         // About four characters to a token.
@@ -360,17 +356,16 @@ fn run(case: &Case) -> Score {
 fn eval_drawing() {
     let scores: Vec<Score> = CASES.iter().map(run).collect();
     let mut out = std::io::stdout();
-    let mut lines = vec!["case                     half      faults  joined  moved_px  most/sentence  silence_ms  time_ms  look_tokens".to_owned()];
+    let mut lines = vec!["case                     half      faults  joined  moved_px  silence_ms  time_ms  look_tokens".to_owned()];
     for s in &scores {
         lines.push(format!(
-            "{:<24} {:<9} {:>6}  {:>2}/{:<3}  {:>8.0}  {:>13}  {:>10}  {:>7.1}  {:>11}",
+            "{:<24} {:<9} {:>6}  {:>2}/{:<3}  {:>8.0}  {:>10}  {:>7.1}  {:>11}",
             s.name,
             if s.held_out { "held out" } else { "practice" },
             s.faults,
             s.joined,
             s.of,
             s.moved,
-            s.most_in_a_sentence,
             s.silence_ms,
             s.millis,
             s.tokens
@@ -381,14 +376,16 @@ fn eval_drawing() {
     let names: Vec<&str> = worst.iter().take(2).map(|s| s.name).collect();
     lines.push(format!("worst: {}", names.join(", ")));
     assert!(writeln!(out, "\n{}", lines.join("\n")).is_ok());
-    // The floor: a change that does worse than this does not go in.
-    assert!(
-        scores.iter().all(|s| s.joined == s.of),
-        "an arrow joins the wrong things"
-    );
-    assert!(
-        scores.iter().map(|s| s.faults).sum::<usize>() <= 4,
-        "more faults than before"
-    );
-    assert!(scores.iter().all(|s| s.most_in_a_sentence <= 3));
+    // The floor, which is what the scores doc reports: a change that does worse does not go in.
+    for (s, (silence_ms, tokens)) in scores.iter().zip(FLOORS) {
+        assert_eq!((s.faults, s.joined), (0, s.of), "{}", s.name);
+        assert!(s.moved < 0.5, "{}: moved {}", s.name, s.moved);
+        assert!(
+            s.silence_ms <= silence_ms,
+            "{}: {} ms of silence",
+            s.name,
+            s.silence_ms
+        );
+        assert!(s.tokens <= tokens, "{}: {} tokens", s.name, s.tokens);
+    }
 }

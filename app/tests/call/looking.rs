@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::mcp::{Mcp, Scratch, pause};
 use crate::page::Page;
-use crate::scenes::{QUEUE, STOP_THAT, app, call};
+use crate::scenes::{NOD, NOT_THERE, QUEUE, STOP_THAT, app, call, hook, number};
 
 /// A PNG's first bytes, in base64: the signature and a header saying 8 by 8.
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAI";
@@ -109,7 +109,6 @@ pub(crate) fn the_board_is_seen() -> Option<()> {
     assert_eq!(mcp.result(drawn), json!({ "queued": true }));
     let say = page.message("say");
     let looked = mcp.tool("look", &json!({}));
-    pause(300);
     draw(&page, &say);
     let seen = mcp.result(looked);
     assert_eq!(seen.get("clean"), Some(&json!(true)), "{seen}");
@@ -187,7 +186,12 @@ pub(crate) fn the_board_is_seen() -> Option<()> {
         "id": "img", "type": "image", "version": 1, "fileId": "f1",
         "x": 900, "y": 600, "width": 100, "height": 80,
     }] }));
-    pause(200);
+    // Wait until the app has both: the file is written once the image is kept, and a picture of
+    // the board is asked for after what was sent before it.
+    let asked = mcp.tool("look", &json!({ "picture": true }));
+    let id = page.message("look").get("id").cloned().unwrap_or_default();
+    page.send(&json!({ "type": "picture", "id": id, "pngs": [] }));
+    mcp.response(asked);
     let mut reloaded = Page::socket(&host, &cookie)?;
     assert_eq!(reloaded.message("image").get("id"), Some(&json!("f1")));
     let board = reloaded.message("board").to_string();
@@ -218,7 +222,6 @@ fn seen_without_words(mcp: &mut Mcp, page: &mut Page) {
     // Words can't describe it, so the app asks for a picture at once, before any words.
     let id = page.message("look").get("id").cloned().unwrap_or_default();
     page.send(&json!({ "type": "picture", "id": id, "pngs": [OTHER] }));
-    pause(100);
     let listen = mcp.tool("listen", &json!({}));
     page.say(QUEUE, 600);
     let response = mcp.response(listen);
@@ -246,15 +249,11 @@ fn seen_without_words(mcp: &mut Mcp, page: &mut Page) {
     let cut = mcp.result(looked);
     assert_eq!(cut.get("cut_in"), Some(&json!(true)), "{cut}");
     assert_eq!(cut.get("said"), Some(&json!("Stop that.")), "{cut}");
-    // The box it had not drawn is gone, and said so.
+    // The box it had not drawn is gone, said once, and `look` does not ask for it again.
+    assert_eq!(cut.get("not_drawn"), Some(&json!(["\"Store\""])), "{cut}");
     let looked = mcp.tool("look", &json!({}));
     let seen = mcp.result(looked);
-    assert!(
-        problems(&seen)
-            .iter()
-            .any(|p| p.contains("\"Store\" is not there")),
-        "{seen}"
-    );
+    assert!(!seen.to_string().contains("Store"), "{seen}");
 }
 
 /// The agent's memory is compacted: the hook tells the app, and the next thing handed over
@@ -270,7 +269,7 @@ fn after_forgetting(mcp: &mut Mcp, scratch: &Scratch, page: &Page) {
         "",
         "nothing is printed"
     );
-    pause(200);
+    // The words that follow take far longer to be finished than the hook\'s word takes to arrive.
     let listen = mcp.tool("listen", &json!({}));
     page.say(QUEUE, 600);
     let heard = mcp.result(listen);
@@ -283,4 +282,94 @@ fn after_forgetting(mcp: &mut Mcp, scratch: &Scratch, page: &Page) {
     page.say(QUEUE, 600);
     let heard = mcp.result(listen);
     assert_eq!(heard.get("board_now"), None, "only once: {heard}");
+}
+
+/// Says a sentence that draws a box, and gets the page as far as hearing its first sound.
+fn drawing(mcp: &mut Mcp, page: &mut Page, label: &str) {
+    let said = mcp.tool(
+        "say",
+        &json!({ "text": "And this one goes right about here now.",
+                 "draw": [{ "kind": "box", "label": label }] }),
+    );
+    assert_eq!(mcp.result(said), json!({ "queued": true }));
+    let sentence = number(&page.message("say"), "sentence");
+    page.send(
+        &json!({ "type": "progress", "sentence": sentence, "played_ms": 100, "finished": [] }),
+    );
+}
+
+/// The person says something that stops the agent, and the page drops what was unfinished.
+fn stop(page: &mut Page, phrase: usize) {
+    page.say(phrase, 600);
+    let sentence = number(&page.message("stop"), "sentence");
+    page.send(
+        &json!({ "type": "stopped", "sentence": sentence, "played_ms": 200, "finished": [] }),
+    );
+}
+
+pub(crate) fn what_a_stop_takes_back() -> Option<()> {
+    let scratch = Scratch::new("stop");
+    let mut mcp = Mcp::start(scratch.app(&app(), "a"))?;
+    mcp.hello();
+    let (mut page, _, _) = call(&mut mcp, &scratch, 0)?;
+
+    // A nod ducks and resumes; the pen has still not finished, so a later stop takes the box.
+    drawing(&mut mcp, &mut page, "Queue");
+    page.say(NOD, 500);
+    page.message("resume");
+    stop(&mut page, NOT_THERE);
+    let listen = mcp.tool("listen", &json!({}));
+    let heard = mcp.result(listen);
+    assert_eq!(
+        heard.get("not_drawn"),
+        Some(&json!(["\"Queue\""])),
+        "{heard}"
+    );
+    let looked = mcp.tool("look", &json!({}));
+    let seen = mcp.result(looked);
+    assert_eq!(seen.get("things"), Some(&json!([])), "{seen}");
+
+    // Words that stopped it and reached it through the hook leave `look` nothing to wait for.
+    drawing(&mut mcp, &mut page, "Store");
+    stop(&mut page, STOP_THAT);
+    let printed = (0..100)
+        .map(|_| {
+            pause(100);
+            hook(&scratch, "a")
+        })
+        .find(|printed| !printed.is_empty())
+        .unwrap_or_default();
+    assert!(printed.contains("Store"), "{printed}");
+    let looked = mcp.tool("look", &json!({}));
+    let seen = mcp.result(looked);
+    assert!(
+        seen.get("things").is_some() && seen.get("cut_in").is_none(),
+        "{seen}"
+    );
+
+    // A `listen` the agent gave up on gives back its picture along with its words.
+    scribble(&mut page);
+    let listen = mcp.tool("listen", &json!({}));
+    page.say(QUEUE, 600);
+    assert_eq!(picture(&mcp.response(listen)), Some(OTHER));
+    mcp.write(&format!(
+        r#"{{"jsonrpc":"2.0","method":"notifications/cancelled","params":{{"requestId":{listen}}}}}"#
+    ));
+    let listen = mcp.tool("listen", &json!({}));
+    let response = mcp.response(listen);
+    assert_eq!(picture(&response), Some(OTHER), "{response}");
+    mcp.finish();
+    Some(())
+}
+
+/// Something no words will do for, and the picture the app asks for at once.
+fn scribble(page: &mut Page) {
+    let points: Vec<Value> = (0..40)
+        .map(|i: i32| json!([i.saturating_mul(3), if i % 2 == 0 { 0 } else { 30 }]))
+        .collect();
+    page.send(&json!({ "type": "shapes", "removed": [], "changed": [{
+        "id": "pen", "type": "freedraw", "version": 1, "x": 900, "y": 200, "points": points,
+    }] }));
+    let id = page.message("look").get("id").cloned().unwrap_or_default();
+    page.send(&json!({ "type": "picture", "id": id, "pngs": [OTHER] }));
 }

@@ -1,10 +1,9 @@
 // Pasted images: their files go to the app, which hands them back after a reload.
 import type { BinaryFileData, DataURL, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { Link } from "../link/link";
+import { MOST_IMAGE } from "../protocol";
 import type { Element } from "./elements";
 
-/** The longest data URL the app takes. */
-const MOST = 3 * 1024 * 1024;
 const TYPES = ["image/png", "image/jpeg", "image/svg+xml", "image/gif", "image/webp", "image/avif"] as const;
 type FileId = BinaryFileData["id"];
 
@@ -29,7 +28,7 @@ export class Images {
       if (element.type !== "image" || element.fileId === null || this.#sent.has(element.fileId)) continue;
       const file = files[element.fileId];
       if (file === undefined) continue;
-      if (file.dataURL.length > MOST) console.warn("A pasted image is too large to keep.");
+      if (file.dataURL.length > MOST_IMAGE) console.warn("A pasted image is too large to keep.");
       else if (!this.#link.send({ type: "image", id: element.fileId, data: file.dataURL })) continue;
       this.#sent.add(element.fileId);
     }

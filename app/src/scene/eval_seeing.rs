@@ -332,6 +332,14 @@ fn eval_seeing() {
         },
     );
     assert!(writeln!(std::io::stdout(), "\n{report}").is_ok());
-    // The floor, on the practice half only: nobody tunes on the held out cases.
-    assert_eq!(practice.right, practice.of, "{report}");
+    // Every reading is right, on both halves; a telling stays quick and small.
+    assert_eq!(
+        (practice.right, held.right),
+        (practice.of, held.of),
+        "{report}"
+    );
+    assert!(
+        millis < 20.0 && said / 4 / tellings.max(1) <= 15,
+        "{report}"
+    );
 }

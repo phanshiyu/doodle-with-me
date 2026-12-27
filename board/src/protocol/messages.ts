@@ -1,5 +1,12 @@
 // The messages between the app and the page, as docs/slice-1.md and docs/slice-2.md fix them.
 
+/** The most one message to the app may hold. The other limits follow from it, as in the app. */
+export const MOST_MESSAGE = 4 * 1024 * 1024;
+/** The most the pictures of one answer may take together, in base64 characters. */
+export const MOST_PICTURES = MOST_MESSAGE / 2;
+/** The longest data URL of a pasted image. */
+export const MOST_IMAGE = (MOST_MESSAGE / 4) * 3;
+
 export type Colour = "blue" | "green" | "yellow" | "red" | "plain";
 export type CallState = "waiting" | "open" | "ended";
 export type Who = "you" | "agent";

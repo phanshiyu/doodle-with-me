@@ -85,8 +85,8 @@ export const roomFor = (mark: Mark): number => {
 };
 
 /** An element's points as plain pairs. Excalidraw's own type for them does not resolve. */
-export const pointsOf = (element: Linear): Point[] => {
-  const points: readonly unknown[] = element.points;
+export const pointsOf = (element: { points: unknown }): Point[] => {
+  const points: readonly unknown[] = Array.isArray(element.points) ? element.points : [];
   return points.map((point) => (Array.isArray(point) ? [Number(point[0]), Number(point[1])] : [0, 0]));
 };
 

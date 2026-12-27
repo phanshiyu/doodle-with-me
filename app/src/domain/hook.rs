@@ -43,6 +43,9 @@ pub(crate) struct Answer {
     /// The whole board, when the agent may no longer remember it.
     #[serde(default)]
     pub(crate) board: Vec<String>,
+    /// What a stop took back before it was drawn.
+    #[serde(default)]
+    pub(crate) not_drawn: Vec<String>,
 }
 
 /// The longest line either side accepts.

@@ -20,6 +20,8 @@ const MOST_LABEL: usize = 40;
 const MOST_WRITTEN: usize = 80;
 const MOST_AROUND: usize = 8;
 const MOST_POINTS: usize = 200;
+/// The most lines one `look` lists.
+const MOST_LISTED: usize = 200;
 /// The sizes a path may be drawn at, in pixels.
 const SIZES: std::ops::RangeInclusive<u16> = 40..=800;
 const SIZE: u16 = 200;
@@ -78,12 +80,13 @@ pub(super) fn list() -> Value {
         {
             "name": "listen",
             "description": "Wait until the person has finished speaking. said is what they said \
-                aloud. on_board is what they did on the board since you last heard; a picture \
-                comes with it when words can't say it. If it is empty, a sound stopped you but no words came: ask whether they \
+                aloud. If said is empty, a sound stopped you but no words came: ask whether they \
                 said something. heard_of_you is the part of your last sentences they really \
-                heard: don't repeat it. nothing_yet means 90 seconds passed quietly: call listen again. ended \
-                means the call is over: stop using these tools. After you have answered with \
-                say, call listen again.",
+                heard: don't repeat it. on_board is what they did on the board since you last \
+                heard, with a picture when words can't say it. not_drawn is what their stopping \
+                you cut off: don't draw it again unless they want it. nothing_yet means 90 \
+                seconds passed quietly: call listen again. ended means the call is over: stop \
+                using these tools. After you have answered with say, call listen again.",
             "inputSchema": nothing,
         },
         {
@@ -301,6 +304,9 @@ fn want(drawing: Drawing) -> Result<Want, Misuse> {
     if places.next().is_some() {
         return Err(Misuse::TwoPlaces);
     }
+    if drawing.kind != Asks::Path && place.as_ref().is_some_and(|p| p.side == Side::Over) {
+        return Err(Misuse::Over);
+    }
     let name = words(drawing.name, MOST_LABEL)?;
     let colour = drawing.colour.unwrap_or(Colour::Plain);
     let shape = |kind: Kind, label: String| Wanted::Thing {
@@ -407,6 +413,8 @@ pub(super) enum Misuse {
     Needs(&'static str),
     #[error("give one place only, such as below or right_of")]
     TwoPlaces,
+    #[error("only a path can go over something")]
+    Over,
 }
 
 /// A tool call, checked.
@@ -480,6 +488,9 @@ fn about(told: Told, news: News, value: &mut serde_json::Map<String, Value>) -> 
     if !news.board.is_empty() {
         value.insert("board_now".to_owned(), json!(news.board));
     }
+    if !news.not_drawn.is_empty() {
+        value.insert("not_drawn".to_owned(), json!(news.not_drawn));
+    }
     news.pictures
 }
 
@@ -516,11 +527,16 @@ fn problem(problem: &Problem) -> Value {
 fn looked(answer: Looked) -> Value {
     match answer {
         Looked::Saw(look) => {
-            let things: Vec<Value> = look
+            let more = look.things.len().saturating_sub(MOST_LISTED);
+            let mut things: Vec<Value> = look
                 .things
                 .iter()
+                .take(MOST_LISTED)
                 .map(|t| Value::String(t.line()))
                 .collect();
+            if more > 0 {
+                things.push(Value::String(format!("and {more} more")));
+            }
             let mut value = serde_json::Map::new();
             value.insert("things".to_owned(), Value::Array(things));
             if look.problems.is_empty() {
@@ -632,6 +648,17 @@ pub(super) async fn ask(session: &Handle, call: u64, asked: Asked) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_path_may_be_over_something() {
+        let over = |kind: &str| {
+            let drawing =
+                json!({ "kind": kind, "label": "a", "over": "b", "points": [[0, 0], [9, 9]] });
+            parse("say", &json!({ "text": "Here.", "draw": [drawing] }))
+        };
+        assert!(matches!(over("box"), Err(Misuse::Over)));
+        assert!(over("path").is_ok());
+    }
 
     #[test]
     fn a_sentence_draws_three_things_at_most() {

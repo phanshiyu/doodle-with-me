@@ -97,6 +97,12 @@ export class Changes {
     return this.#theirs.has(unit);
   }
 
+  /** Whether someone has changed `element` since the page or the app last had it. */
+  edited(element: Seen): boolean {
+    const known = this.#known.get(element.id);
+    return known !== undefined && known.all !== signature(element).all;
+  }
+
   /** The elements that look as they did when last recorded. */
   clean(elements: readonly Seen[]): Set<string> {
     return new Set(

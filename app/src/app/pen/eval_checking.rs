@@ -218,13 +218,14 @@ fn eval_checking() {
             found = found.saturating_add(1);
             if follow(&mut scene, &mut ids, problem) {
                 followed = followed.saturating_add(1);
-                if scene.look(None).1.iter().all(|p| p.what != problem.what) {
-                    fixed = fixed.saturating_add(1);
-                } else {
+                let same = |p: &Problem| p.rule == problem.rule && p.names == problem.names;
+                if scene.look(None).1.iter().any(same) {
                     worst.push(format!(
                         "fix did not work: {name} on board {n} ({half}): {}",
                         problem.fix
                     ));
+                } else {
+                    fixed = fixed.saturating_add(1);
                 }
             }
         }
@@ -244,4 +245,10 @@ fn eval_checking() {
     assert!(writeln!(std::io::stdout(), "\n{report}").is_ok());
     assert_eq!(alarms, 0, "{report}");
     assert_eq!(found, planted, "{report}");
+    // What the scores doc says: every "move" fix is one that can be followed, and works.
+    assert_eq!((fixed, followed), (24, 24), "{report}");
+    assert!(
+        millis < 20.0 * f64::from(good.saturating_add(planted)),
+        "{report}"
+    );
 }

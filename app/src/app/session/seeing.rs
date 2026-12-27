@@ -30,6 +30,18 @@ const MOST_RECAPPED: usize = 60;
 /// Where the numbers of the pictures the app asks for on its own begin, clear of the calls'.
 const OWN: u64 = 1 << 40;
 
+/// One telling, which might not arrive.
+#[derive(Debug)]
+struct Given {
+    asker: Asker,
+    changes: Changes,
+    /// The whole board went with it.
+    recapped: bool,
+    /// The pictures that went with it.
+    pictures: Vec<String>,
+    taken_back: Vec<String>,
+}
+
 /// Who was told what the person did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Asker {
@@ -56,8 +68,8 @@ pub(super) struct Seeing {
     cut_looks: Vec<(u64, oneshot::Sender<Looked>)>,
     /// The agent was stopped and hasn't been told.
     untold_cut: bool,
-    /// What was told and might not arrive, and whether the whole board went with it.
-    given: VecDeque<(Asker, Changes, bool)>,
+    /// What was told and might not arrive.
+    given: VecDeque<Given>,
     /// The agent's memory was cut, so the board goes with the next thing it is told.
     forgotten: bool,
     /// Changes since the agent last had the whole board.
@@ -194,25 +206,26 @@ impl<O: Outside> Session<O> {
     /// What the person did since the agent was last told, for whoever is being told now.
     pub(super) fn news(&mut self, asker: Asker) -> News {
         let told = self.scene.tell();
+        let not_drawn = self.scene.taken_back();
         let Some(live) = &mut self.live else {
             return News::default();
         };
         live.seeing.changed(told.lines.len());
         let recap = live.seeing.forgotten || live.seeing.changes >= MANY_CHANGES;
-        if told.lines.is_empty() && !recap {
+        if told.lines.is_empty() && not_drawn.is_empty() && !recap {
             return News::default();
         }
         let mut board: Vec<String> = Vec::new();
         if recap {
             board = self.scene.look(None).0.iter().map(Seen::line).collect();
+            let more = board.len().saturating_sub(MOST_RECAPPED);
             board.truncate(MOST_RECAPPED);
+            if more > 0 {
+                board.push(format!("and {more} more; call look for all of them"));
+            }
             live.seeing.forgotten = false;
             live.seeing.changes = 0;
         }
-        if live.seeing.given.len() >= MOST_GIVEN {
-            live.seeing.given.pop_front();
-        }
-        live.seeing.given.push_back((asker, told.held, recap));
         let ready = if told.needs_picture {
             self.scene.pictures()
         } else {
@@ -221,11 +234,22 @@ impl<O: Outside> Session<O> {
         let note = (told.needs_picture && ready.is_empty())
             .then(|| "Words can't say it all; call look with picture true to see it.".to_owned());
         let pictures = live.seeing.fresh(ready);
+        if live.seeing.given.len() >= MOST_GIVEN {
+            live.seeing.given.pop_front();
+        }
+        live.seeing.given.push_back(Given {
+            asker,
+            changes: told.held,
+            recapped: recap,
+            pictures: pictures.iter().map(|p| p.png.clone()).collect(),
+            taken_back: not_drawn.clone(),
+        });
         News {
             on_board: told.lines,
             pictures,
             note,
             board,
+            not_drawn,
         }
     }
 
@@ -260,18 +284,21 @@ impl<O: Outside> Session<O> {
     /// The telling never arrived.
     pub(super) fn untell(&mut self, asker: Asker) {
         let Some(live) = &mut self.live else { return };
-        let Some(at) = live.seeing.given.iter().position(|(a, ..)| *a == asker) else {
+        let Some(at) = live.seeing.given.iter().position(|g| g.asker == asker) else {
             return;
         };
-        if let Some((_, held, recap)) = live.seeing.given.remove(at) {
-            live.seeing.forgotten |= recap;
-            self.scene.untell(held);
+        if let Some(given) = live.seeing.given.remove(at) {
+            live.seeing.forgotten |= given.recapped;
+            // A picture that never arrived has not been sent.
+            live.seeing.sent.retain(|png| !given.pictures.contains(png));
+            self.scene.untell(given.changes);
+            self.scene.still_taken_back(given.taken_back);
         }
     }
 
     pub(super) fn told_for_good(&mut self, asker: Asker) {
         if let Some(live) = &mut self.live {
-            live.seeing.given.retain(|(a, ..)| *a != asker);
+            live.seeing.given.retain(|g| g.asker != asker);
         }
     }
 

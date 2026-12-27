@@ -56,6 +56,8 @@ struct Plan<'a, N> {
     next: N,
     /// The words of this sentence's later wants, for sizing what they go into.
     later: &'a [Want],
+    /// What the thing being placed is being put inside.
+    into: Option<String>,
 }
 
 fn mark(shape: String, kind: Kind, at: Rect, label: &str, colour: Colour) -> Mark {
@@ -124,24 +126,48 @@ fn world(things: &[Thing], but: &[String]) -> World {
     world
 }
 
+/// What to say of the person's things that lie in a box of the agent's that is moving.
+fn left_behind(things: &[Thing], moving: &Thing) -> Option<String> {
+    let theirs: Vec<String> = things
+        .iter()
+        .filter(|t| moving.titled && !t.mine && moving.rect.contains(t.rect))
+        .map(|t| format!("\"{}\"", t.name))
+        .collect();
+    (!theirs.is_empty())
+        .then(|| format!("{} is theirs and stays where it was", theirs.join(" and ")))
+}
+
+/// Whether `outer` holds `inner`: the inner was put there, or it lies in a frame of the person's.
+fn holds(outer: &Thing, inner: &Thing) -> bool {
+    inner.inside.contains(&outer.id)
+        || (!outer.mine && outer.hollow && outer.kind.solid() && outer.rect.contains(inner.rect))
+}
+
 /// The things an arrow between `from` and `to` should not cross. What holds one of them may be
 /// crossed.
 fn blockers(things: &[Thing], from: &Thing, to: &Thing) -> Vec<Rect> {
     things
         .iter()
         .filter(|t| takes_room(t.kind) && t.id != from.id && t.id != to.id)
-        .filter(|t| !t.rect.contains(from.rect) && !t.rect.contains(to.rect))
+        .filter(|t| !holds(t, from) && !holds(t, to))
         .map(|t| t.rect)
         .collect()
 }
 
-/// The innermost container that holds `thing`.
+/// What holds `thing`: what it was put inside, or else the smallest larger frame of the person's
+/// round it.
 fn holder<'a>(things: &'a [Thing], thing: &Thing) -> Option<&'a Thing> {
-    things
-        .iter()
-        .filter(|t| t.id != thing.id && (t.titled || (!t.mine && t.hollow && t.kind.solid())))
-        .filter(|t| t.rect.contains(thing.rect))
-        .min_by(|a, b| (a.rect.width * a.rect.height).total_cmp(&(b.rect.width * b.rect.height)))
+    let area = |t: &Thing| t.rect.width * t.rect.height;
+    thing
+        .inside
+        .first()
+        .and_then(|parent| things.iter().find(|t| t.id == *parent))
+        .or_else(|| {
+            things
+                .iter()
+                .filter(|t| !t.mine && holds(t, thing) && area(t) > area(thing))
+                .min_by(|a, b| area(a).total_cmp(&area(b)))
+        })
 }
 
 impl<N: FnMut() -> String> Plan<'_, N> {
@@ -182,6 +208,10 @@ impl<N: FnMut() -> String> Plan<'_, N> {
     }
 
     fn add(&mut self, mark: Mark, name: String, around: Vec<String>) {
+        if self.scene.full() {
+            self.missed(&name, "the board is full; erase something first");
+            return;
+        }
         self.made.push(mark.shape.clone());
         self.scene.draw(Item {
             mark,
@@ -230,6 +260,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
 
     /// Where a new shape of this size goes, growing what it goes into if need be.
     fn spot(&mut self, size: (f64, f64), place: Option<&Place>, what: &str, gap: f64) -> Rect {
+        self.into = None;
         let anchor = place.and_then(|place| {
             let found = self.scene.find(&place.of);
             if found.is_none() {
@@ -247,7 +278,11 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 .items()
                 .iter()
                 .rev()
-                .find(|item| !item.mark.kind.joins() && item.mark.kind != Kind::Ring)
+                .find(|item| {
+                    !item.mark.kind.joins()
+                        && item.mark.kind != Kind::Ring
+                        && !self.scene.erasing(&item.mark.shape)
+                })
                 .map(|item| Rect::of(&item.mark));
             return layout::after(size, last, &world(&things, &[]));
         };
@@ -278,14 +313,12 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                         anchor.name
                     ));
                 }
-                if let Some(holder) = holder
-                    && !holder.rect.contains(spot)
-                {
+                if let Some(holder) = holder.filter(|h| h.titled || h.kind == ThingKind::Box) {
                     let grown = holder.rect.union(spot.grown(layout::EDGE));
-                    if self.grow(&holder, grown) {
-                        return spot;
+                    if !holder.rect.contains(spot) && !self.grow(&holder, grown) {
+                        return self.inside(size, &holder, what);
                     }
-                    return self.inside(size, &holder, what);
+                    self.into = Some(holder.id);
                 }
                 spot
             }
@@ -302,7 +335,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             t.id != container.id
                 && takes_room(t.kind)
                 && !container.rect.contains(t.rect)
-                && !t.rect.contains(container.rect)
+                && !holds(t, container)
                 && t.rect.touches(to, 8.0)
         });
         if outsider || self.scene.item(&container.id).is_none() {
@@ -348,6 +381,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 .collect(),
             lines: Vec::new(),
         };
+        self.into = Some(container.id.clone());
         // A container's own words move to the top to make room.
         let needs_title = container.mine && !container.titled;
         if let Some(spot) = layout::inside(size, container.rect, &held)
@@ -374,9 +408,11 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             if let Some(spot) = layout::inside(size, bigger, &held)
                 && self.grow(container, bigger)
             {
+                self.into = Some(container.id.clone());
                 return spot;
             }
         }
+        self.into = None;
         self.notes.push(format!(
             "\"{}\" has no room for \"{what}\", so it went next to it",
             container.name
@@ -398,6 +434,10 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         colour: Colour,
         place: Option<&Place>,
     ) {
+        if place.is_some_and(|place| place.side == Side::Over) {
+            self.missed(label, "only a path can go over something");
+            return;
+        }
         let name = self.name(name.unwrap_or(label));
         let (width, height, titled) = self.size(kind, label, &name);
         // An arrow with words between the two needs room for them.
@@ -420,9 +460,10 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         });
         let spot = self.spot((width, height), place, &name, gap);
         let shape = (self.next)();
-        let mut mark = mark(shape, kind, spot, label, colour);
+        let mut mark = mark(shape.clone(), kind, spot, label, colour);
         mark.titled = titled;
         self.add(mark, name, Vec::new());
+        self.scene.put_inside(&shape, self.into.as_deref());
     }
 
     fn link(
@@ -497,6 +538,19 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         colour: Colour,
         place: Option<&Place>,
     ) {
+        let mut place = place;
+        if let Some(over) = place.filter(|p| p.side == Side::Over)
+            && !self
+                .scene
+                .find(&over.of)
+                .is_some_and(|under| under.mine && under.kind == ThingKind::Path)
+        {
+            self.notes.push(format!(
+                "over only goes on a path of yours, so this one went on its own, not on \"{}\"",
+                over.of
+            ));
+            place = None;
+        }
         let name = self.name(name.unwrap_or("sketch"));
         let scale = f64::from(size) / 1_000.0;
         let room = (f64::from(size), f64::from(size));
@@ -511,8 +565,9 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             })
             .collect();
         let shape = (self.next)();
-        let mark = mark(shape, Kind::Path, spot, "", colour);
+        let mark = mark(shape.clone(), Kind::Path, spot, "", colour);
         self.add(along(mark, &path), name, Vec::new());
+        self.scene.put_inside(&shape, self.into.as_deref());
     }
 
     /// The arrows and rings that have to change when the things in `moved` have their new places.
@@ -528,6 +583,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         self.scene
             .items()
             .iter()
+            .filter(|item| !self.scene.erasing(&item.mark.shape))
             .filter_map(|item| {
                 let mark = &item.mark;
                 if let (Some(from), Some(to)) = (&mark.from, &mark.to) {
@@ -601,10 +657,14 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             return;
         };
         let things = self.scene.things();
+        if anchor.inside.contains(&thing.id) {
+            self.refuse(&what, "a thing can't be moved next to what it holds");
+            return;
+        }
         // What is inside it comes along.
         let held: Vec<String> = things
             .iter()
-            .filter(|t| thing.titled && t.id != thing.id && thing.rect.contains(t.rect))
+            .filter(|t| t.inside.contains(&thing.id))
             .map(|t| t.id.clone())
             .collect();
         let mut but = held.clone();
@@ -622,6 +682,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 .map(|t| t.id.clone()),
         );
         let size = (thing.rect.width, thing.rect.height);
+        self.into = None;
         let spot = match place.side {
             Side::Inside if anchor.kind == ThingKind::Box => {
                 self.inside(size, &anchor, &thing.name)
@@ -630,9 +691,21 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 self.refuse(&what, "only a box can hold things");
                 return;
             }
-            Side::Over => anchor.rect,
-            way => layout::beside(size, way, anchor.rect, layout::GAP_X, &world(&things, &but)),
+            Side::Over => {
+                self.refuse(&what, "only a path can go over something");
+                return;
+            }
+            way => {
+                // Beside something in a container is in it too, if there is room there.
+                let spot =
+                    layout::beside(size, way, anchor.rect, layout::GAP_X, &world(&things, &but));
+                self.into = holder(&things, &anchor)
+                    .filter(|h| h.id != thing.id && h.rect.contains(spot))
+                    .map(|h| h.id.clone());
+                spot
+            }
         };
+        self.notes.extend(left_behind(&things, &thing));
         let (dx, dy) = (pixel(spot.x - thing.rect.x), pixel(spot.y - thing.rect.y));
         let slid = |mark: &Mark| {
             let mut new = mark.clone();
@@ -654,6 +727,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         let id = (self.next)();
         self.made.push(id.clone());
         self.scene.change(id, self.sentence, new, also);
+        self.scene.put_inside(&thing.id, self.into.as_deref());
     }
 
     fn wipe(&mut self, target: &str) {
@@ -664,6 +738,9 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         let mut with = Vec::new();
         for item in self.scene.items() {
             let mark = &item.mark;
+            if self.scene.erasing(&mark.shape) {
+                continue;
+            }
             let tied = mark.from.as_ref() == Some(&thing.id) || mark.to.as_ref() == Some(&thing.id);
             // A ring round nothing else goes too.
             let ringed = !item.around.is_empty() && item.around.iter().all(|id| *id == thing.id);
@@ -818,6 +895,7 @@ pub(crate) fn place(
             made: Vec::new(),
             next: &mut next_shape,
             later: wants.get(at.saturating_add(1)..).unwrap_or_default(),
+            into: None,
         };
         plan.want(&want.wanted);
         notes.append(&mut plan.notes);

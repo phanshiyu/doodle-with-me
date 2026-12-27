@@ -48,7 +48,8 @@ pub(super) struct Live {
     joined: bool,
     ready: bool,
     lost: Option<SpeechLost>,
-    ducked: bool,
+    /// The page or speech is going, so a stop now is not the person cutting in.
+    losing: bool,
     starting: Vec<(oneshot::Sender<Started>, u64)>,
     listens: HashMap<u64, oneshot::Sender<Listened>>,
     says: HashMap<u64, Asked>,
@@ -67,7 +68,7 @@ impl Live {
             joined: false,
             ready: false,
             lost: None,
-            ducked: false,
+            losing: false,
             starting: Vec::new(),
             listens: HashMap::new(),
             says: HashMap::new(),
@@ -179,6 +180,10 @@ impl<O: Outside> Session<O> {
             Msg::Forgot => self.forgot(),
             Msg::HookAcks { hook } => {
                 self.told_for_good(Asker::Hook(hook));
+                // The hook has given them the words, so a `look` has none to wait for.
+                if let Some(live) = &mut self.live {
+                    live.seeing.told();
+                }
                 self.turn(Input::HookAcks { hook });
             }
             Msg::HookDies { hook } => {
@@ -320,9 +325,20 @@ impl<O: Outside> Session<O> {
 
     /// Nothing unfinished will be played or drawn.
     fn page_lost(&mut self) {
-        self.turn(Input::PageLost);
+        self.lose(Input::PageLost);
         if self.scene.drop_unfinished(|_| true) {
             self.save_board();
+        }
+    }
+
+    /// Lets `turns` know something is gone. It stops what was unfinished, which nobody asked for.
+    fn lose(&mut self, input: Input) {
+        if let Some(live) = &mut self.live {
+            live.losing = true;
+        }
+        self.turn(input);
+        if let Some(live) = &mut self.live {
+            live.losing = false;
         }
     }
 
@@ -368,14 +384,8 @@ impl<O: Outside> Session<O> {
                     played_ms,
                 });
             }
-            FromPage::Played { sentence } => {
-                // While ducked the pen still has work, which a stop may yet take away.
-                if !live.ducked {
-                    self.scene.finish_sentences(|n| n <= sentence);
-                    self.save_board();
-                }
-                self.turn(Input::Played { sentence });
-            }
+            // Only `finished` says what the pen has drawn: it may still be at it.
+            FromPage::Played { sentence } => self.turn(Input::Played { sentence }),
             FromPage::Stopped {
                 sentence,
                 played_ms,
@@ -470,12 +480,12 @@ impl<O: Outside> Session<O> {
             }
             SpeechEvent::Restarted => {
                 live.ready = false;
-                self.turn(Input::SpeechLost);
+                self.lose(Input::SpeechLost);
             }
             SpeechEvent::Lost(lost) => {
                 tracing::error!(why = lost.why(), "speech is gone");
                 live.lost = Some(lost);
-                self.turn(Input::SpeechLost);
+                self.lose(Input::SpeechLost);
             }
         }
     }
@@ -529,24 +539,19 @@ impl<O: Outside> Session<O> {
         let mut taken = true;
         match output {
             Output::Duck { sentence } => {
-                live.ducked = true;
                 step("duck_sent", now, Some(sentence));
                 taken = live.send(PageOut::Message(ToPage::Duck { sentence }));
             }
             Output::Resume { sentence } => {
-                live.ducked = false;
                 taken = live.send(PageOut::Message(ToPage::Resume { sentence }));
-                // The pen catches up on whatever had finished playing.
-                let voicing = &live.voicing;
-                self.scene
-                    .finish_sentences(|n| voicing.get(&n).is_some_and(|v| v.played));
             }
             Output::Stop { sentence } => {
-                live.ducked = false;
                 live.call.speech.cancel(sentence);
                 step("stop_sent", now, Some(sentence));
                 taken = live.send(PageOut::Message(ToPage::Stop { sentence }));
-                live.seeing.cut();
+                if !live.losing {
+                    live.seeing.cut();
+                }
                 // Strokes the page never had go now; for the others it says what it finished.
                 let unsent: Vec<u64> = live
                     .voicing

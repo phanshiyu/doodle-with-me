@@ -10,12 +10,10 @@ use axum::response::Response;
 use tokio::sync::mpsc;
 
 use crate::app::session::{Handle, PageOut};
-use crate::domain::page::FromPage;
+use crate::domain::page::{FromPage, MOST_MESSAGE};
 
 use super::Shared;
 
-/// The most one message from the page may hold: a large board.
-const MOST_MESSAGE: usize = 4 << 20;
 /// The most microphone sound in one frame: two seconds.
 const MOST_SOUND: usize = 64_000;
 /// The most that can wait for the page. More, and it is not keeping up.

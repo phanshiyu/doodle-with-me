@@ -1,5 +1,9 @@
 //! What the person did to the board since the agent was last told, in words.
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::domain::talk::MOST_QUOTED;
+
 use super::gesture::{self, Gesture, Meaning};
 use super::things::{Thing, ThingKind};
 use super::{Point, Rect, Scene};
@@ -8,8 +12,6 @@ use super::{Point, Rect, Scene};
 const MOST_TOUCHED: usize = 200;
 /// The most lines one telling holds.
 const MOST_LINES: usize = 12;
-/// The most of one thing's words that are quoted.
-const MOST_QUOTED: usize = 80;
 /// How near the end of an arrow has to be to mean a thing.
 const AT_END: f64 = 60.0;
 /// How near a thing has to be to be "next to" another.
@@ -27,6 +29,8 @@ const GUESS: &str = " (guess)";
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Changes {
     touched: Vec<(String, Option<Thing>)>,
+    /// Changes past the most that are remembered.
+    uncounted: usize,
 }
 
 /// What there is to tell.
@@ -398,15 +402,31 @@ fn altered(things: &[Thing], was: &Thing, now: &Thing) -> Option<String> {
 }
 
 impl Scene {
-    /// Remembers how a thing was before the person first touches it.
-    pub(super) fn news_about(&mut self, unit: &str) {
-        if self.news.touched.len() >= MOST_TOUCHED
-            || self.news.touched.iter().any(|(id, _)| id == unit)
-        {
+    /// Remembers how things were before the person first touches them. The board is read once,
+    /// however many there are.
+    pub(super) fn news_about(&mut self, units: &[String]) {
+        let mut known: BTreeSet<String> =
+            self.news.touched.iter().map(|(id, _)| id.clone()).collect();
+        let new: Vec<&String> = units
+            .iter()
+            .filter(|u| known.insert((*u).clone()))
+            .collect();
+        if new.is_empty() {
             return;
         }
-        let was = self.things().into_iter().find(|thing| thing.id == unit);
-        self.news.touched.push((unit.to_owned(), was));
+        let things = self.every(true);
+        let mut was: BTreeMap<&str, &Thing> = BTreeMap::new();
+        for thing in &things {
+            was.insert(&thing.id, thing);
+        }
+        for unit in new {
+            if self.news.touched.len() >= MOST_TOUCHED {
+                self.news.uncounted = self.news.uncounted.saturating_add(1);
+                continue;
+            }
+            let before = was.get(unit.as_str()).map(|thing| (*thing).clone());
+            self.news.touched.push((unit.clone(), before));
+        }
     }
 
     /// Tells what the person has done since the last telling, and forgets it.
@@ -416,7 +436,8 @@ impl Scene {
             return Told::default();
         }
         let things = self.things();
-        let now = |id: &str| things.iter().find(|thing| thing.id == id);
+        let by_id: BTreeMap<&str, &Thing> = things.iter().map(|t| (t.id.as_str(), t)).collect();
+        let now = |id: &str| by_id.get(id).copied();
         let new: Vec<&Thing> = held
             .touched
             .iter()
@@ -490,9 +511,10 @@ impl Scene {
             .filter(|thing| thing.kind.solid() && thing.text.is_none())
             .count();
         needs_picture |= bare >= 3;
-        if lines.len() > MOST_LINES {
-            let more = lines.len().saturating_sub(MOST_LINES);
-            lines.truncate(MOST_LINES);
+        let cut = lines.len().saturating_sub(MOST_LINES);
+        lines.truncate(MOST_LINES);
+        let more = cut.saturating_add(held.uncounted);
+        if more > 0 {
             lines.push(format!("and {more} more changes"));
             needs_picture = true;
         }
@@ -508,6 +530,7 @@ impl Scene {
     /// What was told never arrived, so it is to be told again.
     pub(crate) fn untell(&mut self, held: Changes) {
         let newer = std::mem::replace(&mut self.news, held);
+        self.news.uncounted = self.news.uncounted.saturating_add(newer.uncounted);
         for (id, was) in newer.touched {
             if !self.news.touched.iter().any(|(known, _)| *known == id) {
                 self.news.touched.push((id, was));

@@ -48,17 +48,17 @@ A television or other people talking nearby will still get through, because they
 | `move` | `target`, one of the agent's own things, and where to |
 | `erase` | `target`, one of the agent's own things |
 
-"Where" is one of `right_of`, `left_of`, `above`, `below` or `inside` something, or for a `path`, `over` an earlier one so that several strokes make one picture. Without it, a thing goes after the last one.
+"Where" is one of `right_of`, `left_of`, `above`, `below` or `inside` something. A `path` may also go `over` an earlier path of the agent's, so that several strokes make one picture; nothing else may. Without it, a thing goes after the last one.
 
 - Everything has a name the agent uses later: its label, or `name`. If the name is taken, the app adds a number and says so. What the person drew is named by the words in it, or else "drawing 1", "box 2" and so on.
 - `on_word` ties each one to a word, as now.
 - An arrow is tied to both ends, so it follows when either side moves. It runs from edge to edge, and goes round other things where it can.
-- A box with things inside grows to hold them, if that covers nothing else.
+- A box with things inside grows to hold them, if that covers nothing else. The app remembers what was put inside what. Moving a box takes those along; the person's things that happen to lie in it stay, and the answer says so.
 - `move` and `erase` only work on what is still the agent's. For the person's shapes the answer says to ask them. Erasing a thing also takes the agent's arrows on it, and says so.
 - When something can't be drawn as asked, the sentence is still said, and `notes` say what went wrong and what to do.
 - New things don't land on old ones. When the pen works out of sight, the view moves and zooms so it can be seen, clear of the call bar and captions, unless the person is touching the board.
-- A `stop` in the middle takes back what the pen hadn't finished: a half-drawn thing goes, a half-done move goes back, and a thing being erased stays.
-- Everything the agent draws is an ordinary shape. Once the person changes it, it is theirs, and the pen leaves it alone.
+- A `stop` in the middle takes back what the pen hadn't finished: a half-drawn thing goes, a half-done move goes back (with any of the person's arrows it had dragged, unless they have taken hold of them), and a thing being erased stays. The agent is told what was taken back, as `not_drawn`, so it doesn't redraw what the person interrupted.
+- Everything the agent draws is an ordinary shape. Once the person changes it, it is theirs, and the pen leaves it alone. That goes for a thing it is about to erase too.
 
 ## Seeing
 
@@ -86,6 +86,10 @@ The agent should know what is on the board without having to remember to ask.
 ## On a phone
 
 The first call was on a phone, so the board has to work there: the call bar and captions never cover what's being drawn, the first thing drawn is in view, and the drawing is zoomed to fit when it runs off the screen. Two fingers move the board and one draws.
+
+- It never zooms out so far that words are under about 12 px on screen. Past that it follows the pen, and once the pen has been still for a moment it shows the whole drawing for a few seconds and comes back.
+- The person's hand always wins: the view stays put while they touch, type or place points, and for a few seconds after they scroll or zoom.
+- The agent's cursor comes to rest beside what it drew, and its name fades once the pen stops.
 
 ## Messages
 

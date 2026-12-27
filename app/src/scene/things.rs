@@ -1,6 +1,6 @@
 //! The board as a list of things with names, whoever made them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::page::{Element, Json, Kind};
 
@@ -88,6 +88,8 @@ pub(crate) struct Thing {
     pub(crate) hollow: bool,
     /// Its words are at the top, because things are inside.
     pub(crate) titled: bool,
+    /// What it has been put inside, the nearest first.
+    pub(crate) inside: Vec<String>,
     /// How large its words are written, where it has words in or on it.
     pub(crate) label: Option<Label>,
 }
@@ -129,6 +131,30 @@ fn planned(words: &str, kind: ThingKind, rect: Rect, titled: bool) -> Label {
     }
 }
 
+/// The words written in or on each shape, by the shape's id.
+type Words<'a> = BTreeMap<&'a str, &'a Element>;
+
+fn words_of(of: &BTreeMap<String, Element>) -> Words<'_> {
+    of.values()
+        .filter(|element| !deleted(element))
+        .filter_map(|element| Some((text_of(element, "containerId")?, element)))
+        .collect()
+}
+
+/// The most of one thing's words the board carries about: far more than is ever quoted, and
+/// little enough that reading a board of long notes costs nothing.
+const MOST_HELD: usize = 2_000;
+
+fn held(words: &str) -> String {
+    words.chars().take(MOST_HELD).collect()
+}
+
+fn said(label: &Element) -> Option<String> {
+    text_of(label, "originalText")
+        .or_else(|| text_of(label, "text"))
+        .map(held)
+}
+
 /// What an element of the person's is called before it is numbered.
 pub(super) fn word(element: &Element) -> &'static str {
     kind_of(element).word()
@@ -159,34 +185,27 @@ fn bound(element: &Element, end: &str) -> Option<String> {
 }
 
 impl Scene {
-    /// The words in or on a shape, from the elements in `of`.
-    fn words_in(of: &BTreeMap<String, Element>, shape: &str) -> Option<String> {
-        of.values()
-            .find(|element| !deleted(element) && text_of(element, "containerId") == Some(shape))
-            .and_then(|element| {
-                text_of(element, "originalText").or_else(|| text_of(element, "text"))
-            })
-            .map(str::to_owned)
-    }
-
-    fn their_thing(&self, element: &Element) -> Option<Thing> {
+    fn their_thing(&self, element: &Element, words: &Words<'_>) -> Option<Thing> {
         if unit_of(element) != element.id {
             return None;
         }
         let rect = bounds(element)?;
         let kind = kind_of(element);
         let text = if kind == ThingKind::Text {
-            text_of(element, "originalText")
-                .or_else(|| text_of(element, "text"))
-                .map(str::to_owned)
+            said(element)
         } else {
-            Self::words_in(&self.elements, &element.id)
+            words.get(element.id.as_str()).copied().and_then(said)
         };
         let given = self.names.get(&element.id).cloned().unwrap_or_default();
         // Its own words name it best.
         let name = text
             .as_ref()
-            .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+            .map(|text| {
+                text.split_whitespace()
+                    .take(12)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
             .filter(|text| !text.is_empty())
             .map_or(given, |text| text.chars().take(40).collect());
         Some(Thing {
@@ -200,41 +219,55 @@ impl Scene {
             ends: [bound(element, "startBinding"), bound(element, "endBinding")],
             hollow: !matches!(text_of(element, "backgroundColor"), Some(colour) if colour != "transparent"),
             titled: false,
+            inside: Vec::new(),
             label: None,
         })
     }
 
-    /// Everything, the agent's first, as the agent planned it.
+    /// Everything, the agent's first, as the agent planned it. What is about to be wiped is left
+    /// out: nothing is to be put by it or joined to it.
     pub(crate) fn things(&self) -> Vec<Thing> {
-        let mine = self.items.iter().map(|item| {
-            let mark = &item.mark;
-            Thing {
-                id: mark.shape.clone(),
-                name: item.name.clone(),
-                kind: mark.kind.into(),
-                rect: Rect::of(mark),
-                mine: true,
-                text: (!mark.label.is_empty()).then(|| mark.label.clone()),
-                path: path_of(mark),
-                ends: [mark.from.clone(), mark.to.clone()],
-                hollow: mark.kind == Kind::Ring,
-                titled: mark.titled,
-                label: (!mark.label.is_empty() && mark.kind != Kind::Text)
-                    .then(|| planned(&mark.label, mark.kind.into(), Rect::of(mark), mark.titled)),
-            }
-        });
+        self.every(false)
+    }
+
+    /// As `things`, and what is about to be wiped too.
+    pub(super) fn every(&self, erasing: bool) -> Vec<Thing> {
+        let mine = self
+            .items
+            .iter()
+            .filter(|item| erasing || !self.erasing.contains_key(&item.mark.shape))
+            .map(|item| {
+                let mark = &item.mark;
+                Thing {
+                    id: mark.shape.clone(),
+                    name: item.name.clone(),
+                    kind: mark.kind.into(),
+                    rect: Rect::of(mark),
+                    mine: true,
+                    text: (!mark.label.is_empty()).then(|| mark.label.clone()),
+                    path: path_of(mark),
+                    ends: [mark.from.clone(), mark.to.clone()],
+                    hollow: mark.kind == Kind::Ring,
+                    titled: mark.titled,
+                    inside: self.around(&mark.shape),
+                    label: (!mark.label.is_empty() && mark.kind != Kind::Text).then(|| {
+                        planned(&mark.label, mark.kind.into(), Rect::of(mark), mark.titled)
+                    }),
+                }
+            });
+        let words = words_of(&self.elements);
         let theirs = self
             .elements
             .values()
-            .filter_map(|element| self.their_thing(element));
+            .filter_map(|element| self.their_thing(element, &words));
         unique(mine.chain(theirs).collect())
     }
 
     /// Everything, as the page says it really is. A thing of the agent's that the page has not
     /// drawn is left out.
     pub(super) fn real(&self) -> Vec<Thing> {
-        let planned = self.things();
-        planned
+        let words = words_of(&self.seen);
+        self.every(true)
             .into_iter()
             .filter_map(|mut thing| {
                 if !thing.mine {
@@ -247,17 +280,14 @@ impl Scene {
                     thing.ends = [bound(element, "startBinding"), bound(element, "endBinding")];
                 }
                 if thing.kind != ThingKind::Text {
-                    thing.text = Self::words_in(&self.seen, &thing.id);
-                    thing.label = self
-                        .seen
-                        .values()
-                        .find(|label| text_of(label, "containerId") == Some(&thing.id))
-                        .and_then(|label| {
-                            Some(Label {
-                                rect: bounds(label)?,
-                                size: number_of(label, "fontSize").unwrap_or(IN_SHAPE),
-                            })
-                        });
+                    let label = words.get(thing.id.as_str()).copied();
+                    thing.text = label.and_then(said);
+                    thing.label = label.and_then(|label| {
+                        Some(Label {
+                            rect: bounds(label)?,
+                            size: number_of(label, "fontSize").unwrap_or(IN_SHAPE),
+                        })
+                    });
                 }
                 Some(thing)
             })
@@ -285,14 +315,24 @@ impl Scene {
     }
 }
 
-/// Gives the second of two equal names a number.
+/// Gives the second of two equal names a number that no other has.
 fn unique(mut things: Vec<Thing>) -> Vec<Thing> {
-    let mut seen: BTreeMap<String, u32> = BTreeMap::new();
+    let mut taken: BTreeSet<String> = things.iter().map(|t| t.name.to_lowercase()).collect();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut next: BTreeMap<String, u32> = BTreeMap::new();
     for thing in &mut things {
-        let count = seen.entry(thing.name.to_lowercase()).or_default();
-        *count = count.saturating_add(1);
-        if *count > 1 {
-            thing.name = format!("{} {count}", thing.name);
+        let name = thing.name.to_lowercase();
+        if seen.insert(name.clone()) {
+            continue;
+        }
+        let count = next.entry(name).or_insert(1);
+        loop {
+            *count = count.saturating_add(1);
+            let numbered = format!("{} {count}", thing.name);
+            if taken.insert(numbered.to_lowercase()) {
+                thing.name = numbered;
+                break;
+            }
         }
     }
     things

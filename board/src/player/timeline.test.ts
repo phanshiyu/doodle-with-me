@@ -449,3 +449,29 @@ describe("the pen", () => {
     expect(poseAt(box, 1100)).toEqual({ visible: true, width: 100, height: 50, label: "Queue", points: [] });
   });
 });
+
+describe("after the voice has ended", () => {
+  /** A sentence whose voice is over while the pen, paused, still has its stroke to do. */
+  const trailing = (): Timeline => {
+    const timeline = new Timeline();
+    timeline.say(say(1, [stroke("p", 100, 600)]), at(0));
+    timeline.sound(1, pcm(100), at(0));
+    timeline.sayDone(1, at(0));
+    timeline.duck(at(20));
+    run(timeline, 40, 400);
+    return timeline;
+  };
+
+  test("a stroke finished later is still reported", () => {
+    const timeline = trailing();
+    const out = [...timeline.resume(at(425)), ...run(timeline, 450, 2000)];
+    expect(sent(out).filter((m) => m.type === "progress").at(-1)).toMatchObject({ sentence: 1, finished: ["p"] });
+  });
+
+  test("a stop takes back the newest first", () => {
+    const timeline = trailing();
+    timeline.say(say(2, [stroke("q", 100, 600)]), at(400));
+    timeline.sound(2, pcm(100), at(400));
+    expect(dropped(timeline.stop(2, at(420)))).toEqual(["q", "p"]);
+  });
+});

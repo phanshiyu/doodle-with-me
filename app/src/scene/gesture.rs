@@ -36,6 +36,8 @@ const MOST_OF_A_TURN: f64 = 4.7;
 const OFF_ROUND: f64 = 0.3;
 /// How far a hand misses the same spot by.
 const SHAKE: f64 = 9.0;
+/// A line this short inside a sketch belongs to it.
+const PART_OF_A_SKETCH: f64 = 150.0;
 /// Strokes nearer than this belong to the same writing.
 const NEAR: f64 = 36.0;
 
@@ -137,6 +139,22 @@ fn single(drawn: &[Point]) -> Option<Gesture> {
     Some(Gesture { meaning, rect })
 }
 
+/// Whether the two lines cross within the middle half of each.
+fn middling(a: (Point, Point), b: (Point, Point)) -> bool {
+    let along = |p: (Point, Point), q: (Point, Point)| {
+        let (dx, dy) = (p.1.0 - p.0.0, p.1.1 - p.0.1);
+        let (ex, ey) = (q.1.0 - q.0.0, q.1.1 - q.0.1);
+        let below = dx.mul_add(ey, -(dy * ex));
+        if below.abs() < f64::EPSILON {
+            return 0.0;
+        }
+        (q.0.0 - p.0.0).mul_add(ey, -((q.0.1 - p.0.1) * ex)) / below
+    };
+    [along(a, b), along(b, a)]
+        .iter()
+        .all(|at| (0.25..=0.75).contains(at))
+}
+
 /// The two ends of a gesture that is a straight line.
 const fn line(gesture: &Gesture) -> Option<(Point, Point)> {
     match gesture.meaning {
@@ -161,7 +179,9 @@ fn joined(mut found: Vec<(Gesture, Vec<Point>)>) -> Vec<(Gesture, Vec<Point>)> {
         };
         let crossing = found.iter().enumerate().find_map(|(other, (gesture, _))| {
             let (a, b) = line(gesture)?;
-            (other != at && cross((from, to), (a, b))).then_some(other)
+            // Two long ways that happen to cross are two lines; a cross is crossed near the middle.
+            (other != at && cross((from, to), (a, b)) && middling((from, to), (a, b)))
+                .then_some(other)
         });
         if let Some(other) = crossing {
             let (second, _) = found.remove(other);
@@ -235,7 +255,8 @@ pub(super) fn read(strokes: &[Vec<Point>]) -> Vec<Gesture> {
     within(gestures)
 }
 
-/// A stroke inside a sketch is part of the sketch, whatever it looks like on its own.
+/// A scribble or a short line inside a sketch is part of the sketch. An arrow, a cross, a loop or
+/// a long line says something of its own.
 fn within(gestures: Vec<Gesture>) -> Vec<Gesture> {
     let sketches: Vec<Rect> = gestures
         .iter()
@@ -245,7 +266,12 @@ fn within(gestures: Vec<Gesture>) -> Vec<Gesture> {
     gestures
         .into_iter()
         .filter(|g| {
-            g.meaning == Meaning::Circle
+            let part = match g.meaning {
+                Meaning::Drawing => true,
+                Meaning::Line { from, to } => distance(from, to) < PART_OF_A_SKETCH,
+                _ => false,
+            };
+            !part
                 || !sketches
                     .iter()
                     .any(|sketch| *sketch != g.rect && sketch.grown(4.0).contains(g.rect))

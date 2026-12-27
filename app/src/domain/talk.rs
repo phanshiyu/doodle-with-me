@@ -96,6 +96,8 @@ pub(crate) struct News {
     pub(crate) note: Option<String>,
     /// The whole board, a line for each thing, when the agent may no longer remember it.
     pub(crate) board: Vec<String>,
+    /// What a stop took back before it was drawn.
+    pub(crate) not_drawn: Vec<String>,
 }
 
 /// One line of what `look` sees.
@@ -159,10 +161,18 @@ pub(crate) struct Problem {
     pub(crate) fix: String,
 }
 
+/// The most of one thing's words that are quoted to the agent.
+pub(crate) const MOST_QUOTED: usize = 80;
+
 impl Seen {
     /// The thing in one short line. Quoted words are board text.
     pub(crate) fn line(&self) -> String {
-        let quoted = |words: &str| format!("\"{}\"", words.replace('"', "'"));
+        let quoted = |words: &str| {
+            let flat = words.split_whitespace().collect::<Vec<_>>().join(" ");
+            let short: String = flat.chars().take(MOST_QUOTED).collect();
+            let more = if short.len() < flat.len() { "…" } else { "" };
+            format!("\"{}{more}\"", short.replace('"', "'"))
+        };
         let mut line = format!("{}: {}", quoted(&self.name), self.kind);
         if let Some([from, to]) = &self.connects {
             let joined = format!(" {} > {}", quoted(from), quoted(to));

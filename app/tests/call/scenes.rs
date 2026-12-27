@@ -16,8 +16,8 @@ pub(crate) fn app() -> PathBuf {
 
 /// Phrases of the fake speech process.
 pub(crate) const QUEUE: usize = 0;
-const NOD: usize = 1;
-const NOT_THERE: usize = 2;
+pub(crate) const NOD: usize = 1;
+pub(crate) const NOT_THERE: usize = 2;
 pub(crate) const STOP_THAT: usize = 3;
 const MINE: usize = 4;
 const THEIRS: usize = 5;
@@ -26,7 +26,7 @@ pub(crate) fn number(value: &Value, field: &str) -> u64 {
     value.get(field).and_then(Value::as_u64).unwrap_or(u64::MAX)
 }
 
-fn hook(scratch: &Scratch, session: &str) -> String {
+pub(crate) fn hook(scratch: &Scratch, session: &str) -> String {
     let mut command = Command::new(app());
     command.env("TMPDIR", scratch.0.join("tmp"));
     agent::hook(command, &agent::input(session))

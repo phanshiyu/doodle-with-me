@@ -156,6 +156,7 @@ async fn serve(stream: UnixStream, session: &Handle, greeting: &Greeting, hook: 
         on_board: news.on_board,
         note,
         board: news.board,
+        not_drawn: news.not_drawn,
     };
     let shown = write(&mut reader, &answer).await;
     if answer.said.is_none() {

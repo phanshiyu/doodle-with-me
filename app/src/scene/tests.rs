@@ -601,3 +601,181 @@ fn pictures_show_only_what_changed_and_what_it_is_part_of() {
     scene.person(Vec::new(), &["b3".to_owned()]);
     assert_eq!(scene.parts(&["b3".to_owned()]), Vec::new());
 }
+
+#[test]
+fn what_is_being_wiped_is_still_the_persons_to_take_or_delete() {
+    // They move it before the pen gets there, and it is theirs, under its own name.
+    let (mut scene, ..) = tidy();
+    scene.erase("e1".to_owned(), 2, vec!["s2".to_owned()]);
+    theirs(&mut scene, rectangle("s2", 600, 500, 180, 90, "red"));
+    assert_eq!(
+        scene.tell().lines,
+        ["moved your \"Queue\" below your \"API\""]
+    );
+    scene.drop_unfinished(|_| true);
+    assert!(
+        scene.item("s2").is_none(),
+        "a stop does not give it back to the agent"
+    );
+    let as_s2 = scene
+        .shapes()
+        .iter()
+        .filter(|shape| match shape {
+            Shape::Element(element) => element.id == "s2",
+            Shape::Mark(mark) => mark.shape == "s2",
+        })
+        .count();
+    assert_eq!(as_s2, 1, "once, not twice");
+
+    // They delete it, and a stop does not bring it back.
+    let (mut scene, ..) = tidy();
+    scene.erase("e1".to_owned(), 2, vec!["s2".to_owned()]);
+    scene.person(Vec::new(), &["s2".to_owned()]);
+    assert_eq!(scene.tell().lines, ["erased your \"Queue\""]);
+    scene.drop_unfinished(|_| true);
+    assert!(scene.find("Queue").is_none());
+
+    // Left alone, a stop keeps it and the finished stroke takes it.
+    let (mut scene, ..) = tidy();
+    scene.erase("e1".to_owned(), 2, vec!["s2".to_owned()]);
+    assert!(scene.find("Queue").is_none(), "nothing more is put by it");
+    assert!(scene.drop_unfinished(|_| true));
+    assert!(scene.find("Queue").is_some());
+    scene.erase("e2".to_owned(), 3, vec!["s2".to_owned()]);
+    scene.finish(&["e2".to_owned()]);
+    assert!(scene.item("s2").is_none());
+}
+
+#[test]
+fn a_stop_says_what_it_took_back_and_look_does_not_ask_for_it_again() {
+    let (mut scene, ..) = tidy();
+    add(
+        &mut scene,
+        mark("s4", Kind::Box, 900, 260, 180, 90, "Store"),
+        2,
+    );
+    scene.drop_unfinished(|sentence| sentence == 2);
+    assert_eq!(problems(&scene), Vec::<String>::new());
+    let held = scene.taken_back();
+    assert_eq!(held, ["\"Store\""]);
+    assert_eq!(scene.taken_back(), Vec::<String>::new(), "told once");
+    scene.still_taken_back(held);
+    assert_eq!(scene.taken_back(), ["\"Store\""], "unless it never arrived");
+}
+
+#[test]
+fn a_shape_that_grows_too_large_is_kept_as_it_was() {
+    let mut scene = Scene::default();
+    let note = |id: &str, size: usize| json!({ "id": id, "type": "text", "version": 1, "x": 0, "y": 0, "text": "x".repeat(size) });
+    theirs(&mut scene, note("small", 10));
+    for n in 0..63 {
+        theirs(&mut scene, note(&format!("e{n}"), 1 << 20));
+    }
+    let kept = scene.shapes().len();
+    theirs(&mut scene, note("small", 2 << 20));
+    assert_eq!(scene.shapes().len(), kept);
+    assert!(
+        scene
+            .shapes()
+            .iter()
+            .any(|s| matches!(s, Shape::Element(e) if e.id == "small"))
+    );
+}
+
+#[test]
+fn two_things_of_one_name_get_different_names() {
+    let mut scene = Scene::default();
+    let text = |id: &str, words: &str| json!({ "id": id, "type": "text", "version": 1, "x": 0, "y": 0, "width": 40, "height": 20, "text": words });
+    for (id, words) in [("a", "a 2"), ("b", "a"), ("c", "a")] {
+        theirs(&mut scene, text(id, words));
+    }
+    let mut names: Vec<String> = scene.things().into_iter().map(|t| t.name).collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), 3, "{names:?}");
+}
+
+#[test]
+fn changes_past_the_most_remembered_are_still_counted() {
+    let mut scene = Scene::default();
+    let made = (0..260)
+        .filter_map(|n| element(rectangle(&format!("p{n}"), n * 200, 0, 100, 60, "red")))
+        .collect();
+    scene.person(made, &[]);
+    let lines = scene.tell().lines;
+    let more = lines.last().cloned().unwrap_or_default();
+    assert_eq!(more, format!("and {} more changes", 260 - 12), "{lines:?}");
+}
+
+/// A board and a paste of a thousand things must not hold up the voice and the stop.
+#[test]
+fn a_thousand_things_arrive_quickly() {
+    let mut scene = Scene::default();
+    let made: Vec<_> = (0..1_000)
+        .filter_map(|n| {
+            element(rectangle(
+                &format!("p{n}"),
+                (n % 40) * 200,
+                (n / 40) * 100,
+                100,
+                60,
+                "red",
+            ))
+        })
+        .collect();
+    let began = std::time::Instant::now();
+    scene.person(made.clone(), &[]);
+    scene.person(made, &[]);
+    scene.tell();
+    let took = began.elapsed();
+    assert!(took.as_millis() < 2_000, "{took:?}");
+}
+
+#[test]
+fn long_words_on_the_board_are_cut_short_wherever_they_are_listed() {
+    let mut scene = Scene::default();
+    theirs(
+        &mut scene,
+        json!({ "id": "t", "type": "text", "version": 1, "x": 0, "y": 0, "width": 40, "height": 20,
+                "text": "word ".repeat(2_000) }),
+    );
+    let lines: Vec<String> = scene
+        .look(None)
+        .0
+        .iter()
+        .map(crate::domain::talk::Seen::line)
+        .collect();
+    let longest = lines.iter().map(String::len).max().unwrap_or(0);
+    assert!(longest < 250, "{longest}");
+}
+
+#[test]
+fn two_long_lines_that_happen_to_cross_are_not_a_cross() {
+    let (lines, _) = told(vec![
+        pen("x", &straight((200.0, 450.0), (900.0, 640.0))),
+        pen("y", &straight((300.0, 640.0), (340.0, 420.0))),
+    ]);
+    assert!(lines.iter().all(|l| !l.contains("cross")), "{lines:?}");
+}
+
+#[test]
+fn an_arrow_inside_a_hand_drawn_outline_is_still_said() {
+    let outline = [
+        (240.0, 200.0),
+        (840.0, 200.0),
+        (840.0, 420.0),
+        (240.0, 420.0),
+        (240.0, 205.0),
+    ];
+    let around: Vec<(f64, f64)> = outline
+        .windows(2)
+        .flat_map(|pair| match pair {
+            [a, b] => straight(*a, *b),
+            _ => Vec::new(),
+        })
+        .collect();
+    let mut arrow = straight((485.0, 305.0), (595.0, 305.0));
+    arrow.extend(straight((595.0, 305.0), (578.0, 294.0)));
+    let (lines, _) = told(vec![pen("o", &around), pen("a", &arrow)]);
+    assert!(lines.iter().any(|l| l.contains("arrow")), "{lines:?}");
+}

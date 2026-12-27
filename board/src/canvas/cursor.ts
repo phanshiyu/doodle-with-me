@@ -5,6 +5,8 @@ import type { Store } from "../store/store";
 import type { Spot as Point } from "./board";
 
 const GLIDE_MS = 90;
+/** The name tag fades once the pen has been still this long, so that it covers nothing. */
+const REST_MS = 2000;
 
 export interface Cursor {
   aim: (point: Point, holding: boolean) => void;
@@ -18,6 +20,7 @@ export function agentCursor(node: HTMLElement, api: ExcalidrawImperativeAPI, sto
   let at: Point | undefined;
   let frame = 0;
   let last = 0;
+  let resting: ReturnType<typeof setTimeout> | undefined;
 
   const show = (): void => {
     const { call, joined, agentTalking } = store.get();
@@ -45,6 +48,11 @@ export function agentCursor(node: HTMLElement, api: ExcalidrawImperativeAPI, sto
   return {
     show,
     aim(point, holding) {
+      clearTimeout(resting);
+      node.classList.remove("resting");
+      resting = setTimeout(() => {
+        node.classList.add("resting");
+      }, REST_MS);
       target = point;
       // While it drags a corner the cursor is on the corner, not chasing it.
       if (holding || at === undefined) {
@@ -56,6 +64,7 @@ export function agentCursor(node: HTMLElement, api: ExcalidrawImperativeAPI, sto
       }
     },
     dispose() {
+      clearTimeout(resting);
       cancelAnimationFrame(frame);
       node.hidden = true;
     },

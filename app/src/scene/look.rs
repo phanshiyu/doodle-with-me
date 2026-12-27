@@ -8,7 +8,7 @@ use super::check::check;
 use super::gesture::{self, Meaning};
 use super::news::{called, everything, inside, region};
 use super::things::{Thing, ThingKind};
-use super::{Point, Rect, Scene};
+use super::{Act, Point, Rect, Scene};
 
 /// The most things one look lists.
 const MOST_THINGS: usize = 200;
@@ -103,7 +103,7 @@ fn listing(things: &[Thing]) -> Vec<Seen> {
                 around: around(things, gesture.rect, &first.id),
             })
         });
-    shapes.chain(drawings).take(MOST_THINGS).collect()
+    shapes.chain(drawings).collect()
 }
 
 /// A thing and its neighbours: what is joined to it, and what is close by.
@@ -166,12 +166,24 @@ impl Scene {
         }
     }
 
-    /// The names of what the pen has still to draw.
+    /// What the pen has still to do, by name.
     pub(crate) fn undrawn(&self) -> Vec<String> {
-        self.items
+        let name = |shape: &str| {
+            self.items
+                .iter()
+                .find(|item| item.mark.shape == shape)
+                .map(|item| item.name.clone())
+        };
+        self.pending
             .iter()
-            .filter(|item| self.pending.iter().any(|p| p.id == item.mark.shape))
-            .map(|item| item.name.clone())
+            .filter_map(|pending| match &pending.act {
+                Act::Draw(mark) => name(&mark.shape),
+                Act::Move { mark, .. } => name(&mark.shape).map(|n| format!("the move of {n}")),
+                Act::Erase { targets } => targets
+                    .first()
+                    .and_then(|target| name(target))
+                    .map(|n| format!("erasing {n}")),
+            })
             .collect()
     }
 
@@ -214,7 +226,11 @@ impl Scene {
             lines.push(line);
             changed.push(id.clone());
         }
+        let more = lines.len().saturating_sub(MOST_THINGS);
         lines.truncate(MOST_THINGS);
+        if more > 0 {
+            lines.push(format!("and {more} more"));
+        }
         Since {
             lines,
             changed,

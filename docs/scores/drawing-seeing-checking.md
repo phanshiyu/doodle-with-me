@@ -43,7 +43,7 @@ Sonnet at low effort, with a scripted voice instead of a microphone. One run of 
 
 ## What this doesn't show
 
-- Scripted strokes aren't a person's hand. The held-out half is the same ten shapes with other random shaking, so it says little about drawings nobody thought of. The perfect score means these cases are now easy, not that reading is solved.
+- Scripted strokes aren't a person's hand. The held-out half is the same ten shapes with other random shaking, so it says little about drawings nobody thought of. These cases are now easy. Reading isn't solved.
 - The planted faults are ones the rules were written for.
 - "Drawing past the words" assumes a voice at three words a second.
 - Token counts are four characters to a token.

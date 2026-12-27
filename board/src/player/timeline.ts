@@ -155,7 +155,8 @@ export class Timeline {
       finished: new Set(),
     };
     const current = this.#current;
-    for (const sentence of [...this.#trailing, ...(current === undefined ? [] : [current])]) {
+    // The newest first: each takes back what the one before it left.
+    for (const sentence of [...(current === undefined ? [] : [current]), ...this.#trailing.toReversed()]) {
       if (sentence.number > number) continue;
       const report = {
         number: sentence.number,
@@ -190,11 +191,11 @@ export class Timeline {
   /** Drops everything without telling the app: the line is gone, or the call is over. */
   reset(): Effect[] {
     const out: Effect[] = [{ type: "level", level: 1 }];
-    for (const sentence of this.#trailing) this.#cut(sentence, out);
     if (this.#current !== undefined) {
       this.#cut(this.#current, out);
       out.push({ type: "speaking", on: false });
     }
+    for (const sentence of this.#trailing.toReversed()) this.#cut(sentence, out);
     this.#current = undefined;
     this.#trailing = [];
     this.#queue = [];
@@ -283,6 +284,7 @@ export class Timeline {
     const pen = Math.max(sentence.pen, Math.min(penTarget(sentence, clock.heard), sentence.pen + step));
     const moved = pen !== sentence.pen;
     sentence.pen = pen;
+    const before = sentence.finished.size;
     for (const stroke of sentence.strokes) {
       if (sentence.finished.has(strokeId(stroke))) continue;
       // A stroke that ends at 0 waits for the first sound, like every other.
@@ -292,6 +294,16 @@ export class Timeline {
       } else if (moved) {
         out.push({ type: "draw", stroke, pen });
       }
+    }
+    // The app counts a stroke as drawn only once it is told.
+    if (sentence.finished.size > before) {
+      out.push(
+        this.#progress({
+          number: sentence.number,
+          played: soundPlayed(sentence, clock.heard),
+          finished: sentence.finished,
+        }),
+      );
     }
   }
 

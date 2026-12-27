@@ -334,7 +334,9 @@ fn erasing_takes_the_arrows_too_and_a_stop_keeps_them() {
     let before = scene.shapes();
     let (_, notes) = place(&mut scene, 2, "", &[erasing("Cache")], &mut ids);
     assert!(notes.iter().any(|n| n.contains("also takes")), "{notes:?}");
-    assert_eq!(scene.shapes().len(), 1);
+    // They stay until the pen has wiped them.
+    assert_eq!(scene.shapes().len(), 3);
+    assert!(scene.find("Cache").is_none() && scene.find("API to Cache").is_none());
     assert!(scene.drop_unfinished(|_| true));
     assert_eq!(scene.shapes(), before);
 }
@@ -645,4 +647,110 @@ fn a_thing_put_inside_what_they_drew_goes_right_there() {
     );
     assert_eq!(notes, Vec::<String>::new());
     assert_eq!(Rect::of(&mark_of(&scene, "Cache")).centre(), (680.0, 500.0));
+}
+
+#[test]
+fn only_a_path_goes_over_something() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    theirs(
+        &mut scene,
+        "p",
+        "rectangle",
+        Rect::new(600.0, 600.0, 200.0, 100.0),
+        "red",
+    );
+    let (planned, notes) = say(
+        &mut scene,
+        &mut ids,
+        &[thing("A", Some((Side::Over, "box 1")))],
+    );
+    assert_eq!(planned, Vec::new());
+    assert!(notes.iter().any(|n| n.contains("only a path")), "{notes:?}");
+    say(&mut scene, &mut ids, &[thing("B", None)]);
+    let (_, notes) = say(&mut scene, &mut ids, &[moving("B", Side::Over, "box 1")]);
+    assert!(notes.iter().any(|n| n.contains("only a path")), "{notes:?}");
+}
+
+/// Two containers in the same place used to send `grow` round for ever.
+#[test]
+fn containers_in_the_same_place_do_not_grow_each_other_for_ever() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    say(&mut scene, &mut ids, &[thing("A", None)]);
+    for n in 0..4 {
+        say(
+            &mut scene,
+            &mut ids,
+            &[thing(&format!("child {n}"), Some((Side::Inside, "A")))],
+        );
+    }
+    let a = mark_of(&scene, "A");
+    let mut twin = a.clone();
+    twin.shape = "twin".to_owned();
+    scene.draw(Item {
+        mark: twin,
+        name: "B".to_owned(),
+        sentence: 1,
+        around: Vec::new(),
+    });
+    scene.put_inside("twin", Some(&a.shape));
+    scene.put_inside(&a.shape, Some("twin"));
+    assert_eq!(
+        scene.around("twin"),
+        std::slice::from_ref(&a.shape),
+        "no loop"
+    );
+    say(
+        &mut scene,
+        &mut ids,
+        &[thing("C", Some((Side::Inside, "B")))],
+    );
+}
+
+#[test]
+fn moving_a_container_says_that_their_things_stay() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    say(
+        &mut scene,
+        &mut ids,
+        &[thing("Cloud", None), thing("Far", None)],
+    );
+    say(
+        &mut scene,
+        &mut ids,
+        &[thing("API", Some((Side::Inside, "Cloud")))],
+    );
+    let cloud = Rect::of(&mark_of(&scene, "Cloud"));
+    let inside = Rect::new(cloud.right() - 30.0, cloud.bottom() - 30.0, 20.0, 20.0);
+    theirs(&mut scene, "p", "rectangle", inside, "red");
+    let (_, notes) = say(&mut scene, &mut ids, &[moving("Cloud", Side::Below, "Far")]);
+    assert!(
+        notes.iter().any(|n| n.contains("is theirs and stays")),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn a_full_board_takes_no_more_and_loses_nothing() {
+    let mut scene = Scene::default();
+    for n in 0..500 {
+        scene.draw(Item {
+            mark: mark(
+                format!("k{n}"),
+                Kind::Box,
+                Rect::new(f64::from(n) * 200.0, 0.0, 100.0, 60.0),
+                "",
+                Colour::Plain,
+            ),
+            name: format!("k{n}"),
+            sentence: 1,
+            around: Vec::new(),
+        });
+    }
+    let (planned, notes) = say(&mut scene, &mut numbered(), &[thing("One more", None)]);
+    assert_eq!(planned, Vec::new());
+    assert!(notes.iter().any(|n| n.contains("full")), "{notes:?}");
+    assert!(scene.item("k0").is_some());
 }
