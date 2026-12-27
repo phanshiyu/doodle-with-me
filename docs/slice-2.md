@@ -35,7 +35,7 @@ Two cases the five rules don't settle:
 
 A television or other people talking nearby will still get through, because they are real words. That needs a way to know the person's own voice, and comes later.
 
-**Proof:** a set of recorded clips, made by us, with fan, keyboard, street, music and distant talk at several levels, with and without somebody speaking over them. Count, before and after: noise that dropped the voice, stopped the agent or reached it, and real short answers that were lost. The turn model changes first, and is checked again. `scripts/eval hearing` runs the clips and keeps the scores in `evals/hearing.tsv`. The clips are made-up voices and noise, so they don't say how it does with a real person in a real room.
+**Proof:** a set of recorded clips, made by us, with fan, keyboard, street, music and distant talk at several levels, with and without somebody speaking over them. Count, before and after: noise that dropped the voice, stopped the agent or reached it, and real short answers that were lost. The turn model changes first, and is checked again. `scripts/eval hearing` runs the clips and keeps the scores in `docs/scores/hearing.tsv`. The clips are made-up voices and noise, so they don't say how it does with a real person in a real room.
 
 ## Drawing
 
