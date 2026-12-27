@@ -280,7 +280,12 @@ fn what_cannot_be_drawn_is_said_and_remembered() {
         notes.iter().any(|n| n.contains("ask them to move")),
         "{notes:?}"
     );
-    assert!(problems(&scene).iter().any(|p| p.rule == "missing"));
+    let missing: Vec<String> = problems(&scene).into_iter().map(|p| p.what).collect();
+    assert_eq!(
+        missing.len(),
+        1,
+        "a refused change leaves nothing missing: {missing:?}"
+    );
 }
 
 #[test]

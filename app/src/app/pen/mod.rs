@@ -167,6 +167,11 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         self.notes.push(format!("\"{what}\" was not drawn: {why}"));
     }
 
+    /// A change that can't be made. Nothing is missing from the board for it, so it is only said.
+    fn refuse(&mut self, what: &str, why: &str) {
+        self.notes.push(format!("\"{what}\" was not done: {why}"));
+    }
+
     fn known(&mut self, name: &str, what: &str) -> Option<Thing> {
         let found = self.scene.find(name);
         if found.is_none() {
@@ -555,13 +560,17 @@ impl<N: FnMut() -> String> Plan<'_, N> {
     /// The thing of the agent's to move or erase, or why it can't be.
     fn own(&mut self, target: &str, verb: &str) -> Option<Thing> {
         let what = format!("{verb} {target}");
-        let thing = self.known(target, &what)?;
+        let Some(thing) = self.scene.find(target) else {
+            let why = format!("there is nothing called \"{target}\"; look shows the names");
+            self.refuse(&what, &why);
+            return None;
+        };
         if !thing.mine {
             let why = format!(
                 "\"{}\" is the person's, so ask them to {verb} it",
                 thing.name
             );
-            self.missed(&what, &why);
+            self.refuse(&what, &why);
             return None;
         }
         Some(thing)
@@ -579,11 +588,13 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             );
             return;
         }
-        let Some(anchor) = self.known(&place.of, &what) else {
+        let Some(anchor) = self.scene.find(&place.of) else {
+            let why = format!("there is nothing called \"{}\"", place.of);
+            self.refuse(&what, &why);
             return;
         };
         if anchor.id == thing.id {
-            self.missed(&what, "a thing can't be moved next to itself");
+            self.refuse(&what, "a thing can't be moved next to itself");
             return;
         }
         let Some(old) = self.scene.item(&thing.id).map(|item| item.mark.clone()) else {
@@ -616,7 +627,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 self.inside(size, &anchor, &thing.name)
             }
             Side::Inside => {
-                self.missed(&what, "only a box can hold things");
+                self.refuse(&what, "only a box can hold things");
                 return;
             }
             Side::Over => anchor.rect,

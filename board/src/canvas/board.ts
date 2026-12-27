@@ -313,7 +313,8 @@ export class Board {
     this.#follow(before, shapes);
     const lead = was.get(stroke.mark.shape);
     if (lead !== undefined) {
-      this.#aimed({ x: mix(lead.x, stroke.mark.x, k) + stroke.mark.width / 2, y: mix(lead.y, stroke.mark.y, k) + stroke.mark.height / 2 }, share < 1);
+      // By the corner, clear of its words.
+      this.#aimed({ x: mix(lead.x, stroke.mark.x, k) + stroke.mark.width, y: mix(lead.y, stroke.mark.y, k) + stroke.mark.height }, share < 1);
     }
     if (share >= 1) {
       this.#before.delete(id);
