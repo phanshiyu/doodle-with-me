@@ -1,0 +1,44 @@
+# How we know it's good
+
+"It seemed fine when I tried it" isn't enough. Everything that can be better or worse gets a score, and a change that makes a score worse doesn't go in. We learned most of this from two open source projects (both MIT): [Hex](https://github.com/anomalyco/hex), which scores its hearing and typing, and [Bloodshot](https://github.com/anomalyco/bloodshot), which scores pictures.
+
+## The rules
+
+1. **Know the right answer first.** Each case comes with what should happen, written down before the run.
+2. **Tune on one half, judge on the other.** Settings are chosen on the practice cases. The rest are kept apart and decide whether it got better. Nobody tunes on those.
+3. **Include traps.** Cases where the right thing is to do nothing: noise nobody should answer, a drawing with no fault in it.
+4. **A missing answer counts as wrong**, never as skipped.
+5. **Same input, before and after.** Report both numbers, the worst cases by name, the time and the memory, not only an average.
+6. **Run it more than once.** Models and microphones vary. Compare the old version with itself first: a difference smaller than that means nothing.
+7. **Say what it doesn't show.** Made-up voices aren't people, and ten cases aren't a thousand.
+8. **Private things stay private.** Real calls can help us find problems, on the computer they happened on and with permission. They never go into the repo and never decide a release.
+
+## What gets a score
+
+| Part | Cases | Scores |
+|---|---|---|
+| Hearing | sentences in several voices, clean and with noise, music and other people | wrong words, words made up from noise, short answers lost |
+| Taking turns | nods, coughs, cut-ins, pauses to think | wrongly stopped, wrongly ignored, answered too early, time to each |
+| Only listening to you | two people, a television, its own voice | strangers let through, your words lost, by length |
+| Drawing | [the six tasks](diagrams.md), and small edits | faults found by code (overlaps, loose arrows, cut-off text), right things joined, how much moved, things per sentence, seconds of silence |
+| Seeing | shapes, arrows, circles, handwriting and sketches made by a script, neat and messy | named right, guessed wrong, said "not sure"; tokens and time |
+| Checking itself | good drawings and ones with a planted fault | faults found, false alarms, fixed at the first try |
+| Notes and plan | written-out calls with known decisions | decisions caught, made up, put in the wrong list |
+| Speed and size | every run | the middle one and the slowest of ten, memory, tokens |
+
+## Judging pictures
+
+Code finds what code can find. For "is this a good diagram?" there are two more steps:
+
+- **Explain it back.** A model that sees only the picture, not the request, describes what it shows. That's compared with what was asked: which parts and connections came through, which are missing, which are wrong.
+- **Side by side.** The old and the new picture are shown without saying which is which, in both orders, and the model picks the clearer one. We check the judge against a person's choices on a small set before we trust it.
+
+The judge is never the model that drew it.
+
+## When it runs
+
+- **On every commit:** the quick ones without models, in seconds.
+- **Before anything is merged:** the cases with real speech models, for the parts it touches.
+- **Before a release:** everything, with real Claude. It uses up the owner's allowance, so it runs once on purpose, with a fixed set of cases. Each case runs three times.
+
+The scores live in the repo as a small table for each version. `scripts/eval` runs them and says plainly what got better, what got worse and what is too close to call.
