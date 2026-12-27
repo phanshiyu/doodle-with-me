@@ -35,6 +35,8 @@ pub(crate) struct Call {
     pub(crate) hooks: Box<dyn Running>,
     /// The link that opens the board, once.
     pub(crate) link: String,
+    /// A browser was opened on it. If not, the agent hands the link over.
+    pub(crate) opened: bool,
 }
 
 /// Opens what a call needs.

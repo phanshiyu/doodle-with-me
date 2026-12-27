@@ -81,14 +81,15 @@ fn browse(program: &OsString, link: &str) {
     }
 }
 
-/// Serves the page on a port the computer picks and opens the browser on it. Returns the server
-/// and the link.
+/// Serves the page and opens the browser on it. Port 0 lets the computer pick one. Returns the
+/// server and the link.
 ///
 /// # Errors
 ///
 /// A sentence for the agent.
 pub(crate) fn open(
     session: Handle,
+    port: u16,
     browser: Option<&OsString>,
 ) -> Result<(Box<dyn Running>, String), String> {
     if !assets::BUILT {
@@ -99,7 +100,7 @@ pub(crate) fn open(
         );
     }
     let cannot = |error: std::io::Error| format!("cannot serve the page: {error}");
-    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let listener = std::net::TcpListener::bind(address).map_err(cannot)?;
     listener.set_nonblocking(true).map_err(cannot)?;
     let port = listener.local_addr().map_err(cannot)?.port();
@@ -202,8 +203,10 @@ async fn page(
     if path.is_empty() && uri.query().is_some_and(|query| shared.redeem(query)) {
         // On to the page without the code in the address.
         let mut response = answer(StatusCode::SEE_OTHER, "text/plain", Body::empty());
+        // Lax, because a link clicked on another site leads here, and a strict cookie would be held
+        // back on the way to the page. Other sites still can't use the socket: it checks `Origin`.
         let cookie = format!(
-            "{}={}; HttpOnly; SameSite=Strict; Path=/",
+            "{}={}; HttpOnly; SameSite=Lax; Path=/",
             shared.cookie, shared.secret
         );
         if let Ok(cookie) = HeaderValue::from_str(&cookie) {

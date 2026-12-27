@@ -46,7 +46,7 @@ const MOST_LINE: u64 = 1 << 20;
 #[derive(Debug, thiserror::Error)]
 #[error(
     "usage: doodle-with-me [--models PATH] [--speech PATH] [--ears NAME] [--words NAME] \
-     [--voice NAME] [--browser PROGRAM], or doodle-with-me hook"
+     [--voice NAME] [--browser PROGRAM | --no-browser] [--port NUMBER], or doodle-with-me hook"
 )]
 struct Usage;
 
@@ -57,6 +57,10 @@ struct Options {
     /// The model choices, passed on to speech.
     picks: Vec<OsString>,
     browser: Option<OsString>,
+    /// The person opens the link themselves, for example from another computer through a tunnel.
+    no_browser: bool,
+    /// A fixed port for the page. The computer picks one otherwise.
+    port: u16,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -74,6 +78,8 @@ fn arguments(mut given: impl Iterator<Item = OsString>) -> Option<Mode> {
             "--models" => options.models = Some(given.next()?.into()),
             "--speech" => options.speech = Some(given.next()?.into()),
             "--browser" => options.browser = Some(given.next()?),
+            "--no-browser" => options.no_browser = true,
+            "--port" => options.port = given.next()?.to_str()?.parse().ok()?,
             "--ears" | "--words" | "--voice" => {
                 options.picks.push(argument);
                 options.picks.push(given.next()?);
@@ -156,7 +162,8 @@ impl Outside for World {
             .browser
             .clone()
             .unwrap_or_else(|| "open".into());
-        let (page, link) = page::open(session.clone(), Some(&browser))?;
+        let browser = (!self.options.no_browser).then_some(&browser);
+        let (page, link) = page::open(session.clone(), self.options.port, browser)?;
         let greeting = Greeting {
             session: self.session_id.clone(),
             agent: std::os::unix::process::parent_id(),
@@ -179,6 +186,7 @@ impl Outside for World {
             page,
             hooks,
             link,
+            opened: !self.options.no_browser,
         })
     }
 }
@@ -292,6 +300,15 @@ mod tests {
         };
         assert_eq!(options.picks, ["--voice", "v"]);
         assert_eq!(options.models, Some("m".into()));
+        assert_eq!(parse(&["--port", "4747", "--no-browser"]), {
+            let options = Options {
+                port: 4_747,
+                no_browser: true,
+                ..Options::default()
+            };
+            Some(Mode::Serve(options))
+        });
+        assert_eq!(parse(&["--port", "70000"]), None);
         assert_eq!(parse(&["--models"]), None);
         assert_eq!(parse(&["--shout"]), None);
     }

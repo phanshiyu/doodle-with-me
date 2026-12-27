@@ -49,8 +49,9 @@ pub(super) fn list() -> Value {
         {
             "name": "listen",
             "description": "Wait until the person has finished speaking. said is what they said \
-                aloud. heard_of_you is the part of your last sentences they really heard: don't \
-                repeat it. nothing_yet means 90 seconds passed quietly: call listen again. ended \
+                aloud. If it is empty, a sound stopped you but no words came: ask whether they \
+                said something. heard_of_you is the part of your last sentences they really \
+                heard: don't repeat it. nothing_yet means 90 seconds passed quietly: call listen again. ended \
                 means the call is over: stop using these tools. After you have answered with \
                 say, call listen again.",
             "inputSchema": nothing,

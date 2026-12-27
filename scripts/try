@@ -1,0 +1,47 @@
+#!/bin/sh
+# Starts Claude Code with doodle-with-me for this one session. Nothing is installed, and your own
+# settings stay as they are. Run it in the project you want to talk about:
+#
+#   /path/to/doodle-with-me/scripts/try [--remote] [more options for claude]
+#
+# With --remote the board is on port 4747 and you get its link instead of a browser window. To use
+# it from another computer, log in from there with a tunnel and run this in that login:
+#
+#   ssh -L 4747:127.0.0.1:4747 <this computer>
+#
+# The speech models are looked for in ~/Library/Application Support/doodle-with-me/models, or in
+# the folder DOODLE_MODELS names. Build first: `npm ci && npm run build` in board/, then
+# `cargo build --release --locked`.
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+app="$root/target/release/doodle-with-me"
+models=${DOODLE_MODELS:-$HOME/Library/Application Support/doodle-with-me/models}
+[ -x "$app" ] && [ -x "$root/target/release/doodle-speech" ] || {
+  echo "Not built yet. See the top of $0." >&2
+  exit 1
+}
+[ -d "$models" ] || {
+  echo "There are no speech models in $models. Set DOODLE_MODELS to their folder." >&2
+  exit 1
+}
+remote=
+if [ "${1:-}" = --remote ]; then
+  remote=1
+  shift
+fi
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+trap 'exit 130' INT TERM HUP
+python3 -I - "$app" "$models" "$dir" "$remote" <<'PY'
+import json, shlex, sys
+app, models, dir, remote = sys.argv[1:]
+args = ["--models", models] + (["--no-browser", "--port", "4747"] if remote else [])
+servers = {"doodle-with-me": {"command": app, "args": args}}
+hook = {"type": "command", "command": f"{shlex.quote(app)} hook", "timeout": 2}
+settings = {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [hook]}]}}
+json.dump({"mcpServers": servers}, open(f"{dir}/mcp.json", "w"))
+json.dump(settings, open(f"{dir}/settings.json", "w"))
+PY
+# A quick model and little thinking, because a call can't wait. Options you add come later and win.
+claude --mcp-config "$dir/mcp.json" --settings "$dir/settings.json" \
+  --allowedTools "mcp__doodle-with-me" --model sonnet --effort low "$@" -- "Doodle with me."

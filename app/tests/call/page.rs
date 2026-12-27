@@ -107,7 +107,7 @@ pub(crate) fn open_link(link: &str) -> (String, String) {
         .and_then(|cookie| cookie.split(';').next())
         .unwrap_or_default()
         .to_owned();
-    assert!(first.head.contains("HttpOnly") && first.head.contains("SameSite=Strict"));
+    assert!(first.head.contains("HttpOnly") && first.head.contains("SameSite=Lax"));
     (host, cookie)
 }
 

@@ -181,8 +181,15 @@ impl<O: Outside> Session<O> {
                 Ok(call) => {
                     self.turns.new_call();
                     self.scene = crate::scene::Scene::default();
+                    let link = (!call.opened).then(|| call.link.clone());
+                    let note = call.journal.trouble();
                     self.live = Some(Live::new(call));
                     step("call_opened", self.now_ms(), None);
+                    if let Some(link) = link {
+                        // Waiting would be pointless: nobody has the link yet.
+                        reply.send(Started::Waiting { link, note }).ok();
+                        return;
+                    }
                 }
                 Err(why) => {
                     reply.send(Started::Failed(why)).ok();

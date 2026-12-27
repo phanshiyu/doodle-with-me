@@ -75,6 +75,35 @@ fn guarded(scratch: &Scratch, host: &str, cookie: &str) {
     assert_eq!(get(&named, "/", &with).status, 403, "another host name");
 }
 
+/// Without a browser the agent gets the link at once, on the port that was asked for.
+pub(crate) fn the_link_is_handed_over() -> Option<()> {
+    let scratch = Scratch::new("link");
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|free| free.local_addr())
+        .ok()?
+        .port();
+    let mut command = scratch.app(&app(), "a");
+    command
+        .arg("--no-browser")
+        .arg("--port")
+        .arg(port.to_string());
+    let mut mcp = Mcp::start(command)?;
+    mcp.hello();
+    let start = mcp.tool("start", &json!({}));
+    let first = mcp.result(start);
+    assert_eq!(first.get("joined"), Some(&json!(false)));
+    let link = first.get("link")?.as_str()?;
+    assert!(link.starts_with(&format!("http://127.0.0.1:{port}/?code=")));
+    assert!(!scratch.0.join("links").exists(), "no browser was opened");
+    let (host, cookie) = open_link(link);
+    let mut page = Page::socket(&host, &cookie)?;
+    page.join();
+    let start = mcp.tool("start", &json!({}));
+    assert_eq!(mcp.result(start), json!({ "joined": true }));
+    mcp.finish();
+    Some(())
+}
+
 pub(crate) fn a_whole_call() -> Option<()> {
     let scratch = Scratch::new("call");
     let mut mcp = Mcp::start(scratch.app(&app(), "a"))?;

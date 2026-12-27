@@ -101,7 +101,7 @@ Page to app:
 
 - The agent starts `doodle-with-me` as an MCP server over stdin and stdout. Only MCP messages go to stdout; the log goes to stderr.
 - Nothing else starts until the agent calls `start`: no page, no speech process, no files.
-- The page is on 127.0.0.1, on a port the computer picks. The link has a random code that works once and is swapped for a cookie. Every request needs the cookie, the right `Host`, and for the WebSocket the right `Origin`. A second tab replaces the first: the app closes the old one's WebSocket with code 4001, and that tab stops redialling.
+- The page is on 127.0.0.1, on a port the computer picks, or the one `--port` names. With `--no-browser` nothing opens, and `start` gives the agent the link straight away. That is how you use the board from another computer, through an SSH tunnel; the page itself never listens on the network. The link has a random code that works once and is swapped for a cookie. Every request needs the cookie, the right `Host`, and for the WebSocket the right `Origin`. A second tab replaces the first: the app closes the old one's WebSocket with code 4001, and that tab stops redialling.
 - The page may load nothing from elsewhere (`Content-Security-Policy`).
 - `end`, a hang up, or the agent quitting stops the speech process, the page and the microphone. Nothing is left running.
 - What was said goes to the agent marked as the person's words. Text that was on the board is marked as board text, never as something they said.

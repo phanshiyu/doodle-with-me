@@ -11,7 +11,7 @@
 
 You talk. Your coding agent talks back. You both scribble on the same whiteboard until the bad idea turns into a slightly better one, and then it writes the plan down before anyone forgets.
 
-> **Status:** there's a logo and [a video](docs/concept/concept.mp4). The whiteboard works. The voice works. They have not met yet. We have our priorities.
+> **Status:** there's a logo and [a video](docs/concept/concept.mp4). It talks, it listens and it can draw a box. One kind of box. There's no installer yet. We have our priorities.
 
 ## What happens
 
