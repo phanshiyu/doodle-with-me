@@ -31,6 +31,7 @@
     "vite": "8.4.4",
     "vitest": "5.1.2"
   },
+  "//overrides": "nanoid: Excalidraw 0.18.1 pins 3.3.3, which has advisories GHSA-mwcw-c2x4-8c55, GHSA-28wg-ghj8-5hjv, GHSA-2v37-7h3g-55p8 and GHSA-xwg4-73v4-xw9w. 3.3.18 fixes them all. Drop the override once Excalidraw asks for that or newer. The stub leaves out Excalidraw's Mermaid import and its vulnerable dependencies.",
   "overrides": {
     "@excalidraw/mermaid-to-excalidraw": "file:./stubs/mermaid-to-excalidraw",
     "nanoid": "3.3.20"
