@@ -70,6 +70,23 @@ const element: Read<WireElement> = (value) => {
 const shape: Read<WireElement | Box> = (value) =>
   "kind" in fields(value) ? box(value) : element(value);
 
+const attempt = <T>(read: Read<T>, value: unknown): T | undefined => {
+  try {
+    return read(value);
+  } catch (error) {
+    if (error instanceof Invalid) return undefined;
+    throw error;
+  }
+};
+
+/** One bad shape must not cost the whole board. */
+const board = (value: unknown): Extract<ToPage, { type: "board" }> => {
+  if (!Array.isArray(value)) return fail("list");
+  const shapes = value.flatMap((item: unknown) => attempt(shape, item) ?? []);
+  const skipped = value.length - shapes.length;
+  return { type: "board", shapes, ...(skipped > 0 ? { skipped } : {}) };
+};
+
 const toPage: Read<ToPage> = (value) => {
   const f = fields(value);
   const type = oneOf<ToPage["type"]>(
@@ -84,7 +101,7 @@ const toPage: Read<ToPage> = (value) => {
   )(f["type"]);
   switch (type) {
     case "board":
-      return { type, shapes: list(shape)(f["shapes"]) };
+      return board(f["shapes"]);
     case "call":
       return { type, state: oneOf("waiting", "open", "ended")(f["state"]) };
     case "say":
@@ -135,15 +152,6 @@ const toApp: Read<ToApp> = (value) => {
       return { type, sentence: count(f["sentence"]) };
     case "shapes":
       return { type, changed: list(element)(f["changed"]), removed: list(text)(f["removed"]) };
-  }
-};
-
-const attempt = <T>(read: Read<T>, value: unknown): T | undefined => {
-  try {
-    return read(value);
-  } catch (error) {
-    if (error instanceof Invalid) return undefined;
-    throw error;
   }
 };
 

@@ -28,7 +28,7 @@ describe("what gets refused", () => {
     { type: "stop", sentence: 1.5 },
     { type: "caption", who: "them", text: "" },
     { type: "call", state: "busy" },
-    { type: "board", shapes: [{ type: "rectangle" }] },
+    { type: "board", shapes: "all of them" },
     { type: "say", sentence: 1, rate: 24_000, words: [], length_ms: Number.NaN, strokes: [] },
     { type: "say", sentence: 1, words: [], length_ms: 1, strokes: [] },
     { type: "say", sentence: 1, rate: 7_999, words: [], length_ms: 1, strokes: [] },
@@ -36,6 +36,15 @@ describe("what gets refused", () => {
     { type: "say", sentence: 1, rate: 24_000, words: [], length_ms: 1, strokes: [{ kind: "box" }] },
   ])("%j", (message) => {
     expect(parseToPage(message)).toBeUndefined();
+  });
+});
+
+test("one bad shape is left out, not the board", () => {
+  const good = { id: "a", type: "ellipse", version: 1 };
+  expect(parseToPage({ type: "board", shapes: [{ type: "rectangle" }, good, 7, { shape: "s", kind: "box" }] })).toEqual({
+    type: "board",
+    shapes: [good],
+    skipped: 3,
   });
 });
 

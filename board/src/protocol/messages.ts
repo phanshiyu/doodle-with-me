@@ -37,7 +37,8 @@ export interface WireElement {
 }
 
 export type ToPage =
-  | { type: "board"; shapes: (WireElement | Box)[] }
+  // `skipped` counts shapes that could not be read. It is not part of what the app sends.
+  | { type: "board"; shapes: (WireElement | Box)[]; skipped?: number }
   | { type: "call"; state: CallState }
   | { type: "say"; sentence: number; rate: number; words: Word[]; length_ms: number; strokes: Stroke[] }
   | { type: "say_done"; sentence: number }
