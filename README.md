@@ -21,6 +21,7 @@ https://github.com/user-attachments/assets/18ad3a91-9ef0-4d5e-8322-472a50767a2c
 
 - You tell your agent "doodle with me". A whiteboard opens, and now you're on a call with it.
 - It has read your code, so it can draw the mess you already have.
+- It uses the skills you already have. Got one for system design? It'll have opinions about your database too.
 - You circle something and say "put it here". It knows where "here" is.
 - You can cut it off mid-sentence. It shuts up and stops drawing, which is more than most meetings manage.
 - You say "mm-hm" and it keeps going, like a person.
