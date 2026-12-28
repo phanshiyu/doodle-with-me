@@ -129,10 +129,11 @@ Each call gets a folder in `.doodle-with-me/` in the project: `board.json` and `
 2. While the agent is talking, `talking` ducks at once.
 3. Words stop the agent when speech is sure of them, or when two readings in a row begin with the same real word. Listening noises ("mm-hm", "yeah", "right", "okay", "I see") never do. If nothing stopped it by the time of the quiet, it carries on, and a nod or up to three unsure words are dropped. If its last sentence had ended before that quiet, they're an answer and are kept.
 4. Sound with no words never stops the agent. After 1.5 s of it the voice comes back up, even if the sound goes on, and nobody waits for it to end. Words that show up later still count.
-5. A remark with no words is dropped. After a stop, queued sentences are dropped, and `listen` waits for the person to finish.
+5. A remark with no words is dropped. A stop keeps the sentence it stopped and everything queued behind it until the last words are in, and no `say` or `listen` is answered before then. If there were no words, or only listening noises, the app says those sentences again itself, in order, each from its start, with what the pen hadn't finished. If there were words, they're thrown away, and the next thing the agent is told has `not_said`: the ones that were never heard at all, cut short.
 6. What the person said is given to the agent exactly once. A hook is shown the words, prints them, and then acknowledges; until then nothing else hands them over.
 7. Nothing from a stopped sentence is ever played or drawn afterwards.
 8. `listen` never waits while words that went out another way are still unanswered. The agent often sends `say` and `listen` in one go and gets neither answer until both are back, so a `listen` that kept waiting would leave both sides silent. It ends with `answer_first`, once for the same words: an agent that chose to say nothing can listen on.
+9. A sentence that returned `queued: true` is played to its end, or cut or thrown away by words and then named to the agent, in `heard_of_you` or `not_said`. Nothing disappears silently.
 
 ## The page
 

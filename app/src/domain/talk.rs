@@ -137,6 +137,9 @@ pub(crate) struct Told {
     pub(crate) heard_of_you: String,
     /// Words that already went out with another call and have had no answer. Not new ones.
     pub(crate) answer_first: Option<String>,
+    /// Sentences that were accepted and then thrown away by what the person said, never heard.
+    /// Each is cut short.
+    pub(crate) not_said: Vec<String>,
 }
 
 /// A picture of part of the board, or all of it, as a PNG in base64.

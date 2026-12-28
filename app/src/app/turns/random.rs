@@ -160,6 +160,14 @@ impl World {
                 );
                 self.to_page.push_back(output.clone());
             }
+            // Said again: to the page it is a sentence like any other.
+            Output::Again { sentence, .. } => {
+                assert!(!self.turns.is_dead(*sentence), "seed {seed}");
+                self.to_page.push_back(Output::Queued {
+                    call: 0,
+                    sentence: *sentence,
+                });
+            }
             Output::Queued { sentence, .. } => {
                 assert!(!self.turns.is_dead(*sentence), "seed {seed}");
                 let real = self.turns.stretch.as_ref().map(|s| s.reading.words);

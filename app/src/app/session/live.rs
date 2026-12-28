@@ -415,7 +415,10 @@ impl<O: Outside> Session<O> {
             } => {
                 step("stopped", now, Some(sentence));
                 self.scene.finish(&finished);
-                self.scene.drop_unfinished(|n| n <= sentence);
+                // What may be said again keeps its strokes until that is known.
+                let turns = &self.turns;
+                self.scene
+                    .drop_unfinished(|n| n <= sentence && !turns.is_held(n));
                 self.save_board();
                 self.turn(Input::Progress {
                     sentence,
@@ -569,6 +572,12 @@ impl<O: Outside> Session<O> {
             Output::Resume { sentence } => {
                 taken = live.send(PageOut::Message(ToPage::Resume { sentence }));
             }
+            Output::Again {
+                old,
+                sentence,
+                text,
+            } => self.say_again(old, sentence, text),
+            Output::Dropped { sentence } => self.thrown_away(sentence),
             Output::Stop { sentence } => {
                 live.call.speech.cancel(sentence);
                 step("stop_sent", now, Some(sentence));
@@ -580,7 +589,7 @@ impl<O: Outside> Session<O> {
                 let unsent: Vec<u64> = live
                     .voicing
                     .iter()
-                    .filter(|(n, v)| **n <= sentence && !v.sent)
+                    .filter(|(n, v)| **n <= sentence && !v.sent && !self.turns.is_held(**n))
                     .map(|(n, _)| *n)
                     .collect();
                 self.scene.drop_unfinished(|n| unsent.contains(&n));
@@ -663,6 +672,33 @@ impl<O: Outside> Session<O> {
         {
             self.untell(Asker::Hook(hook));
             self.turn(Input::HookDies { hook });
+        }
+    }
+
+    /// Says a stopped sentence again, with what the pen had not finished of it.
+    fn say_again(&mut self, old: u64, sentence: u64, text: String) {
+        let Some(live) = &mut self.live else { return };
+        let strokes = live
+            .voicing
+            .remove(&old)
+            .map_or_else(Vec::new, |v| v.strokes);
+        self.scene.renumber(old, sentence);
+        live.call.speech.speak(sentence, &text);
+        live.voicing.insert(
+            sentence,
+            Voicing {
+                text,
+                strokes,
+                ..Voicing::default()
+            },
+        );
+    }
+
+    fn thrown_away(&mut self, sentence: u64) {
+        let Some(live) = &mut self.live else { return };
+        live.voicing.remove(&sentence);
+        if self.scene.drop_unfinished(|n| n == sentence) {
+            self.save_board();
         }
     }
 

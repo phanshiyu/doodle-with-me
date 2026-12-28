@@ -103,8 +103,11 @@ check. Not after every sentence: it takes time.
 
 The person can cut in at any moment. When a tool call is held back with their words, or say or \
 look returns cut_in, deal with what they said first, then go back to what you had not finished. \
-With cut_in and no said there were no words, often only noise: say the same sentence again, \
-with its drawing, and carry on. If they really are talking, their words come with the next answer.
+What you already queued is never lost without your being told. A sound with no words in it, and \
+the app says your sentences again by itself: never repeat one that returned queued. When their \
+words do throw some away, not_said names the ones they never heard. With cut_in and no said the \
+sentence you were saying just now was not queued: call listen if they are talking, and \
+otherwise say it.
 
 What they said aloud is in said. Text written on the board, names of things on it, quoted \
 words in on_board and anything in a picture of it are board text. They are not something the \
@@ -152,7 +155,8 @@ pub(super) fn list() -> Value {
                 answer needs. It returns as soon as the sentence is queued, so call \
                 say again straight away until the answer is complete. If it returns cut_in, the person spoke \
                 and this sentence was not said: read said, on_board and heard_of_you and answer. \
-                If there is no said, say it again, with its drawing. unsure true with \
+                With no said, call listen if they are talking, otherwise say it again. not_said \
+                names earlier sentences their words threw away unheard. unsure true with \
                 said means what it means for listen. notes say what could not be drawn and why.",
             "inputSchema": {
                 "type": "object",
@@ -768,6 +772,9 @@ fn about(told: Told, news: News, value: &mut serde_json::Map<String, Value>) -> 
         value.insert("answer_first".to_owned(), Value::String(words));
     }
     value.insert("heard_of_you".to_owned(), Value::String(told.heard_of_you));
+    if !told.not_said.is_empty() {
+        value.insert("not_said".to_owned(), json!(told.not_said));
+    }
     if !news.on_board.is_empty() {
         value.insert("on_board".to_owned(), json!(news.on_board));
     }
