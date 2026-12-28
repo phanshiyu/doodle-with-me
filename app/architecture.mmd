@@ -12,6 +12,7 @@ flowchart TB
     page["page: serves the board page and its socket, on this computer only"]
   end
   subgraph alone["2 Edge: commands that run by themselves"]
+    bridge["bridge: serves the tools over HTTP on this computer, by starting one app for each agent and passing lines"]
     hook["hook: the command the agent runs before each tool call; asks cut-in and exits"]
     setup["setup: the commands the person runs; adds the skill, the MCP server and the hook, has the models fetched, checks, removes"]
   end
@@ -36,6 +37,7 @@ flowchart TB
   main --> agent
   main --> cut-in
   main --> page
+  main --> bridge
   main --> hook
   main --> setup
   main --> session
@@ -76,6 +78,7 @@ flowchart TB
   %% map agent: src/edge/agent/
   %% map cut-in: src/edge/cut_in/
   %% map page: src/edge/page/
+  %% map bridge: src/alone/bridge/
   %% map hook: src/alone/hook/
   %% map setup: src/alone/setup/
   %% map session: src/app/session/
@@ -91,6 +94,7 @@ flowchart TB
   %% packages cut-in: tokio, serde, serde_json, thiserror, tracing
   %% packages page: tokio, axum, include_dir, serde_json, getrandom, subtle, tracing
   %% packages setup: serde, serde_json, thiserror
+  %% packages bridge: tokio, axum, futures_core, serde_json, getrandom, subtle, tracing
   %% packages hook: serde, serde_json
   %% packages session: tokio, tracing
   %% packages turns:

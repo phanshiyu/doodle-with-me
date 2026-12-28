@@ -1,0 +1,80 @@
+# Publishes a version to npm when its tag is pushed. npm trusts this file in this repository, and
+# only when it runs in the `npm` environment, which takes nothing but tags that start with `v`. There
+# is no token anywhere, and npm keeps a signed record of the build that made the packages.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+# Each job asks for what it needs.
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  checked:
+    name: main has it and its checks passed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      checks: read # to see that ci-ok passed
+      contents: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          behind=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .ahead_by)
+          test "$behind" = 0
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=ci-ok" --jq '[.check_runs[] | select(.conclusion == "success")] | length')
+          test "$passed" -ge 1
+
+  build:
+    name: build the packages
+    needs: checked
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: board/.node-version
+          package-manager-cache: false
+      - run: npm ci && npm run build
+        working-directory: board
+      - run: scripts/build-release
+      - run: node scripts/npm-pack.mjs target/release packages
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: packages/*.tgz
+          if-no-files-found: error
+
+  publish:
+    name: publish to npm
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      id-token: write # to prove to npm which workflow this is
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: packages
+      # The programs first, so that the package that asks for them never points at nothing.
+      - run: |
+          case "$GITHUB_REF_NAME" in *-*) tag=beta ;; *) tag=latest ;; esac
+          npm publish --access public --tag "$tag" ./packages/doodle-with-me-darwin-arm64-*.tgz
+          npm publish --access public --tag "$tag" ./packages/doodle-with-me-[0-9]*.tgz

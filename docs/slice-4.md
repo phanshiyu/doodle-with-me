@@ -25,6 +25,23 @@ Also:
 
 macOS on Apple chips comes first. Anywhere else it says so and stops.
 
+## Where Claude Code may not start programs
+
+Some companies let Claude Code reach tool servers at an address on your own computer, but not start one. Then:
+
+```sh
+npx doodle-with-me --http
+```
+
+- macOS starts a small server when you log in. It listens on 127.0.0.1 only. Setup gives Claude Code its address and a secret. Everything else, such as the hook and the skill, is the same.
+- The server is only a door. For each Claude Code session it starts the ordinary app, in the folder that session is in, and passes messages along. macOS itself says which process is calling and where it is, so nobody has to be trusted to say so. The app ends when its session does.
+- It turns away anything without the secret, anything a web page sends (`Origin`), and any name but 127.0.0.1 and localhost.
+- The secret is in a file only you can read, and in Claude Code's own settings.
+- A long wait keeps showing signs of life, because Claude Code gives up on a silent answer after a minute.
+- Updating keeps the choice, the address and the secret. `remove` takes the server out too.
+
+This is for a policy that allows such addresses. If yours forbids tool servers altogether, it isn't a way round that.
+
 ## From your phone
 
 Off unless you turn it on, for one call at a time.
