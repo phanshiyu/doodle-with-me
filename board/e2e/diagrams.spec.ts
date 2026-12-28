@@ -8,7 +8,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { tone, type FakeApp } from "../dev/fake-app.mjs";
 import type { Mark, Stroke, WireElement } from "../src/protocol/messages";
 import { parseToApp, parseToPage } from "../src/protocol/parse";
-import { joinCall, open, received, SHOTS, waitFor } from "./support";
+import { joinCall, loudestOver, open, received, SHOTS, waitFor } from "./support";
 
 interface Case {
   name: string;
@@ -295,4 +295,22 @@ test.describe("on a phone", () => {
       await page.screenshot({ path: join(SHOTS, `phone-${found.name}.png`) });
     });
   }
+});
+
+onCall("the pen moves without a word when there is none", async (page, app) => {
+  const [flow] = CASES;
+  if (flow === undefined) throw new Error("no cases");
+  await all(app, flow);
+  await still(page);
+  const database = marks(flow).find((m) => m.form === "database");
+  if (database === undefined) throw new Error("no database");
+  await loudestOver(page, 100);
+  const moved = { ...database, y: database.y + 160 };
+  const number = ++sentence;
+  const before = received(app, "played").length;
+  app.send({ type: "say", sentence: number, rate: 24_000, words: [], length_ms: 0, strokes: [{ act: "move", shape: "s901", mark: moved, also: [], start_ms: 0, end_ms: 400 }] });
+  app.send({ type: "say_done", sentence: number });
+  await waitFor(app, "played", before + 1);
+  expect(await loudestOver(page, 200)).toBeLessThan(0.01);
+  expect(num(elements(app).get(database.shape), "y")).toBeCloseTo(database.y + 160, 0);
 });

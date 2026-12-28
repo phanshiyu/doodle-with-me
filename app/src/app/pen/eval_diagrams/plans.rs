@@ -29,6 +29,7 @@ impl Ask {
             label: label.to_owned(),
             name: None,
             colour: Colour::Yellow,
+            count: None,
             place: None,
         };
         match self {
@@ -373,6 +374,47 @@ const TWO_BY_TWO: &str = r"quadrantChart
   Own CDN: [0.9, 0.15]
 ";
 
+const BALANCED: &str = r"flowchart LR
+  title Three API servers
+  lb[Load balancer]
+  subgraph api [API servers]
+    a1[API 1]
+    a2[API 2]
+    a3[API 3]
+  end
+  db[(Posts)]
+  lb -->|requests| a1
+  lb -->|requests| a2
+  lb -->|requests| a3
+  api -->|reads| db
+";
+
+const REPLICAS: &str = r"flowchart LR
+  title A primary and its replicas
+  api[API]
+  subgraph db [Posts database]
+    p[(Primary)]
+    r1[(Replica 1)]
+    r2[(Replica 2)]
+  end
+  api -->|writes| p
+  p -->|copies| r1
+  p -->|copies| r2
+";
+
+const SHARDS: &str = r"flowchart LR
+  title Users split in three
+  api[API]
+  subgraph db [Users database]
+    s1[(A to H)]
+    s2[(I to P)]
+    s3[(Q to Z)]
+  end
+  api -->|A to H| s1
+  api -->|I to P| s2
+  api -->|Q to Z| s3
+";
+
 const EAR: &[[u16; 2]] = &[[100, 900], [250, 100], [520, 600]];
 const OTHER_EAR: &[[u16; 2]] = &[[480, 600], [750, 100], [900, 900]];
 const WHISKERS: &[[u16; 2]] = &[[0, 300], [380, 450], [620, 450], [1000, 300]];
@@ -475,6 +517,22 @@ pub(super) const CASES: &[Case] = &[
         ],
         joined: &[("Bakery", "Market square")],
         faults: 4,
+        silence_ms: 6_000,
+    },
+    Case {
+        name: "Copies and what splits",
+        held_out: false,
+        steps: &[
+            Step::Plan("Balanced", BALANCED),
+            Step::Plan("Replicas", REPLICAS),
+            Step::Plan("Shards", SHARDS),
+        ],
+        joined: &[
+            ("Load balancer", "API 3"),
+            ("Primary", "Replica 2"),
+            ("API", "Q to Z"),
+        ],
+        faults: 0,
         silence_ms: 6_000,
     },
 ];

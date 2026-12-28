@@ -619,9 +619,11 @@ impl Turns {
     /// The held sentences are gone. Those never heard at all are named to the agent; of the
     /// others, `heard_of_you` says how far they got.
     fn throw_away(&mut self, out: &mut Vec<Output>) {
-        for number in std::mem::take(&mut self.held) {
+        let held = std::mem::take(&mut self.held);
+        for number in held.iter().copied() {
             if let Some(sentence) = self.sentences.iter().find(|s| s.number == number)
                 && sentence.heard().is_empty()
+                && !sentence.text.is_empty()
             {
                 let mut words = sentence.text.split_whitespace();
                 let mut short: Vec<&str> = words.by_ref().take(MOST_NAMED_WORDS).collect();
@@ -633,8 +635,10 @@ impl Turns {
                 }
                 self.unsaid.push(short.join(" "));
             }
-            out.push(Output::Dropped { sentence: number });
         }
+        // The newest first, so that each drawing goes back to what it was before.
+        let dropped = held.into_iter().rev();
+        out.extend(dropped.map(|sentence| Output::Dropped { sentence }));
     }
 
     /// There were no words after all: the held sentences are said again, in order, each from
@@ -1154,9 +1158,11 @@ impl Turns {
                     self.owe(words, out);
                 }
             } else {
-                // The agent has said something since.
-                self.owed = None;
-                self.waits = Waits::No;
+                // The agent has said something since. Drawing without a word isn't that.
+                if !say.text.is_empty() {
+                    self.owed = None;
+                    self.waits = Waits::No;
+                }
                 self.sentence = self.sentence.saturating_add(1);
                 if self.sentences.len() >= MOST_SENTENCES {
                     self.sentences.pop_front();

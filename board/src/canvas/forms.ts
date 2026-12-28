@@ -46,8 +46,8 @@ const queue = ({ x, y, width, height }: Room): Art[] => {
   return [
     line(body, true),
     oval(x + width - 2 * rx, y, 2 * rx, height),
-    line([[x + width - 2 * rx - 16, y + 8], [x + width - 2 * rx - 16, y + height - 8]]),
-    line([[x + width - 2 * rx - 30, y + 8], [x + width - 2 * rx - 30, y + height - 8]]),
+    line([[x + width - 2 * rx - 6, y + 8], [x + width - 2 * rx - 6, y + height - 8]]),
+    line([[x + width - 2 * rx - 14, y + 8], [x + width - 2 * rx - 14, y + height - 8]]),
   ];
 };
 

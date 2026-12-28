@@ -25,8 +25,10 @@ const RATE: u32 = 24_000;
 const PER_MS: usize = 24;
 /// The voice file holds one style vector for each phoneme count.
 const STYLE_ROWS: usize = 510;
-/// From about this length on, the styles of a voice are nearly the same.
-const STEADY_ROW: usize = 70;
+/// The one everything is spoken in. The voice file has a style for every length of text, and with the
+/// matching ones a long sentence after a short one sounded like a second, deeper woman. Over 70
+/// sentences of a call, this one had no jump in pitch of more than two semitones between sentences.
+const STYLE_ROW: usize = 160;
 const STYLE_LEN: usize = 256;
 const THREADS: usize = 2;
 
@@ -100,11 +102,10 @@ impl Kokoro {
         cancel: &Cancel,
     ) -> Result<Option<Vec<i16>>, VoiceError> {
         let started = Instant::now();
-        let row = style_row(ids.len());
         let style: Vec<f32> = self
             .styles
             .iter()
-            .skip(row.saturating_mul(STYLE_LEN))
+            .skip(STYLE_ROW.saturating_mul(STYLE_LEN))
             .take(STYLE_LEN)
             .copied()
             .collect();
@@ -158,15 +159,6 @@ impl Kokoro {
         );
         Ok(Some(audio))
     }
-}
-
-/// Which style a chunk of this many symbols is spoken in.
-///
-/// The voice file has one for every length. Those for short texts sound like somebody else, and a
-/// sentence starts with a short chunk so that it is heard soon. So short chunks borrow the style of
-/// a longer one, where the styles have stopped changing.
-fn style_row(symbols: usize) -> usize {
-    symbols.saturating_sub(1).clamp(STEADY_ROW, STYLE_ROWS - 1)
 }
 
 impl Speaker for Kokoro {
@@ -295,14 +287,6 @@ fn session(runtime: &Environment, model: &Path) -> ort::Result<Session> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_short_chunk_is_spoken_in_the_same_style_as_a_longer_one() {
-        assert_eq!(style_row(0), style_row(60));
-        assert_eq!(style_row(8), style_row(STEADY_ROW));
-        assert_eq!(style_row(200), 199);
-        assert_eq!(style_row(10_000), STYLE_ROWS - 1);
-    }
 
     fn ready(word: &str, weight: u64) -> Ready {
         Ready {

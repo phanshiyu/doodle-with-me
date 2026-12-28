@@ -8,7 +8,8 @@ Setup downloads these. We don't pack them into anything. Each one comes from one
 
 | Model | Does | Licence | Where the licence is | Where the files come from |
 | --- | --- | --- | --- | --- |
-| SenseVoiceSmall by FunAudioLLM / FunASR, Alibaba Group | speech to text, 240 MB | FunASR Model Open Source License 1.1 | [with SenseVoice's note on it](https://github.com/QwenAudio/SenseVoice/blob/995f3f014d60436dd3f0272b1cad4daa6a46d35c/MODEL_LICENSE.md) | [csukuangfj's ONNX build](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tree/2365baeacb507f821a0c8120fcee3d484dba7a07) |
+| Parakeet Unified English 0.6B by NVIDIA, ONNX files by csukuangfj (sherpa-onnx) | speech to text, 664 MB | NVIDIA Open Model License | [NVIDIA's page](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/) | [an ONNX build](https://huggingface.co/csukuangfj2/sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming/tree/8c3a10fb13408c7a7054f6898958bf1c64a8d6c7) |
+| SenseVoiceSmall by FunAudioLLM / FunASR, Alibaba Group | speech to text if you pick it, 240 MB | FunASR Model Open Source License 1.1 | [with SenseVoice's note on it](https://github.com/QwenAudio/SenseVoice/blob/995f3f014d60436dd3f0272b1cad4daa6a46d35c/MODEL_LICENSE.md) | [csukuangfj's ONNX build](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tree/2365baeacb507f821a0c8120fcee3d484dba7a07) |
 | Kokoro-82M by hexgrad | the voice, 93 MB | Apache-2.0 | [the model's page](https://huggingface.co/hexgrad/Kokoro-82M) | [onnx-community's ONNX build](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/tree/1939ad2a8e416c0acfeecc08a694d14ef25f2231) |
 | Silero VAD by the Silero Team | hearing you start and stop | MIT | [in the source](../speech/src/ears/silero/SILERO_LICENSE) | inside the program |
 

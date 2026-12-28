@@ -63,6 +63,10 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             return;
         };
         match self.status(diagram, &key) {
+            Status::Hidden if self.silent => self.refuse(
+                &format!("show {target}"),
+                "new things are drawn while you explain them, so say a sentence with it",
+            ),
             Status::Hidden => self.reveal(diagram, &key, target),
             Status::Stale => self.update(diagram, &key),
             Status::Shown => self
@@ -88,9 +92,31 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             return;
         };
         match self.status(diagram, &key) {
-            Status::Stale => self.update(diagram, &key),
+            Status::Stale => {
+                self.update(diagram, &key);
+                self.tidy_up(diagram);
+            }
             Status::Theirs => self.refuse(&what, "it is theirs now, so ask them to move it"),
             _ => self.refuse(&what, "it is where the plan has it"),
+        }
+    }
+
+    /// After a change that laid a diagram out afresh, everything else it moved goes too.
+    fn tidy_up(&mut self, diagram: usize) {
+        let Some(found) = self.book.diagrams.get(diagram) else {
+            return;
+        };
+        if !found.in_order() {
+            return;
+        }
+        let stale: Vec<String> = found
+            .pieces
+            .iter()
+            .filter(|p| found.status(&p.key, self.scene) == Status::Stale)
+            .map(|p| p.key.clone())
+            .collect();
+        for key in stale {
+            self.update(diagram, &key);
         }
     }
 

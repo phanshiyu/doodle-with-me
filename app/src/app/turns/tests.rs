@@ -1101,3 +1101,26 @@ fn no_tool_call_is_held_while_the_person_is_talking() {
     sim.partial("and also");
     assert!(!asked_first(&hook(&mut sim, 2)));
 }
+
+#[test]
+fn a_silent_drawing_that_words_throw_away_is_not_named_as_unheard() {
+    let mut sim = Sim::default();
+    sim.say(1, "one two three");
+    sim.say(2, "");
+    sim.remark("No, the other one.");
+    let out = sim.give(Input::Say {
+        call: 3,
+        text: "and".to_owned(),
+    });
+    let told = cut_in(&out).map(|told| told.not_said);
+    assert_eq!(told, Some(vec!["one two three".to_owned()]));
+}
+
+#[test]
+fn drawing_without_a_word_is_not_an_answer() {
+    let mut sim = Sim::default();
+    sim.give(listen(1));
+    sim.remark("How does the queue work?");
+    sim.say(2, "");
+    assert!(asked_first(&hook(&mut sim, 3)));
+}

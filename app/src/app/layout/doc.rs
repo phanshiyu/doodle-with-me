@@ -62,10 +62,13 @@ impl NodeShape {
     /// The colour a shape has when the plan gives none, the same for the whole call.
     pub(crate) const fn colour(self) -> Colour {
         match self {
-            Self::Service | Self::Rounded | Self::Browser | Self::Phone => Colour::Blue,
-            Self::Database | Self::Storage => Colour::Green,
-            Self::Queue | Self::Cache | Self::Decision => Colour::Yellow,
-            Self::Stadium
+            // Services blue, data green, queues yellow, and clients and the rest plain.
+            Self::Service | Self::Rounded => Colour::Blue,
+            Self::Database | Self::Storage | Self::Cache => Colour::Green,
+            Self::Queue | Self::Decision => Colour::Yellow,
+            Self::Browser
+            | Self::Phone
+            | Self::Stadium
             | Self::Cloud
             | Self::Person
             | Self::Circle
@@ -108,6 +111,10 @@ pub(crate) struct Node {
     pub(crate) area: Option<usize>,
     /// The columns of a table, or the lines under a title.
     pub(crate) rows: Vec<String>,
+    /// How many of it, when it stands for several.
+    pub(crate) count: Option<String>,
+    /// The cells it was put in.
+    pub(crate) at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -311,6 +318,14 @@ pub(crate) struct Screen {
     pub(crate) elements: Vec<Element>,
 }
 
+/// One heading with its lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct List {
+    pub(crate) heading: String,
+    /// Each a line; a struck one begins with `~`.
+    pub(crate) lines: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Body {
     Flow(Graph),
@@ -321,6 +336,8 @@ pub(crate) enum Body {
     Grid(Grid),
     Quadrants(Quadrants),
     Screen(Screen),
+    /// Lists side by side.
+    Lists(Vec<List>),
 }
 
 impl Default for Body {

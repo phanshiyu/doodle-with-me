@@ -1,0 +1,91 @@
+/* Our look on Excalidraw: warm paper, mint and coral, and ink outlines printed a little off, like the
+   marker in the logo. Only colours, lines and shadows. Sizes stay, because the view reckons with them.
+   Two classes deep, so that it wins from Excalidraw's own themes. */
+.board .excalidraw {
+  --color-primary: #13805a;
+  --color-primary-darker: #0f6a4a;
+  --color-primary-darkest: #0b5239;
+  --color-primary-hover: #0f6a4a;
+  --color-primary-light: #cdf3e2;
+  --color-primary-light-darker: #a6e8cb;
+  --color-brand-hover: #0f6a4a;
+  --color-brand-active: #0b5239;
+  --color-surface-primary-container: #cdf3e2;
+  --color-on-primary-container: #0b5239;
+  --color-surface-lowest: #fffdf7;
+  --color-surface-low: #fbf5e9;
+  --color-surface-mid: #f6eedd;
+  --color-surface-high: #f3ead8;
+  --color-on-surface: #22201c;
+  --color-selection: #13805a;
+  --select-highlight-color: #48d69b;
+  --focus-highlight-color: #48d69b;
+  --island-bg-color: #fffdf7;
+  --popup-bg-color: #fffdf7;
+  --popup-secondary-bg-color: #fbf5e9;
+  --sidebar-bg-color: #fffdf7;
+  --input-bg-color: #fffdf7;
+  --default-border-color: #e6dcc8;
+  --dialog-border-color: #e6dcc8;
+  --sidebar-border-color: #22201c;
+  --link-color: #13805a;
+  --edge: #22201c;
+  --off: #ff6b4a;
+  --shadow-island: 0 0 0 1.5px var(--edge), 3px 4px 0 0 var(--off);
+  --modal-shadow: 0 0 0 1.5px var(--edge), 5px 6px 0 0 var(--off);
+}
+
+.board .excalidraw.theme--dark {
+  --color-primary: #5fdfab;
+  --color-primary-darker: #86e8c1;
+  --color-primary-darkest: #aef0d6;
+  --color-primary-hover: #86e8c1;
+  --color-primary-light: #17513b;
+  --color-primary-light-darker: #1d6549;
+  --color-brand-hover: #86e8c1;
+  --color-brand-active: #aef0d6;
+  --color-surface-primary-container: #17513b;
+  --color-on-primary-container: #d3f8e8;
+  --color-surface-lowest: #23211d;
+  --color-surface-low: #2a2823;
+  --color-surface-mid: #322f29;
+  --color-surface-high: #3a362f;
+  --color-on-surface: #f2ece0;
+  --color-selection: #5fdfab;
+  --select-highlight-color: #5fdfab;
+  --focus-highlight-color: #5fdfab;
+  --island-bg-color: #23211d;
+  --popup-bg-color: #23211d;
+  --popup-secondary-bg-color: #2a2823;
+  --sidebar-bg-color: #23211d;
+  --input-bg-color: #23211d;
+  --default-border-color: #45413a;
+  --dialog-border-color: #45413a;
+  --sidebar-border-color: #f2ece0;
+  --link-color: #5fdfab;
+  --edge: #cfc7b8;
+  --off: #c94f33;
+}
+
+/* The buttons that float by themselves get the same outline. */
+.board .excalidraw .main-menu-trigger,
+.board .excalidraw .help-icon,
+.board .excalidraw .undo-redo-buttons,
+.board .excalidraw .zoom-actions {
+  background: var(--island-bg-color);
+  box-shadow: 0 0 0 1.5px var(--edge), 2px 3px 0 0 var(--off);
+}
+
+.board .excalidraw .undo-redo-buttons button,
+.board .excalidraw .zoom-actions button {
+  background: transparent;
+}
+
+.board .excalidraw .dropdown-menu .dropdown-menu-container {
+  box-shadow: var(--shadow-island);
+}
+
+/* A shared library of shapes has no place on a call. */
+.board .excalidraw .default-sidebar-trigger {
+  display: none;
+}

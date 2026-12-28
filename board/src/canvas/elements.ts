@@ -139,7 +139,7 @@ function joined(mark: Mark, shown: Omit<Pose, "visible">, whole: boolean): Eleme
   const type = mark.kind === "arrow" ? "arrow" : "line";
   const line = linear(type, mark.shape, mark.x, mark.y, shown.points, {
     stroke: LINE[mark.colour],
-    smooth: mark.kind === "path" || mark.kind === "ring",
+    smooth: mark.kind === "path" || (mark.kind === "ring" && (mark.points ?? []).length === 0),
   });
   if (line === undefined) return [];
   const styled =
@@ -151,7 +151,9 @@ function joined(mark: Mark, shown: Omit<Pose, "visible">, whole: boolean): Eleme
           endArrowhead: ARROWHEADS[mark.head ?? "arrow"],
         }
       : line;
-  const dashed = mark.dashed === true ? { ...styled, strokeStyle: "dashed" as const } : styled;
+  // Over an arrow, thick enough to be seen as pointing it out.
+  const thick = mark.kind === "ring" && (mark.points ?? []).length > 0 ? { ...styled, strokeWidth: 5, opacity: 70 } : styled;
+  const dashed = mark.dashed === true ? { ...thick, strokeStyle: "dashed" as const } : thick;
   // Tied only once it gets there.
   const tied =
     whole && (mark.kind === "arrow" || mark.kind === "line") && dashed.type === "arrow"
@@ -187,9 +189,36 @@ export function markElements(mark: Mark, shown: Omit<Pose, "visible">, fontSize:
   const others = begun
     ? along.flatMap((other) => plain(other, partly(other, 1), other.font ?? fontSize, true))
     : [];
-  const all = [...own, ...others];
-  if (along.length === 0 && mark.form === undefined && mark.rows === undefined) return all;
+  const stack = mark.count === undefined || own.length === 0 ? [] : copies(mark, shown);
+  const badge = mark.count === undefined || !whole ? [] : counted(mark, mark.count);
+  // The copies go underneath, the count on top.
+  const all = [...stack, ...own, ...others, ...badge];
+  if (along.length === 0 && mark.form === undefined && mark.rows === undefined && mark.count === undefined) return all;
   return all.map((element) => ({ ...element, groupIds: [mark.shape] }));
+}
+
+/** How far each copy of a stack stands behind the one before. */
+const BEHIND = 8;
+
+/** The outlines of the others of a stack, up and to the right of the one in front. */
+function copies(mark: Mark, shown: Omit<Pose, "visible">): Element[] {
+  const behind = mark.count === "2" ? [1] : [2, 1];
+  return behind.flatMap((n) => {
+    const at = { ...mark, x: mark.x + n * BEHIND, y: mark.y - n * BEHIND, label: "", rows: [] };
+    return boxed(at, { ...shown, label: "" }, ROWS, false).map((element, i) => ({
+      ...element,
+      // Ids of their own, or they would take the place of the one in front.
+      id: `${mark.shape}~s${String(n)}-${String(i)}`,
+      boundElements: null,
+    }));
+  });
+}
+
+/** "×3" above the top right corner. */
+function counted(mark: Mark, count: string): Element[] {
+  const text = textElement(`×${count}`, mark.font ?? LOOSE, undefined, { id: `${mark.shape}~count` });
+  if (text === undefined) return [];
+  return [{ ...text, x: mark.x + mark.width - text.width / 2 + 2 * BEHIND, y: mark.y - text.height - 2 * BEHIND }];
 }
 
 function plain(mark: Mark, shown: Omit<Pose, "visible">, fontSize: number, whole: boolean): Element[] {
@@ -250,11 +279,22 @@ function table(mark: Mark): Element[] {
     stroke: INK,
     smooth: false,
   });
-  const text = textElement((mark.rows ?? []).join("\n"), ROWS, undefined, {
+  const rows = mark.rows ?? [];
+  // A line of a list that begins with `~` is struck out.
+  const words = rows.map((row) => row.replace(/^~/, ""));
+  const text = textElement(words.join("\n"), ROWS, undefined, {
     id: `${mark.shape}~rows`,
     textAlign: "left",
   });
-  return [...(rule === undefined ? [] : [rule]), ...(text === undefined ? [] : [{ ...text, x: mark.x + 12, y: top + 6 }])];
+  if (text === undefined) return rule === undefined ? [] : [rule];
+  const high = text.height / Math.max(1, rows.length);
+  const strikes = rows.flatMap((row, i) => {
+    if (!row.startsWith("~")) return [];
+    const wide = textElement(words[i] ?? "", ROWS)?.width ?? 0;
+    const y = top + 6 + high * (i + 0.5);
+    return linear("line", `${mark.shape}~strike${String(i)}`, mark.x + 12, y, [[0, 0], [wide, 0]], { stroke: INK, smooth: false }) ?? [];
+  });
+  return [...(rule === undefined ? [] : [rule]), { ...text, x: mark.x + 12, y: top + 6 }, ...strikes];
 }
 
 /** Where the words of a box sit, and which way they are held. */

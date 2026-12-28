@@ -159,7 +159,7 @@ onCall("a stop takes the box and leaves the person's arrow, untied", async (page
   await expect.poll(() => arrow()?.["endBinding"]).toMatchObject({ elementId: "s1" });
   app.send({ type: "stop", sentence: 1 });
   await expect.poll(() => arrow()?.["endBinding"]).toBeNull();
-  await expect.poll(() => colourAt(page, 420, 340)).toBe("ffffff");
+  await expect.poll(() => colourAt(page, 420, 340)).toBe("fffdf7");
   await settle(page);
   expect(gone(app)).toEqual([]);
   // The arrow is still drawn.
@@ -175,7 +175,7 @@ onCall("the newer version of a shape wins, whichever side has it", async (page, 
   // The app's is newer: the page takes it, and has nothing to say.
   app.send({ type: "board", shapes: [ellipse("e", 9, 800)] });
   await expect.poll(() => colourAt(page, 860, 465)).toBe(GREEN);
-  expect(await colourAt(page, 660, 465)).toBe("ffffff");
+  expect(await colourAt(page, 660, 465)).toBe("fffdf7");
   await settle(page);
   expect(received(app, "shapes")).toEqual([]);
 
@@ -183,7 +183,7 @@ onCall("the newer version of a shape wins, whichever side has it", async (page, 
   app.send({ type: "board", shapes: [ellipse("e", 2, 200)] });
   await expect.poll(() => at(told(app).get("e"), "x")).toBe(800);
   expect(await colourAt(page, 860, 465)).toBe(GREEN);
-  expect(await colourAt(page, 260, 465)).toBe("ffffff");
+  expect(await colourAt(page, 260, 465)).toBe("fffdf7");
 });
 
 onCall("what went into a dying line is sent again", async (page, app) => {
@@ -214,7 +214,7 @@ onCall("a box cut by a lost line comes back with the app's board", async (page, 
   say(app, 1, 6000, { ...box("s1", 300, 260), end_ms: 5000 });
   await expect.poll(() => colourAt(page, 320, 265)).toBe(YELLOW);
   app.drop();
-  await expect.poll(() => colourAt(page, 320, 265)).toBe("ffffff");
+  await expect.poll(() => colourAt(page, 320, 265)).toBe("fffdf7");
   await waitFor(app, "join", 2);
   app.send({ type: "board", shapes: [still("s1", 300, 260)] });
   await expect.poll(() => colourAt(page, 310, 270)).toBe(BLUE);

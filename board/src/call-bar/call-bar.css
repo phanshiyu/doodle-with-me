@@ -1,29 +1,29 @@
 /* The call bar, captions and join panel. They follow the theme picked inside Excalidraw. */
 :root {
-  --paper: #fff;
-  --ink: #1b1b1f;
-  --soft: #ececf4;
-  --faint: #5c5c66;
-  --you: #c2255c;
-  --agent: #3f7409;
+  --paper: #fffdf7;
+  --ink: #22201c;
+  --soft: #f3ead8;
+  --faint: #645d50;
+  --you: #b93a1a;
+  --agent: #13754f;
   --danger-paper: #ffe3e3;
   --danger-ink: #b02525;
-  --accent: #6965db;
-  --shadow: 0 0 1px rgb(0 0 0 / 35%), 0 3px 12px rgb(0 0 0 / 10%);
+  --accent: #13805a;
+  --shadow: 0 0 0 1.5px #22201c, 3px 4px 0 0 #48d69b;
   color-scheme: light;
 }
 
 :root[data-theme="dark"] {
-  --paper: #232329;
-  --ink: #e3e3e8;
-  --soft: #31303b;
-  --faint: #b0b0ba;
-  --you: #faa2c1;
-  --agent: #a9e34b;
+  --paper: #23211d;
+  --ink: #f2ece0;
+  --soft: #3a362f;
+  --faint: #bdb4a4;
+  --you: #ffa089;
+  --agent: #5fdfab;
   --danger-paper: #4a2327;
   --danger-ink: #ffb3b3;
-  --accent: #a8a5ff;
-  --shadow: 0 0 1px rgb(255 255 255 / 30%), 0 3px 12px rgb(0 0 0 / 50%);
+  --accent: #5fdfab;
+  --shadow: 0 0 0 1.5px #cfc7b8, 3px 4px 0 0 #1f8a61;
   color-scheme: dark;
 }
 
