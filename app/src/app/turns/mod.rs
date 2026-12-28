@@ -556,7 +556,7 @@ impl Turns {
     /// Words went out some other way than as what a `listen` returned. A `listen` that already
     /// waits ends at once: it may have been sent with the very call that took them.
     /// Their words reached the agent. Unsure ones it may rightly leave unanswered.
-    fn reached(&mut self, unsure: bool) {
+    const fn reached(&mut self, unsure: bool) {
         if !unsure {
             self.waits = Waits::ForAnAnswer;
         }

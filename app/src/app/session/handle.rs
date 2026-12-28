@@ -2,12 +2,12 @@
 
 use tokio::sync::{mpsc, oneshot};
 
-use crate::domain::page::{Activity, FromPage};
+use crate::domain::page::FromPage;
 use crate::domain::ports::{Later, SpeechEvent, SpeechSink};
 
-use crate::domain::talk::{Looking, News, Planning, Told, Want};
+use crate::domain::talk::{Looking, Planning, Want};
 
-use super::{Held, Listened, Looked, Msg, PageOut, Sayed, Started, Took};
+use super::{About, Held, Listened, Looked, Msg, PageOut, Sayed, Started, Took};
 
 #[derive(Debug, Clone)]
 pub(crate) struct Handle {
@@ -99,14 +99,9 @@ impl Handle {
         self.send(Msg::Microphone { page, samples }).await;
     }
 
-    /// `doing` is the kind of tool about to run, if one is.
-    pub(crate) async fn hook_asks(
-        &self,
-        hook: u64,
-        doing: Option<Option<Activity>>,
-    ) -> Option<Held> {
+    pub(crate) async fn hook_asks(&self, hook: u64, about: About) -> Option<Held> {
         let (reply, answer) = oneshot::channel();
-        self.send(Msg::HookAsks { hook, reply, doing }).await;
+        self.send(Msg::HookAsks { hook, reply, about }).await;
         answer.await.ok().flatten()
     }
 

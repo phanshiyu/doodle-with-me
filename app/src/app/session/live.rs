@@ -10,10 +10,12 @@ use crate::app::turns::{Input, Output};
 use crate::domain::page::{Activity, CallState, FromPage, ToPage, Who, Word};
 use crate::domain::ports::{SpeechEvent, SpeechLost};
 
-use crate::domain::talk::{News, Planning, Told, Want};
+use crate::domain::talk::{Planning, Told, Want};
 
 use super::seeing::{Asker, Seeing};
-use super::{Call, Held, Listened, Looked, Msg, Outside, PageOut, Sayed, Session, Started, Took};
+use super::{
+    About, Call, Held, Listened, Looked, Msg, Outside, PageOut, Sayed, Session, Started, Took,
+};
 
 /// How long `start` waits for the person to join.
 const JOIN_MS: u64 = 60_000;
@@ -36,8 +38,7 @@ pub(super) struct Voicing {
 /// A hook waiting to hear whether its tool may run.
 struct Hook {
     reply: oneshot::Sender<Option<Held>>,
-    /// The kind of tool it is about to run, if it is about to run one.
-    doing: Option<Option<Activity>>,
+    about: About,
 }
 
 /// After this long with nothing said or done, the page says that the agent is thinking.
@@ -187,9 +188,9 @@ impl<O: Outside> Session<O> {
                 }
             }
             Msg::Speech(event) => self.speech(event),
-            Msg::HookAsks { hook, reply, doing } => match &mut self.live {
+            Msg::HookAsks { hook, reply, about } => match &mut self.live {
                 Some(live) => {
-                    live.hooks.insert(hook, Hook { reply, doing });
+                    live.hooks.insert(hook, Hook { reply, about });
                     self.turn(Input::HookAsks { hook });
                 }
                 None => {
@@ -696,11 +697,10 @@ impl<O: Outside> Session<O> {
         // The tool runs, and nothing is being said: the page says what kind of thing it is.
         if told.is_none()
             && quiet
-            && let Some(Some(what)) = waiting.doing
+            && let About::Tool(Some(what)) = waiting.about
         {
             self.doing(what);
         }
-        let Some(live) = &mut self.live else { return };
         let answer = told.map(|(told, news)| Held::Words(Box::new(told), news));
         if waiting.reply.send(answer).is_err() {
             self.untell(Asker::Hook(hook));

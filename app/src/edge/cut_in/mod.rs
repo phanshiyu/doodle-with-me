@@ -12,7 +12,7 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
-use crate::app::session::{Handle, Held};
+use crate::app::session::{About, Handle, Held};
 use crate::domain::hook::{Answer, FromHook, Greeting, MOST_LINE, folder};
 use crate::domain::ports::{Later, Running};
 use crate::domain::talk::{News, Told};
@@ -139,13 +139,13 @@ async fn serve(stream: UnixStream, session: &Handle, greeting: &Greeting, hook: 
         return;
     }
     // A hook of another session reads the greeting and leaves.
-    let doing = match line(&mut reader).await {
-        Some(FromHook::Ask) => None,
-        Some(FromHook::Using(kind)) => Some(kind),
+    let about = match line(&mut reader).await {
+        Some(FromHook::Ask) => About::Nothing,
+        Some(FromHook::Using(kind)) => About::Tool(kind),
         Some(FromHook::Forgot) => return session.forgot().await,
         _ => return,
     };
-    let (told, news, say_first) = match session.hook_asks(hook, doing).await {
+    let (told, news, say_first) = match session.hook_asks(hook, about).await {
         Some(Held::Words(told, news)) => (*told, news, false),
         Some(Held::SayFirst) => (Told::default(), News::default(), true),
         None => (Told::default(), News::default(), false),

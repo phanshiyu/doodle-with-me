@@ -75,6 +75,15 @@ pub(crate) enum Started {
     Failed(String),
 }
 
+/// What a hook is asking before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum About {
+    /// Not a tool: nothing is about to run.
+    Nothing,
+    /// A tool is about to run, of this kind if it is one we have a word for.
+    Tool(Option<Activity>),
+}
+
 /// Why a hook's tool call is held back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Held {
@@ -173,8 +182,7 @@ pub(crate) enum Msg {
     HookAsks {
         hook: u64,
         reply: oneshot::Sender<Option<Held>>,
-        /// The kind of tool about to run, if one is.
-        doing: Option<Option<Activity>>,
+        about: About,
     },
     HookAcks {
         hook: u64,
