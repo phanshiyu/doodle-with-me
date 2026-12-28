@@ -489,6 +489,7 @@ fn a_say_while_the_person_is_still_talking_returns_without_words() {
             heard_of_you: String::new(),
             answer_first: None,
             not_said: Vec::new(),
+            unclear: false,
         })
     );
 }
@@ -626,6 +627,7 @@ fn listen_gives_up_after_90_seconds() {
             heard_of_you: String::new(),
             answer_first: None,
             not_said: Vec::new(),
+            unclear: false,
         })
     );
 }
@@ -1125,4 +1127,36 @@ fn drawing_without_a_word_is_not_an_answer() {
     // While it is still being drawn nothing is held.
     sim.give(Input::Played { sentence: drawn });
     assert!(asked_first(&hook(&mut sim, 3)));
+}
+
+/// The agent asks `question`, it is played to the end, and then comes a sound nobody can make out.
+fn mumbled_after(sim: &mut Sim, call: u64, question: &str) -> Option<bool> {
+    let sentence = sim.say(call, question);
+    sim.give(Input::Played { sentence });
+    sim.give(listen(call.saturating_add(1)));
+    sim.talk();
+    sim.pass(400);
+    let mut out = sim.quiet("");
+    out.extend(sim.give(Input::Unclear));
+    out.extend(sim.pass(1_000));
+    listened(&out).map(|told| told.unclear)
+}
+
+#[test]
+fn a_sound_after_a_question_is_told_once_in_a_row() {
+    let mut sim = Sim::default();
+    assert_eq!(
+        mumbled_after(&mut sim, 1, "Shall I add a cache?"),
+        Some(true)
+    );
+    assert_eq!(mumbled_after(&mut sim, 3, "Was that a yes?"), None);
+    // After real words it is mentioned again.
+    sim.remark("Yes, please.");
+    assert_eq!(mumbled_after(&mut sim, 5, "And a queue?"), Some(true));
+}
+
+#[test]
+fn a_sound_that_answers_no_question_is_not_mentioned() {
+    let mut sim = Sim::default();
+    assert_eq!(mumbled_after(&mut sim, 1, "This is the queue."), None);
 }

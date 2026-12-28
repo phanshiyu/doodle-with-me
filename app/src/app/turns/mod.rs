@@ -57,6 +57,8 @@ pub(crate) struct Clock {
 pub(crate) enum Input {
     /// Only time has passed.
     Tick,
+    /// Speech heard real speech just now and could not make out a word of it.
+    Unclear,
     Talking {
         at_ms: u64,
     },
@@ -327,6 +329,17 @@ struct Listening {
     for_look: bool,
 }
 
+/// Whether there is a sound to tell the agent about that nobody could make out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Mumble {
+    #[default]
+    No,
+    /// It came after a question, and the next `listen` says so.
+    ToTell,
+    /// Told. Another is not mentioned until there have been words.
+    Told,
+}
+
 /// Whether the person is waiting for the agent to say something about their words.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Waits {
@@ -375,6 +388,7 @@ pub(crate) struct Turns {
     given: VecDeque<Given>,
     owed: Option<Owed>,
     waits: Waits,
+    mumble: Mumble,
     listening: Option<Listening>,
     says: VecDeque<Asking>,
     hook: Option<Hold>,
@@ -432,6 +446,7 @@ impl Turns {
     fn take(&mut self, clock: Clock, input: Input, out: &mut Vec<Output>) {
         match input {
             Input::Tick => {}
+            Input::Unclear => self.unclear(),
             Input::Talking { at_ms } => self.talking(at_ms, out),
             Input::Quiet { at_ms } => self.quiet(clock, at_ms, false, out),
             Input::Heard {
@@ -555,6 +570,23 @@ impl Turns {
 
     /// Words went out some other way than as what a `listen` returned. A `listen` that already
     /// waits ends at once: it may have been sent with the very call that took them.
+    /// A sound nobody could make out only matters as an answer to a question the person has
+    /// heard: then the agent can ask what it was.
+    fn unclear(&mut self) {
+        let asked = self
+            .sentences
+            .iter()
+            .rev()
+            .find(|sentence| !sentence.text.is_empty())
+            .is_some_and(|last| {
+                last.ended == Some(Ended::Played) && last.text.trim_end().ends_with(['?', '？'])
+            });
+        let nothing_else = !self.busy() && !self.live() && self.waiting.is_empty();
+        if asked && nothing_else && self.mumble == Mumble::No {
+            self.mumble = Mumble::ToTell;
+        }
+    }
+
     /// Their words reached the agent. Unsure ones it may rightly leave unanswered.
     const fn reached(&mut self, unsure: bool) {
         if !unsure {
@@ -932,6 +964,7 @@ impl Turns {
             heard_of_you,
             answer_first: None,
             not_said,
+            unclear: false,
         }
     }
 
@@ -967,6 +1000,7 @@ impl Turns {
                 heard_of_you: parts.join(" "),
                 answer_first: None,
                 not_said: self.unsaid.clone(),
+                unclear: false,
             }),
         });
     }
@@ -1090,6 +1124,7 @@ impl Turns {
                 hold.count = hold.count.saturating_sub(1);
             }
         }
+        self.mumble = Mumble::No;
         out.push(Output::Remark { text: text.clone() });
         self.waiting.push_back(Waiting { text, doubtful });
     }
@@ -1160,6 +1195,10 @@ impl Turns {
             } else {
                 // The agent has said something since. Drawing without a word isn't that.
                 if !say.text.is_empty() {
+                    // Said something else: the sound is no longer what's being talked about.
+                    if self.mumble == Mumble::ToTell {
+                        self.mumble = Mumble::Told;
+                    }
                     self.owed = None;
                     self.waits = Waits::No;
                 }
@@ -1187,8 +1226,10 @@ impl Turns {
             return;
         };
         let call = listening.call;
-        let ready = !self.busy() && self.hook.is_none() && !self.waiting.is_empty();
-        if !ready && clock.now_ms < listening.until_ms {
+        let free = !self.busy() && self.hook.is_none();
+        let ready = free && !self.waiting.is_empty();
+        let unclear = free && !ready && !listening.for_look && self.mumble == Mumble::ToTell;
+        if !ready && !unclear && clock.now_ms < listening.until_ms {
             return;
         }
         let for_look = listening.for_look;
@@ -1198,7 +1239,11 @@ impl Turns {
         } else {
             None
         };
-        let told = self.told(call, said);
+        let mut told = self.told(call, said);
+        if unclear {
+            self.mumble = Mumble::Told;
+            told.unclear = true;
+        }
         let words = told.said.clone();
         if words.is_some() {
             self.reached(told.unsure);

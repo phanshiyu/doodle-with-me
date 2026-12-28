@@ -15,6 +15,7 @@ fn engines(per_word: Duration) -> Engines {
     Engines {
         ear: Box::new(FakeEar::new()),
         recogniser: Box::new(FakeRecogniser),
+        backup: None,
         speaker: Box::new(FakeSpeaker { per_word }),
         ears_name: "e".to_owned(),
         words_name: "w".to_owned(),

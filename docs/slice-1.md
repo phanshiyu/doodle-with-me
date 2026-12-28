@@ -40,6 +40,7 @@ Speech to app:
 - `talking { at_ms }`: somebody started to talk. Sent within 150 ms of their first sound.
 - `quiet { at_ms }`: 200 ms without speech. `at_ms` is where the speech ended.
 - `heard { from_ms, until_ms, text, sure, settled }`: the words from `from_ms` to `until_ms`. After each `quiet` one comes with `settled: true`, and it covers everything since the last `taken`, so the model hears whole sentences and a later reading replaces an earlier one with the same `from_ms`. While somebody keeps talking, one with `settled: false` comes about every 200 ms for the first 800 ms and then every 300 ms, and covers only what was said since the last pause, so it stays quick. One of those can still arrive just after a `quiet`; the settled one always follows. `sure` is true or false.
+- `unclear { until_ms }`: there was real speech up to here and no model could make out a word of it. It follows the empty `heard`.
 - `voice { sentence, rate, words: [{ text, start_ms, end_ms }], length_ms }`: comes before the first sound of the sentence. `rate` is samples per second and depends on the voice model. The times and `length_ms` may be estimates.
 - `voice_done { sentence }`, `cancelled { sentence }`
 - `failed { what, sentence? }`: `what` is a fixed code, never text from the call: `models`, `recognition`, `synthesis`, `phonemes`, `too_long` or `bad_message`.
@@ -139,6 +140,7 @@ Each call gets a folder in `.doodle-with-me/` in the project: `board.json` and `
 7. Nothing from a stopped sentence is ever played or drawn afterwards.
 8. `listen` never waits while words that went out another way are still unanswered. The agent often sends `say` and `listen` in one go and gets neither answer until both are back, so a `listen` that kept waiting would leave both sides silent. It ends with `answer_first`, once for the same words: an agent that chose to say nothing can listen on.
 9. A sentence that returned `queued: true` is played to its end, or cut or thrown away by words and then named to the agent, in `heard_of_you` or `not_said`. Nothing disappears silently.
+10. When at least 250 ms of speech gives no words, speech tries once more: the same sound twice in a row, and then a second model (SenseVoice), believed only if it says three words or fewer. If there is still nothing and the agent's last sentence was a question the person heard to the end, `listen` returns `{ unclear: true }` so it can ask what they said. It does that once until there are words again.
 
 ## The page
 

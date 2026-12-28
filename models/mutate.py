@@ -30,8 +30,9 @@ CASES = [
     ("a nod never hands the floor back", 'Post([kind |-> "resume", n |-> sentence])\n     ELSE', "UNCHANGED chan\n     ELSE", "PageAgrees"),
     ("a tool call is held over words", '/\\ Ready = {}\n  /\\ unsaid_reply = "owes"', '/\\ unsaid_reply = "owes"', "OneHoldForEachRemark"),
     ("a tool call is held again for the same words", "/\\ unsaid_reply' = \"asked\" /\\ asked' = TRUE", "/\\ UNCHANGED unsaid_reply /\\ asked' = TRUE", "OneHoldForEachRemark"),
-    ("words given to a dying hook are forgotten", "/\\ deaths' = deaths + 1 /\\ hook' = {}\n  /\\ UNCHANGED <<quietly, dropped, speech,",
-     "/\\ deaths' = deaths + 1 /\\ hook' = {} /\\ waiting' = waiting \\ hook\n  /\\ UNCHANGED <<quietly, dropped, person, ticks, words, remark, open, sound,", "AllWordsArrive"),
+    ("a sound is still to be mentioned after words", "/\\ mumble' = \"no\"", "/\\ UNCHANGED mumble", "NoMumbleOverWords"),
+    ("words given to a dying hook are forgotten", "/\\ deaths' = deaths + 1 /\\ hook' = {}\n  /\\ UNCHANGED <<mumble, quietly, dropped, speech,",
+     "/\\ deaths' = deaths + 1 /\\ hook' = {} /\\ waiting' = waiting \\ hook\n  /\\ UNCHANGED <<mumble, quietly, dropped, person, ticks, words, remark, open, sound,", "AllWordsArrive"),
 ]
 java, jar = sys.argv[1:]
 bad = 0

@@ -75,6 +75,8 @@ pub(crate) struct Picks {
     pub(crate) ears: Option<String>,
     pub(crate) words: Option<String>,
     pub(crate) voice: Option<String>,
+    /// The speech to text model asked when the one above finds no words in real speech.
+    pub(crate) backup: Option<String>,
 }
 
 /// A chosen model whose files have been checked.
@@ -92,6 +94,8 @@ pub(crate) struct Chosen {
     pub(crate) ears: Model,
     pub(crate) words: Model,
     pub(crate) voice: Model,
+    /// None when it is the same model as `words`.
+    pub(crate) backup: Option<Model>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -117,25 +121,44 @@ pub(crate) enum ModelsError {
 /// The models picked, or the defaults, with every file hashed. That reads them whole, which
 /// takes under a second. A file is taken from the first folder that has it.
 pub(crate) fn choose(dirs: &[PathBuf], picks: &Picks) -> Result<Chosen, ModelsError> {
-    let mut list: List = serde_json::from_str(LIST)?;
-    let ears = take(&mut list, Slot::Ears, picks.ears.as_deref())?;
-    let words = take(&mut list, Slot::Words, picks.words.as_deref())?;
-    let voice = take(&mut list, Slot::Voice, picks.voice.as_deref())?;
+    let [ears, words, voice] = slots(picks)?;
+    let backup = backup(picks, &words)?;
     // All names are known before the slow part.
     Ok(Chosen {
         ears: check(dirs, ears)?,
         words: check(dirs, words)?,
         voice: check(dirs, voice)?,
+        backup: backup.map(|entry| check(dirs, entry)).transpose()?,
     })
 }
 
-fn chosen(picks: &Picks) -> Result<[Entry; 3], ModelsError> {
+fn slots(picks: &Picks) -> Result<[Entry; 3], ModelsError> {
     let mut list: List = serde_json::from_str(LIST)?;
     Ok([
         take(&mut list, Slot::Ears, picks.ears.as_deref())?,
         take(&mut list, Slot::Words, picks.words.as_deref())?,
         take(&mut list, Slot::Voice, picks.voice.as_deref())?,
     ])
+}
+
+/// The second speech to text model, if it is another one than `words`.
+fn backup(picks: &Picks, words: &Entry) -> Result<Option<Entry>, ModelsError> {
+    let mut list: List = serde_json::from_str(LIST)?;
+    let Some(name) = picks.backup.as_ref().or(list.defaults.backup.as_ref()) else {
+        return Ok(None);
+    };
+    if *name == words.name {
+        return Ok(None);
+    }
+    let name = name.clone();
+    take(&mut list, Slot::Words, Some(&name)).map(Some)
+}
+
+/// Every model these picks use.
+fn chosen(picks: &Picks) -> Result<Vec<Entry>, ModelsError> {
+    let [ears, words, voice] = slots(picks)?;
+    let backup = backup(picks, &words)?;
+    Ok([ears, words, voice].into_iter().chain(backup).collect())
 }
 
 const fn megabytes(bytes: u64) -> u64 {
@@ -440,7 +463,7 @@ mod tests {
         let lines = describe(&["/nonexistent".into()], &Picks::default()).unwrap_or_default();
         assert_eq!(
             lines.last().map(String::as_str),
-            Some("Still to download: 756 MB")
+            Some("Still to download: 996 MB")
         );
         assert!(lines.iter().any(|line| line.contains("Parakeet Unified")));
     }
@@ -468,7 +491,7 @@ mod tests {
         let lines = describe(std::slice::from_ref(&dir), &Picks::default()).unwrap_or_default();
         assert_eq!(
             lines.last().map(String::as_str),
-            Some("Still to download: 664 MB")
+            Some("Still to download: 903 MB")
         );
         std::fs::remove_dir_all(&dir).ok();
     }

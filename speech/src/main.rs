@@ -103,6 +103,13 @@ fn load(
         .map_err(|error| ("models", of(&chosen.ears.name, &error)))?;
     let recogniser = words::load(runtime, &chosen.words.adapter, &chosen.words.files)
         .map_err(|error| ("recognition", of(&chosen.words.name, &error)))?;
+    let backup = chosen
+        .backup
+        .map(|model| {
+            words::load(runtime, &model.adapter, &model.files)
+                .map_err(|error| ("recognition", of(&model.name, &error)))
+        })
+        .transpose()?;
     let speaker = voice::load(
         runtime,
         &chosen.voice.adapter,
@@ -113,6 +120,7 @@ fn load(
     Ok(server::Engines {
         ear,
         recogniser,
+        backup,
         speaker,
         ears_name: chosen.ears.name,
         words_name: chosen.words.name,
@@ -255,6 +263,7 @@ mod tests {
                 ears: Some("a".to_owned()),
                 words: Some("b".to_owned()),
                 voice: Some("c".to_owned()),
+                backup: None,
             })
         );
     }

@@ -74,6 +74,120 @@ pub(crate) fn load(
     }
 }
 
+/// Speech of at least this long that gave no words is worth a second try.
+pub(crate) const WORTH_ANOTHER_MS: u64 = 250;
+/// Longer sound that gives no words is not a short answer somebody is waiting to have heard.
+const MOST_AGAIN: usize = 16_000 * 10;
+/// The quiet between the two copies of the sound.
+const BETWEEN: usize = 3_200;
+/// The most words taken from the other model: it makes up sentences out of noise, not answers.
+const MOST_OTHER_WORDS: usize = 3;
+
+/// A reading of `samples`. When they held `spoken_ms` of real speech, enough to be a short answer,
+/// and the first model found nothing, it is tried again.
+pub(crate) fn read(
+    first: &mut dyn Recogniser,
+    other: Option<&mut (dyn Recogniser + 'static)>,
+    samples: &[i16],
+    spoken_ms: u64,
+) -> Result<Heard, WordsError> {
+    let heard = first.transcribe(samples)?;
+    if spoken_ms < WORTH_ANOTHER_MS || !heard.text.is_empty() {
+        return Ok(heard);
+    }
+    again(first, other, samples)
+}
+
+/// Tries again with speech the first reading found no words in: first the same sound twice in a
+/// row, keeping one of the two, then the other model, whose answer counts only if it is short.
+/// Measured with `scripts/eval words`; see docs/evals.md.
+fn again(
+    first: &mut dyn Recogniser,
+    other: Option<&mut (dyn Recogniser + 'static)>,
+    samples: &[i16],
+) -> Result<Heard, WordsError> {
+    if samples.len() > MOST_AGAIN {
+        return Ok(Heard::default());
+    }
+    let mut twice = samples.to_vec();
+    twice.resize(twice.len().saturating_add(BETWEEN), 0);
+    twice.extend_from_slice(samples);
+    let mut heard = first.transcribe(&twice)?;
+    let said: Vec<&str> = heard.text.split_whitespace().collect();
+    heard.text = said
+        .iter()
+        .take(said.len().div_ceil(2))
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !heard.text.is_empty() {
+        return Ok(heard);
+    }
+    let Some(other) = other else {
+        return Ok(Heard::default());
+    };
+    let heard = other.transcribe(samples)?;
+    let short = heard.text.split_whitespace().count() <= MOST_OTHER_WORDS;
+    Ok(if short { heard } else { Heard::default() })
+}
+
+#[cfg(test)]
+mod again_tests {
+    use super::*;
+
+    /// Says `text` once it is given more than `from` samples.
+    struct Says {
+        text: &'static str,
+        from: usize,
+    }
+
+    impl Recogniser for Says {
+        fn transcribe(&mut self, samples: &[i16]) -> Result<Heard, WordsError> {
+            let text = if samples.len() > self.from {
+                self.text
+            } else {
+                ""
+            };
+            Ok(Heard {
+                text: text.to_owned(),
+                sure: true,
+            })
+        }
+    }
+
+    fn tried(first: &mut Says, other: Option<&'static str>) -> Option<String> {
+        let mut other = other.map(|text| Says { text, from: 0 });
+        let other = other.as_mut().map(|o| o as &mut dyn Recogniser);
+        again(first, other, &[0; 100]).ok().map(|heard| heard.text)
+    }
+
+    #[test]
+    fn one_of_the_two_is_kept() {
+        let mut first = Says {
+            text: "Yes. Yes.",
+            from: 100,
+        };
+        assert_eq!(tried(&mut first, None).as_deref(), Some("Yes."));
+    }
+
+    #[test]
+    fn the_other_model_is_believed_only_when_it_says_little() {
+        let silent = || Says {
+            text: "never",
+            from: usize::MAX,
+        };
+        assert_eq!(
+            tried(&mut silent(), Some("Hold on.")).as_deref(),
+            Some("Hold on.")
+        );
+        assert_eq!(
+            tried(&mut silent(), Some("I was telling you that.")).as_deref(),
+            Some("")
+        );
+        assert_eq!(tried(&mut silent(), None).as_deref(), Some(""));
+    }
+}
+
 /// What every adapter has to do.
 #[cfg(test)]
 pub(crate) mod suite {

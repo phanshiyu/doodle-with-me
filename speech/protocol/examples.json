@@ -9,6 +9,7 @@
     { "type": "talking", "at_ms": 3200 },
     { "type": "quiet", "at_ms": 5120 },
     { "type": "heard", "from_ms": 3200, "until_ms": 5120, "text": "Put a queue there.", "sure": true, "settled": true },
+    { "type": "unclear", "until_ms": 5120 },
     {
       "type": "voice",
       "sentence": 7,
