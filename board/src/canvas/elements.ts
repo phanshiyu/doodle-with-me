@@ -297,7 +297,9 @@ function boxed(mark: Mark, shown: Omit<Pose, "visible">, fontSize: number, whole
   if (shape === undefined) return [];
   const art = (built?.art ?? []).flatMap((each, i) => part(each, `${mark.shape}~a${String(i)}`, mark.colour) ?? []);
   const rows = mark.rows !== undefined && whole ? table(mark) : [];
-  const under = [shape, ...art, ...rows];
+  // Excalidraw paints a shape's words straight after the shape, wherever they stand in the list. So
+  // where the art covers the whole shape, the unseen shape has to come after it.
+  const under = hidden ? [...art, shape, ...rows] : [shape, ...art, ...rows];
   if (shown.label === "") return under;
   const measured = textElement(shown.label, fontSize, mark.shape);
   if (measured === undefined) return under;
