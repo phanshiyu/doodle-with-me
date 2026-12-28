@@ -452,9 +452,16 @@ fn edge_pieces(
     // Words keep off the parts, and off the edges of the areas.
     let mut taken: Vec<Rect> = placed.parts.clone();
     taken.extend(placed.frames.iter().flat_map(|f| borders(*f)));
+    taken.extend(
+        placed.frames.iter().zip(&input.frames).map(|(f, named)| {
+            Rect::new(f.x + (f.width - named.title) / 2.0, f.y, named.title, 40.0)
+        }),
+    );
+    // And off the other arrows.
+    let drawn: Vec<Vec<Rect>> = routes.iter().map(|way| strips(way)).collect();
     let mut seen: BTreeMap<(End, End), u32> = BTreeMap::new();
     let mut made = Vec::new();
-    for ((edge, from, to), way) in joined.into_iter().zip(routes) {
+    for (i, ((edge, from, to), way)) in joined.into_iter().zip(routes).enumerate() {
         let (Some(one), Some(other)) = (pieces.get(&from), pieces.get(&to)) else {
             continue;
         };
@@ -464,7 +471,15 @@ fn edge_pieces(
         let way = if edge.label.is_empty() {
             way
         } else {
-            let (way, words) = labelled(&way, edge_room(edge), &taken);
+            let mut off = taken.clone();
+            off.extend(
+                drawn
+                    .iter()
+                    .enumerate()
+                    .filter(|(other, _)| *other != i)
+                    .flat_map(|(_, strips)| strips.iter().copied()),
+            );
+            let (way, words) = labelled(&way, edge_room(edge), &off);
             taken.push(words);
             way
         };
@@ -492,6 +507,14 @@ fn edge_pieces(
         made.push(drawn);
     }
     made
+}
+
+/// A way as thin strips, one for each of its parts.
+fn strips(way: &[Point]) -> Vec<Rect> {
+    way.windows(2)
+        .filter_map(Rect::around)
+        .map(|r| r.grown(1.0))
+        .collect()
 }
 
 /// The thin strips along the four edges of an area.

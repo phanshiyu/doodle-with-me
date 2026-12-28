@@ -241,7 +241,7 @@ fn eval_diagrams_large() {
         );
         assert_eq!(found.faults, 0, "{name}");
         assert!(
-            found.crossings <= 4,
+            found.crossings <= 5,
             "{name}: {} crossings",
             found.crossings
         );

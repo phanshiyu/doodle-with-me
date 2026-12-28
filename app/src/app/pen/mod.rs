@@ -5,7 +5,7 @@
 
 use crate::domain::page::{Colour, Kind, Mark, Stroke, Word};
 use crate::domain::talk::{BULLET, Edit, Place, STRUCK, Side, Want, Wanted};
-use crate::scene::{Act, Cells, Item, Point, Rect, Scene, Thing, ThingKind, check, pixel};
+use crate::scene::{Act, Cells, Item, Point, Rect, Scene, Thing, ThingKind, check, path_of, pixel};
 
 use crate::app::layout::route::{self, End};
 use crate::app::layout::{Book, list_size};
@@ -119,6 +119,19 @@ const fn end(thing: &Thing) -> End {
         rect: thing.rect,
         kind: thing.kind,
     }
+}
+
+/// The way an arrow takes when what it joins has moved or grown: square cornered if it was, as
+/// the arrows of a diagram with areas are.
+fn way_between(things: &[Thing], a: &Thing, b: &Thing, old: &Mark) -> Vec<Point> {
+    let around = blockers(things, a, b);
+    let square = path_of(old)
+        .windows(2)
+        .all(|w| matches!(w, [p, q] if (p.0 - q.0).abs() < 2.0 || (p.1 - q.1).abs() < 2.0));
+    square
+        .then(|| route::square(a.rect, b.rect, &around))
+        .flatten()
+        .unwrap_or_else(|| route::route(end(a), end(b), &around, false))
 }
 
 /// Whether a thing takes room that others should leave alone.
@@ -816,8 +829,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                         return None;
                     }
                     let (a, b) = (at(from)?, at(to)?);
-                    let path = route::route(end(a), end(b), &blockers(&things, a, b), false);
-                    return Some(along(mark.clone(), &path));
+                    return Some(along(mark.clone(), &way_between(&things, a, b, mark)));
                 }
                 if mark.kind != Kind::Ring || !item.around.iter().any(|id| ids.contains(&id)) {
                     return None;
@@ -828,7 +840,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                     let way = match (&arrow.ends[0], &arrow.ends[1]) {
                         (Some(from), Some(to)) => {
                             let (a, b) = (at(from)?, at(to)?);
-                            route::route(end(a), end(b), &blockers(&things, a, b), false)
+                            way_between(&things, a, b, mark)
                         }
                         _ => return None,
                     };

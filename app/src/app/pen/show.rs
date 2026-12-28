@@ -1,11 +1,11 @@
 //! Showing the parts of a planned diagram, one at a time, and bringing what is on the board up to
 //! a changed plan.
 
-use crate::app::layout::{Diagram, Piece, Status, route};
+use crate::app::layout::{Diagram, Piece, Status};
 use crate::domain::page::{Kind, Mark};
 use crate::scene::{Item, Rect, Thing, pixel};
 
-use super::{MOST_SHOWN, Plan, along, blockers, end};
+use super::{MOST_SHOWN, Plan, along, way_between};
 
 /// Whether two things lie on each other, one not being inside the other.
 fn on(a: Rect, b: Rect) -> bool {
@@ -185,8 +185,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 let (mut a, mut b) = (a.clone(), b.clone());
                 a.rect = after(from).unwrap_or(a.rect);
                 b.rect = after(to).unwrap_or(b.rect);
-                let way = route::route(end(&a), end(&b), &blockers(&things, &a, &b), false);
-                along(old.clone(), &way)
+                along(old.clone(), &way_between(&things, &a, &b, &old))
             };
             if new != old {
                 arrows.push(new);
@@ -390,8 +389,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             return piece.mark.clone();
         }
         let things = self.scene.things();
-        let way = route::route(end(a), end(b), &blockers(&things, a, b), false);
-        along(piece.mark.clone(), &way)
+        along(piece.mark.clone(), &way_between(&things, a, b, &piece.mark))
     }
 
     fn draw_piece(&mut self, diagram: usize, key: &str) {
@@ -495,7 +493,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             ) else {
                 continue;
             };
-            let way = route::route(end(a), end(b), &blockers(&things, a, b), false);
+            let way = way_between(&things, a, b, &old);
             let mut mark = along(old, &way);
             mark.label.clone_from(&piece.mark.label);
             others.push(mark);

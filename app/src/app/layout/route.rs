@@ -674,6 +674,26 @@ pub(crate) fn lanes(
     Some(straighten(&way)).filter(|way| clear(way))
 }
 
+/// A square cornered way from one thing to another, by the sides that face each other. `None`
+/// when there is none.
+pub(crate) fn square(a: Rect, b: Rect, solid: &[Rect]) -> Option<Vec<Point>> {
+    let ((ax, ay), (bx, by)) = (a.centre(), b.centre());
+    let (leaving, entering) = faces(a, b, (bx - ax).abs() >= (by - ay).abs());
+    let mut all = solid.to_vec();
+    all.extend([a, b]);
+    let minding = Minding {
+        solid: &all,
+        soft: &[],
+        used: &[],
+    };
+    lanes(
+        (a, b),
+        (port(a, leaving, 0, 1), leaving),
+        (port(b, entering, 0, 1), entering),
+        minding,
+    )
+}
+
 /// Upright and level stretches that lie on each other are set side by side.
 pub(crate) fn side_by_side(ways: &mut [Vec<Point>]) {
     for upright in [true, false] {
