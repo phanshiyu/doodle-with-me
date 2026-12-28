@@ -5,16 +5,19 @@ mod decode;
 mod frontend;
 #[cfg(test)]
 mod frontend_vectors;
+/// The sound both front ends are checked on.
+#[cfg(test)]
+pub(super) use frontend_vectors::signal as test_signal;
 
 use std::path::Path;
 
-use decode::Tokens;
 use frontend::{Cmvn, Fbank, ROW_LEN, lfr};
 use ort::environment::Environment;
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Tensor;
 
+use super::text::Tokens;
 use super::{Heard, Recogniser, WordsError};
 use crate::sound::to_float;
 
@@ -124,7 +127,7 @@ impl Recogniser for SenseVoice {
         if shape.last().and_then(|n| usize::try_from(*n).ok()) != Some(self.tokens.len()) {
             return Err(WordsError::Run);
         }
-        Ok(self.tokens.read(scores))
+        Ok(decode::read(&self.tokens, scores))
     }
 }
 

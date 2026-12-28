@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::fs::File;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -115,17 +115,17 @@ pub(crate) enum ModelsError {
 }
 
 /// The models picked, or the defaults, with every file hashed. That reads them whole, which
-/// takes under a second.
-pub(crate) fn choose(dir: &Path, picks: &Picks) -> Result<Chosen, ModelsError> {
+/// takes under a second. A file is taken from the first folder that has it.
+pub(crate) fn choose(dirs: &[PathBuf], picks: &Picks) -> Result<Chosen, ModelsError> {
     let mut list: List = serde_json::from_str(LIST)?;
     let ears = take(&mut list, Slot::Ears, picks.ears.as_deref())?;
     let words = take(&mut list, Slot::Words, picks.words.as_deref())?;
     let voice = take(&mut list, Slot::Voice, picks.voice.as_deref())?;
     // All names are known before the slow part.
     Ok(Chosen {
-        ears: check(dir, ears)?,
-        words: check(dir, words)?,
-        voice: check(dir, voice)?,
+        ears: check(dirs, ears)?,
+        words: check(dirs, words)?,
+        voice: check(dirs, voice)?,
     })
 }
 
@@ -142,8 +142,21 @@ const fn megabytes(bytes: u64) -> u64 {
     bytes.div_ceil(1_000_000)
 }
 
+/// The folders to look in: those given, and `<first>-extra` beside the first if there is one, so
+/// that models fetched by hand need not go into a folder somebody else owns.
+pub(crate) fn with_extra(given: &[PathBuf]) -> Vec<PathBuf> {
+    let mut dirs = given.to_vec();
+    let extra = given.first().and_then(|first| {
+        let mut name = first.file_name()?.to_os_string();
+        name.push("-extra");
+        Some(first.with_file_name(name))
+    });
+    dirs.extend(extra.filter(|extra| extra.is_dir() && !given.contains(extra)));
+    dirs
+}
+
 /// The chosen models in words: name, maker, licence, and how much is still to be downloaded.
-pub(crate) fn describe(dir: &Path, picks: &Picks) -> Result<Vec<String>, ModelsError> {
+pub(crate) fn describe(dirs: &[PathBuf], picks: &Picks) -> Result<Vec<String>, ModelsError> {
     let mut lines = Vec::new();
     let mut missing = 0_u64;
     for entry in chosen(picks)? {
@@ -153,8 +166,10 @@ pub(crate) fn describe(dir: &Path, picks: &Picks) -> Result<Vec<String>, ModelsE
             .values()
             // Only the size is looked at here. The fingerprint is checked before use.
             .filter(|file| {
-                std::fs::metadata(dir.join(&file.path))
-                    .map_or(true, |found| found.len() != file.size)
+                !dirs.iter().any(|dir| {
+                    std::fs::metadata(dir.join(&file.path))
+                        .is_ok_and(|found| found.len() == file.size)
+                })
             })
             .map(|file| file.size)
             .sum();
@@ -174,10 +189,10 @@ pub(crate) fn describe(dir: &Path, picks: &Picks) -> Result<Vec<String>, ModelsE
     Ok(lines)
 }
 
-/// Downloads whatever of the chosen models is missing or not the pinned file.
+/// Downloads into the first folder whatever of the chosen models no folder has.
 pub(crate) fn download(
     curl: fetch::Curl<'_>,
-    dir: &Path,
+    dirs: &[PathBuf],
     picks: &Picks,
     say: &mut dyn FnMut(&str),
 ) -> Result<(), DownloadError> {
@@ -190,7 +205,14 @@ pub(crate) fn download(
                 size: file.size,
                 sha256: &file.sha256,
             };
-            fetch::one(curl, dir, wanted)?;
+            // A file another folder already has is not fetched again.
+            let elsewhere = dirs
+                .iter()
+                .skip(1)
+                .any(|dir| fetch::is(&dir.join(&file.path), &file.sha256));
+            if let (false, Some(first)) = (elsewhere, dirs.first()) {
+                fetch::one(curl, first, wanted)?;
+            }
         }
     }
     Ok(())
@@ -238,11 +260,22 @@ pub(crate) fn remove(dir: &Path) -> Result<Option<String>, ModelsError> {
 /// Every voice in the list, for the tests that try them all.
 #[cfg(test)]
 pub(crate) fn voices() -> Vec<String> {
+    listed(Slot::Voice)
+}
+
+/// Every speech to text model in the list.
+#[cfg(test)]
+pub(crate) fn recognisers() -> Vec<String> {
+    listed(Slot::Words)
+}
+
+#[cfg(test)]
+fn listed(slot: Slot) -> Vec<String> {
     serde_json::from_str::<List>(LIST)
         .map(|list| {
             list.models
                 .into_iter()
-                .filter(|entry| entry.slot == Slot::Voice)
+                .filter(|entry| entry.slot == slot)
                 .map(|entry| entry.name)
                 .collect()
         })
@@ -267,11 +300,18 @@ fn take(list: &mut List, slot: Slot, asked: Option<&str>) -> Result<Entry, Model
     Ok(list.models.remove(at))
 }
 
-fn check(dir: &Path, entry: Entry) -> Result<Model, ModelsError> {
+fn check(dirs: &[PathBuf], entry: Entry) -> Result<Model, ModelsError> {
     tracing::info!(model = %entry.name, licence = %entry.licence, "checking model");
     let mut files = BTreeMap::new();
     for (key, pinned) in &entry.files {
-        let path = dir.join(&pinned.path);
+        let path = dirs
+            .iter()
+            .map(|dir| dir.join(&pinned.path))
+            .find(|path| path.is_file())
+            .ok_or_else(|| ModelsError::Missing {
+                model: entry.name.clone(),
+                file: pinned.path.clone(),
+            })?;
         let found = File::open(&path)
             .and_then(hash)
             .map_err(|_| ModelsError::Missing {
@@ -373,12 +413,40 @@ mod tests {
 
     #[test]
     fn what_is_still_to_download_is_said() {
-        let lines = describe(Path::new("/nonexistent"), &Picks::default()).unwrap_or_default();
+        let lines = describe(&["/nonexistent".into()], &Picks::default()).unwrap_or_default();
         assert_eq!(
             lines.last().map(String::as_str),
-            Some("Still to download: 333 MB")
+            Some("Still to download: 756 MB")
         );
-        assert!(lines.iter().any(|line| line.contains("SenseVoiceSmall")));
+        assert!(lines.iter().any(|line| line.contains("Parakeet Unified")));
+    }
+
+    /// Somebody who has the voice already, as after the first beta, is told of the new model only.
+    #[test]
+    fn what_is_already_there_is_not_downloaded_again() {
+        let dir = std::env::temp_dir().join(format!("dwm-update-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let Some(list) = list() else { return };
+        let voice = list
+            .models
+            .iter()
+            .find(|entry| entry.name == "kokoro-heart");
+        assert!(voice.is_some());
+        for file in voice.iter().flat_map(|entry| entry.files.values()) {
+            let path = dir.join(&file.path);
+            assert!(
+                path.parent()
+                    .is_some_and(|p| std::fs::create_dir_all(p).is_ok())
+            );
+            // Only the size is looked at, so an empty file made that long will do.
+            assert!(File::create(&path).is_ok_and(|made| made.set_len(file.size).is_ok()));
+        }
+        let lines = describe(std::slice::from_ref(&dir), &Picks::default()).unwrap_or_default();
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some("Still to download: 664 MB")
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -414,7 +482,7 @@ mod tests {
             voice: Some("nobody".to_owned()),
             ..Picks::default()
         };
-        let error = choose(Path::new("/nonexistent"), &picks).err();
+        let error = choose(&["/nonexistent".into()], &picks).err();
         assert_eq!(
             error.map(|e| e.to_string()).as_deref(),
             Some("there is no voice model called nobody")
@@ -423,8 +491,10 @@ mod tests {
 
     #[test]
     fn a_missing_file_names_its_model() {
-        let error = choose(Path::new("/nonexistent"), &Picks::default()).err();
-        assert!(matches!(error, Some(ModelsError::Missing { model, .. }) if model == "sensevoice"));
+        let error = choose(&["/nonexistent".into()], &Picks::default()).err();
+        assert!(
+            matches!(error, Some(ModelsError::Missing { model, .. }) if model == "parakeet-unified")
+        );
     }
 
     #[test]
@@ -447,7 +517,10 @@ mod tests {
             )]),
             settings: BTreeMap::new(),
         };
-        let checked = check(Path::new(env!("CARGO_MANIFEST_DIR")), entry);
+        let checked = check(
+            &["/nonexistent".into(), env!("CARGO_MANIFEST_DIR").into()],
+            entry,
+        );
         assert!(matches!(checked, Err(ModelsError::Mismatch { .. })));
     }
 

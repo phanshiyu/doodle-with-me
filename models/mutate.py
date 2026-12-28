@@ -9,20 +9,24 @@ HERE = pathlib.Path(__file__).parent / "turns"
 SPEC, CONFIG = (HERE / "Turns.tla").read_text(), (HERE / "Turns.cfg").read_text()
 SMALL = CONFIG.replace("MaxSentences = 3", "MaxSentences = 2").replace("MaxRemarks = 3", "MaxRemarks = 2")
 CASES = [
-    ("a nod after the agent finished is dropped", 'final = "none" \\/ Live THEN waiting', 'final = "none" \\/ floor = "ducked" THEN waiting', "NoAnswerIsLost"),
+    ("a nod after the agent finished is dropped", 'kept == final # "none" /\\ ~Live', 'kept == final # "none" /\\ floor # "ducked"', "NoAnswerIsLost"),
     ("the page plays a sentence that was stopped", "(IF m.n > pageDead THEN Append(line, m.n) ELSE line)", "Append(line, m.n)", "StoppedStaysStopped"),
     ("stop leaves the queue alone", "line' = SelectSeq(line, LAMBDA n : n > m.n)", "line' = line", "StoppedStaysStopped"),
-    ("say hands over what a hook is showing", '/\\ agent = "away" /\\ hook = {} /\\ Ready # {}\n  /\\ HandOver(Ready)', '/\\ agent = "away" /\\ waiting # {}\n  /\\ HandOver(waiting)', "NothingToldTwice"),
+    ("a waiting listen is left waiting on words that went out", 'THEN agent\' = "away" /\\ aside\' = "told"\n  ELSE', 'THEN aside\' = "owed" /\\ UNCHANGED agent\n  ELSE', "NeverBothWait"),
+    ("a later listen waits on words that went out", 'IF aside = "owed"\n     THEN', 'IF FALSE\n     THEN', "NeverBothWait"),
+    ("say hands over what a hook is showing", '/\\ hook = {} /\\ Ready # {}\n  /\\ HandOver(Ready)', '/\\ waiting # {}\n  /\\ HandOver(waiting)', "NothingToldTwice"),
     ("say talks over the person", '/\\ (person = "quiet" \\/ floor = "ducked" \\/ Noise)', "", "NeverTalksOverThem"),
     ("a nod stops the agent", '/\\ (w = "sure" \\/', '/\\ (w \\in {"sure", "nod"} \\/', "NodNeverStops"),
     ("sound without words stops the agent", '/\\ (w = "sure" \\/', "/\\ (w = \"sure\" \\/ (w = \"none\" /\\ ticks' = Patience) \\/", "SoundNeverStops"),
     ("unsure words stop at the first reading", '(w \\in Doubt /\\ w = words))\n          THEN', "w \\in Doubt)\n          THEN", "UnsureNeverStopsAlone"),
     ("sure words over noise do not stop", ' \\/ Live) /\\ (w', ') /\\ (w', "SureWordsStop"),
     ("the voice stays ducked under noise", "/\\ ticks' = Patience\n               THEN floor' = \"free\" /\\ Post", "/\\ FALSE\n               THEN floor' = \"free\" /\\ Post", "SoundGivesVoiceBack"),
-    ("a remark without words is handed over", 'IF final = "none" \\/ Live THEN waiting', "IF Live THEN waiting", "OnlyWordsAreTold"),
+    ("a remark without words is handed over", 'kept == final # "none" /\\ ~Live', "kept == ~Live", "OnlyWordsAreTold"),
+    ("the sound is forgotten at each pause", "sound' = IF open' = {} THEN {} ELSE sound", "sound' = {}", "OpenWordsKeepTheirSound"),
+    ("a finished remark stays in the sound", '''sound' = IF person = "talking" THEN {remark} ELSE {}''', "UNCHANGED sound", "FinishedIsForgotten"),
     ("a nod never hands the floor back", 'Post([kind |-> "resume", n |-> sentence])\n     ELSE', "UNCHANGED chan\n     ELSE", "PageAgrees"),
     ("words given to a dying hook are forgotten", "/\\ deaths' = deaths + 1 /\\ hook' = {}\n  /\\ UNCHANGED <<speech,",
-     "/\\ deaths' = deaths + 1 /\\ hook' = {} /\\ waiting' = waiting \\ hook\n  /\\ UNCHANGED <<person, ticks, words, remark,", "AllWordsArrive"),
+     "/\\ deaths' = deaths + 1 /\\ hook' = {} /\\ waiting' = waiting \\ hook\n  /\\ UNCHANGED <<person, ticks, words, remark, open, sound,", "AllWordsArrive"),
 ]
 java, jar = sys.argv[1:]
 bad = 0

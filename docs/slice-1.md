@@ -16,7 +16,7 @@ The app logs when each step happens, never what was said.
 
 ## App and speech process
 
-The app listens on a Unix socket in a new folder only the user can open, starts `doodle-speech <socket path> --models <folder>`, and the child connects. Messages never go over stdout, because the speech libraries like to print there.
+The app listens on a Unix socket in a new folder only the user can open, starts `doodle-speech <socket path> --models <folder>`, and the child connects. Speech also looks in a `<folder>-extra` beside it, if there is one, so models fetched by hand need not go into a folder somebody else owns. Messages never go over stdout, because the speech libraries like to print there.
 
 Each frame is `kind: u8`, `length: u32` little endian, then the payload. A payload over 1 MiB ends the connection.
 
@@ -32,19 +32,21 @@ App to speech:
 
 - `speak { sentence, text }`: make this sentence. Sentences are made in order.
 - `cancel { sentence }`: drop this sentence and every one before it. No sound for them is sent after `cancelled`.
-- `taken { until_ms }`: the app has used the words up to here. Forget that sound.
+- `taken { until_ms }`: the app has used the words up to here. Forget that sound. It sends this when a remark is finished, or at once for talking it drops while it holds no words.
 
 Speech to app:
 
 - `ready { ears, words, voice }`: models are loaded, with the name of each.
 - `talking { at_ms }`: somebody started to talk. Sent within 150 ms of their first sound.
 - `quiet { at_ms }`: 200 ms without speech. `at_ms` is where the speech ended.
-- `heard { from_ms, until_ms, text, sure, settled }`: the words since the last `taken`. After each `quiet` one comes with `settled: true`. While somebody keeps talking, one with `settled: false` comes about every 200 ms for the first 800 ms and then every 300 ms. One of those can still arrive just after a `quiet`; the settled one always follows. `sure` is true or false.
+- `heard { from_ms, until_ms, text, sure, settled }`: the words from `from_ms` to `until_ms`. After each `quiet` one comes with `settled: true`, and it covers everything since the last `taken`, so the model hears whole sentences and a later reading replaces an earlier one with the same `from_ms`. While somebody keeps talking, one with `settled: false` comes about every 200 ms for the first 800 ms and then every 300 ms, and covers only what was said since the last pause, so it stays quick. One of those can still arrive just after a `quiet`; the settled one always follows. `sure` is true or false.
 - `voice { sentence, rate, words: [{ text, start_ms, end_ms }], length_ms }`: comes before the first sound of the sentence. `rate` is samples per second and depends on the voice model. The times and `length_ms` may be estimates.
 - `voice_done { sentence }`, `cancelled { sentence }`
 - `failed { what, sentence? }`: `what` is a fixed code, never text from the call: `models`, `recognition`, `synthesis`, `phonemes`, `too_long` or `bad_message`.
 
-Speech keeps only the last 30 seconds that weren't `taken`. So the app takes each settled `heard`, keeps the words itself and adds the next ones to them until the person has finished. A long story then loses nothing.
+Speech keeps the sound until it is `taken`, at most 30 seconds. Past 20 seconds, the next readings start at the last pause, and the app keeps what was read before it. So a long story loses nothing.
+
+A `taken` can arrive after speech has already read a later pause with the old words in it. The app ignores that reading, and speech reads the pause again without them.
 
 If the speech process dies, the app starts it again and says the unfinished sentences are stopped. After three deaths in a minute it gives up, and the agent's tools say why.
 
@@ -53,6 +55,7 @@ If the speech process dies, the app starts it again and says the unfinished sent
 There are three jobs: hearing you start and stop (`ears`), speech to text (`words`) and text to speech (`voice`). You pick a model for each. Every model gets one file of code, its adapter, and that's the only place that knows how the model works.
 
 - `speech/models.json` lists the models: name, job, adapter, files with their SHA-256, licence, and settings such as the voice's name. A second voice for the same adapter is a new entry and needs no code.
+- `--models` can be given more than once. Each file is taken from the first folder that has it.
 - `doodle-speech --ears NAME --words NAME --voice NAME` picks them. The defaults are in `models.json`.
 - An adapter may run the model itself or talk to another program that does.
 - Every adapter for the same job passes the same tests: it cancels in time, says what it can't do, and sends no sound after a cancel.
@@ -91,7 +94,7 @@ Page to app:
 ## The agent's tools
 
 - `start {}`: opens the board and waits up to 60 s for the person to join. Says whether they did.
-- `listen {}`: returns `{ said, heard_of_you }` when the person has finished (with `unsure: true` when `said` is a few words speech wasn't sure of), `{ nothing_yet: true }` after 90 s, or `{ ended: true }`.
+- `listen {}`: returns `{ said, heard_of_you }` when the person has finished (with `unsure: true` when `said` is a few words speech wasn't sure of), `{ nothing_yet: true }` after 90 s, or `{ ended: true }`. It returns `{ answer_first }` when the person's last words already went out with a `say`, a `look` or a hook and the agent hasn't said anything since.
 - `say { text, boxes? }`: one sentence. A box is `{ label, colour?, right_of?, on_word? }`. It returns as soon as the sentence is queued, so the agent can write the next one while the first plays. If the person cut in, it returns `{ cut_in: true, heard_of_you, said? }` and says nothing.
 - `end {}`
 
@@ -122,13 +125,14 @@ Each call gets a folder in `.doodle-with-me/` in the project: `board.json` and `
 
 [A formal model](../models/turns/Turns.tla) checks these.
 
-1. The person has finished after 600 ms of quiet. It's 400 ms after a finished sentence of three words or more that speech is sure of, and 1.6 s if the words end in a way that nobody ends a sentence ("and", "but", "the").
+1. A remark is all the talking until the person has finished. They have finished after 600 ms of quiet. It's 400 ms after a finished sentence of three words or more that speech is sure of, and 1.6 s if the words end in a way that nobody ends a sentence ("and", "but", "the").
 2. While the agent is talking, `talking` ducks at once.
 3. Words stop the agent when speech is sure of them, or when two readings in a row begin with the same real word. Listening noises ("mm-hm", "yeah", "right", "okay", "I see") never do. If nothing stopped it by the time of the quiet, it carries on, and a nod or up to three unsure words are dropped. If its last sentence had ended before that quiet, they're an answer and are kept.
 4. Sound with no words never stops the agent. After 1.5 s of it the voice comes back up, even if the sound goes on, and nobody waits for it to end. Words that show up later still count.
 5. A remark with no words is dropped. After a stop, queued sentences are dropped, and `listen` waits for the person to finish.
 6. What the person said is given to the agent exactly once. A hook is shown the words, prints them, and then acknowledges; until then nothing else hands them over.
 7. Nothing from a stopped sentence is ever played or drawn afterwards.
+8. `listen` never waits while words that went out another way are still unanswered. The agent often sends `say` and `listen` in one go and gets neither answer until both are back, so a `listen` that kept waiting would leave both sides silent. It ends with `answer_first`, once for the same words: an agent that chose to say nothing can listen on.
 
 ## The page
 

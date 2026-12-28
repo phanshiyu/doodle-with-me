@@ -1,6 +1,6 @@
 //! Takes requests from the app, gives each engine a thread and drops what was cancelled.
 
-mod listening;
+pub(crate) mod listening;
 mod outbox;
 
 use std::os::unix::net::UnixStream;
@@ -216,7 +216,11 @@ fn transcribe(mut words: Box<dyn Recogniser>, from_ears: &Receiver<Heard>, outbo
                     let job = listening.quiet(at_ms);
                     report(words.as_mut(), &listening, &job, outbox);
                 }
-                Heard::Taken(until_ms) => listening.taken(until_ms),
+                Heard::Taken(until_ms) => {
+                    if let Some(job) = listening.taken(until_ms) {
+                        report(words.as_mut(), &listening, &job, outbox);
+                    }
+                }
             }
             next = from_ears.try_recv().ok();
         }

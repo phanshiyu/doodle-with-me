@@ -223,6 +223,16 @@ fn hooked(mcp: &mut Mcp, scratch: &Scratch, page: &Page) {
     );
     assert!(printed.contains("Stop that."), "{printed}");
     assert_eq!(hook(scratch, "a"), "", "told once");
+    // The hook took the words and nothing was said since, so the first listen is ended to say
+    // they still need an answer. The next one waits.
+    let listen = mcp.tool("listen", &json!({}));
+    let reminder = mcp.result(listen);
+    // The words the refused `say` took are still unanswered too.
+    assert_eq!(
+        reminder.get("answer_first"),
+        Some(&json!("No, not there. Stop that."))
+    );
+    assert_eq!(reminder.get("said"), None);
     let listen = mcp.tool("listen", &json!({}));
     // A cancelled listen gets no answer and takes nothing.
     mcp.write(&format!(

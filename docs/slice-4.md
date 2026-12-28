@@ -10,7 +10,7 @@ npx doodle-with-me
 
 1. It gets the program made for your computer, from the same npm release. No install scripts run, and nothing is built on your machine.
 2. It shows what it will add to Claude Code, and asks once: the tools, the hook that lets you cut in, permission for the tools (a call can't stop for a yes at every sentence), and the skill that teaches your agent some phone manners. It keeps a dated copy of any settings file it changes.
-3. It downloads the speech models, about 330 MB, from fixed addresses. Each file is checked against its known fingerprint before it's used. A broken download carries on where it stopped.
+3. It downloads the speech models, about 760 MB, from fixed addresses. Each file is checked against its known fingerprint before it's used. A broken download carries on where it stopped.
 4. It says it's ready. In Claude Code, say "doodle with me".
 
 Also:

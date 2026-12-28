@@ -46,7 +46,7 @@ pub(crate) fn part(target: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn is(path: &Path, sha256: &str) -> bool {
+pub(super) fn is(path: &Path, sha256: &str) -> bool {
     File::open(path)
         .and_then(super::hash)
         .is_ok_and(|found| found == sha256)

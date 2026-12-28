@@ -71,6 +71,9 @@ pub(crate) enum Input {
     },
     Listen {
         call: u64,
+        /// A `look` waiting to hear what cut in. What it gets goes out with the look, not with a
+        /// `listen` the agent made.
+        for_look: bool,
     },
     Say {
         call: u64,
@@ -303,6 +306,17 @@ struct Hold {
 struct Listening {
     call: u64,
     until_ms: u64,
+    for_look: bool,
+}
+
+/// Words that went out with a `say`, a `look` or a hook, and that the agent has said nothing
+/// since. It may not have seen them: it can't until every call it made together has come back.
+#[derive(Debug, Default)]
+struct Owed {
+    words: Vec<String>,
+    /// The `listen` that was ended to say they still need an answer. There is only ever one, so
+    /// an agent that chooses to stay silent can listen on.
+    told_by: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -329,6 +343,7 @@ pub(crate) struct Turns {
     /// Finished remarks not yet handed over.
     waiting: VecDeque<Waiting>,
     given: VecDeque<Given>,
+    owed: Option<Owed>,
     listening: Option<Listening>,
     says: VecDeque<Asking>,
     hook: Option<Hold>,
@@ -340,8 +355,10 @@ pub(crate) struct Turns {
     sentences: VecDeque<Sentence>,
     /// The agent was stopped and hasn't been told.
     cut: bool,
-    /// The words up to here are ours.
+    /// Speech was told it may forget the sound up to here.
     taken_ms: u64,
+    /// The last words are in for the talking up to here.
+    resolved_ms: u64,
 }
 
 impl Turns {
@@ -389,17 +406,7 @@ impl Turns {
                     self.partial(from_ms, &text, sure, out);
                 }
             }
-            Input::Listen { call } => {
-                if let Some(old) = self.listening.replace(Listening {
-                    call,
-                    until_ms: clock.now_ms.saturating_add(LISTEN_MS),
-                }) {
-                    out.push(Output::Listened {
-                        call: old.call,
-                        told: Told::default(),
-                    });
-                }
-            }
+            Input::Listen { call, for_look } => self.listen(clock, call, for_look, out),
             Input::Say { call, text } => {
                 if self.says.len() < MOST_SAYS {
                     self.says.push_back(Asking {
@@ -460,6 +467,61 @@ impl Turns {
                     self.give_up(&closing, out);
                 }
             }
+        }
+    }
+
+    fn listen(&mut self, clock: Clock, call: u64, for_look: bool, out: &mut Vec<Output>) {
+        // With new words ready, it gets those, and the older ones need no reminder.
+        let ready = !self.busy() && self.hook.is_none() && !self.waiting.is_empty();
+        if !for_look && !ready && self.remind(call, out) {
+            return;
+        }
+        if let Some(old) = self.listening.replace(Listening {
+            call,
+            until_ms: clock.now_ms.saturating_add(LISTEN_MS),
+            for_look,
+        }) {
+            out.push(Output::Listened {
+                call: old.call,
+                told: Told::default(),
+            });
+        }
+    }
+
+    /// Ends the `listen` call to say that words it never returned still need an answer, unless
+    /// that was done for them before.
+    fn remind(&mut self, call: u64, out: &mut Vec<Output>) -> bool {
+        let Some(owed) = &mut self.owed else {
+            return false;
+        };
+        if owed.told_by.is_some() {
+            return false;
+        }
+        owed.told_by = Some(call);
+        out.push(Output::Listened {
+            call,
+            told: Told {
+                answer_first: Some(owed.words.join(" ")),
+                ..Told::default()
+            },
+        });
+        true
+    }
+
+    /// Words went out some other way than as what a `listen` returned. A `listen` that already
+    /// waits ends at once: it may have been sent with the very call that took them.
+    fn owe(&mut self, words: String, out: &mut Vec<Output>) {
+        let owed = self.owed.get_or_insert_default();
+        owed.words.push(words);
+        owed.told_by = None;
+        if let Some(call) = self
+            .listening
+            .as_ref()
+            .filter(|l| !l.for_look)
+            .map(|l| l.call)
+        {
+            self.listening = None;
+            self.remind(call, out);
         }
     }
 
@@ -539,8 +601,8 @@ impl Turns {
     }
 
     fn partial(&mut self, from_ms: u64, text: &str, sure: bool, out: &mut Vec<Output>) {
-        // One that begins before the words we took would repeat them. The next one won't.
-        if from_ms < self.taken_ms {
+        // One about talking whose last words are in comes too late to count.
+        if from_ms < self.resolved_ms || from_ms < self.taken_ms {
             return;
         }
         let Some(stretch) = &mut self.stretch else {
@@ -572,6 +634,11 @@ impl Turns {
         sure: bool,
         out: &mut Vec<Output>,
     ) {
+        // Speech was told to forget part of what this covers after it had read it, and reads it
+        // again without that part. Taking this one would say those words twice.
+        if from_ms < self.taken_ms {
+            return;
+        }
         // One reading answers every stretch that ended up to where it was read.
         let mut answered: Option<Closing> = None;
         while self
@@ -614,12 +681,16 @@ impl Turns {
         out: &mut Vec<Output>,
     ) {
         let words = classify(text);
-        self.taken_ms = self.taken_ms.max(closing.quiet_ms);
-        out.push(Output::Taken {
-            until_ms: closing.quiet_ms,
-        });
+        self.resolved_ms = self.resolved_ms.max(closing.quiet_ms);
         let mut keep = words != Words::None;
-        if earned && self.over_the_agent() {
+        // A reading covers the whole remark. One that says nothing new about it heard no words
+        // in the latest talking, so it is nothing to stop the agent for.
+        let new = self
+            .remark
+            .segments
+            .last()
+            .is_none_or(|segment| segment.from_ms != from_ms || segment.text != text.trim());
+        if earned && new && self.over_the_agent() {
             self.interrupt(out);
         } else {
             // What was said over the agent without stopping it is dropped: a nod, or a few
@@ -647,6 +718,19 @@ impl Turns {
                 text: self.remark.text(),
             });
         }
+        // With no words held, nothing will need this sound again. Otherwise it stays, so that
+        // the next reading has the whole remark.
+        if self.remark.segments.is_empty() {
+            self.take_sound(closing.quiet_ms, out);
+        }
+    }
+
+    /// Speech may forget the sound up to here.
+    fn take_sound(&mut self, until_ms: u64, out: &mut Vec<Output>) {
+        if until_ms > self.taken_ms {
+            self.taken_ms = until_ms;
+            out.push(Output::Taken { until_ms });
+        }
     }
 
     fn cancel(&mut self, call: u64) {
@@ -654,6 +738,12 @@ impl Turns {
             self.listening = None;
         }
         self.says.retain(|say| say.call != call);
+        // A reminder that never arrived has not been given.
+        if let Some(owed) = &mut self.owed
+            && owed.told_by == Some(call)
+        {
+            owed.told_by = None;
+        }
         // The answer may have crossed the cancel on its way out. The words come back.
         let Some(at) = self.given.iter().position(|given| given.call == call) else {
             return;
@@ -665,6 +755,8 @@ impl Turns {
                 self.waiting.insert(at.min(self.waiting.len()), remark);
             }
             self.cut = self.cut || given.cut;
+            // They will be handed over again, as new.
+            self.owed = None;
         }
     }
 
@@ -712,6 +804,7 @@ impl Turns {
             said,
             unsure,
             heard_of_you,
+            answer_first: None,
         }
     }
 
@@ -738,6 +831,7 @@ impl Turns {
                 said: Some(said),
                 unsure,
                 heard_of_you: parts.join(" "),
+                answer_first: None,
             }),
         });
     }
@@ -746,10 +840,16 @@ impl Turns {
         let Some(hold) = self.hook.take_if(|hold| hold.hook == hook) else {
             return;
         };
-        self.waiting.drain(..hold.count.min(self.waiting.len()));
+        let shown: VecDeque<Waiting> = self
+            .waiting
+            .drain(..hold.count.min(self.waiting.len()))
+            .collect();
         self.cut = false;
         self.sentences.retain(|sentence| sentence.ended.is_none());
         out.push(Output::HandedOver);
+        if !shown.is_empty() {
+            self.owe(Self::joined(&shown).0, out);
+        }
     }
 
     fn settle(&mut self, clock: Clock, out: &mut Vec<Output>) {
@@ -807,10 +907,7 @@ impl Turns {
             && !self.remark.open()
             && self.mic_ms.saturating_sub(self.taken_ms) >= 2 * NOISE_KEPT_MS
         {
-            self.taken_ms = self.mic_ms.saturating_sub(NOISE_KEPT_MS);
-            out.push(Output::Taken {
-                until_ms: self.taken_ms,
-            });
+            self.take_sound(self.mic_ms.saturating_sub(NOISE_KEPT_MS), out);
         }
     }
 
@@ -843,6 +940,7 @@ impl Turns {
         }
         let doubtful = self.remark.doubtful();
         self.remark = Remark::default();
+        self.take_sound(self.resolved_ms, out);
         if self.waiting.len() >= MOST_WAITING {
             self.waiting.pop_front();
             if let Some(hold) = &mut self.hook {
@@ -895,8 +993,14 @@ impl Turns {
             if cut_in {
                 let said = self.hand_over(call, out);
                 let told = self.told(said);
+                let words = told.said.clone();
                 out.push(Output::CutIn { call, told });
+                if let Some(words) = words {
+                    self.owe(words, out);
+                }
             } else {
+                // The agent has said something since.
+                self.owed = None;
                 self.sentence = self.sentence.saturating_add(1);
                 if self.sentences.len() >= MOST_SENTENCES {
                     self.sentences.pop_front();
@@ -925,6 +1029,7 @@ impl Turns {
         if !ready && clock.now_ms < listening.until_ms {
             return;
         }
+        let for_look = listening.for_look;
         self.listening = None;
         let said = if ready {
             self.hand_over(call, out)
@@ -932,7 +1037,15 @@ impl Turns {
             None
         };
         let told = self.told(said);
+        let words = told.said.clone();
         out.push(Output::Listened { call, told });
+        if let Some(words) = words {
+            if for_look {
+                self.owe(words, out);
+            } else {
+                self.owed = None;
+            }
+        }
     }
 }
 

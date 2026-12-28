@@ -110,7 +110,10 @@ impl<O: Outside> Session<O> {
             Msg::Listen { call, reply } => match &mut self.live {
                 Some(live) => {
                     live.listens.insert(call, reply);
-                    self.turn(Input::Listen { call });
+                    self.turn(Input::Listen {
+                        call,
+                        for_look: false,
+                    });
                 }
                 None => {
                     reply.send(Listened::Ended).ok();

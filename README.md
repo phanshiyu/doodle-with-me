@@ -30,7 +30,7 @@ It's a beta, so things will break. Bring a helmet:
 npx doodle-with-me@beta
 ```
 
-It shows you what it's about to add to Claude Code and asks before touching anything. Then it downloads about 330 MB of ears and voice. `npx doodle-with-me@beta check` tells you what's broken, `remove` makes it all go away. Macs with Apple chips only, for now.
+It shows you what it's about to add to Claude Code and asks before touching anything. Then it downloads about 760 MB of ears and voice. `npx doodle-with-me@beta check` tells you what's broken, `remove` makes it all go away. Macs with Apple chips only, for now.
 
 Work laptop that won't let Claude Code start programs, only visit addresses? `npx doodle-with-me@beta --http`.
 

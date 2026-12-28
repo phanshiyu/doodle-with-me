@@ -135,6 +135,8 @@ pub(crate) struct Told {
     pub(crate) unsure: bool,
     /// The part of the agent's last sentences that was really played.
     pub(crate) heard_of_you: String,
+    /// Words that already went out with another call and have had no answer. Not new ones.
+    pub(crate) answer_first: Option<String>,
 }
 
 /// A picture of part of the board, or all of it, as a PNG in base64.
