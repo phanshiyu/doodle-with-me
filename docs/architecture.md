@@ -4,7 +4,7 @@ Three programs work together, plus your agent. Each has a drawing of its parts a
 
 ## The pieces
 
-- **The app** runs the call. Your agent starts it, and it quits when your agent does. Until you ask for a whiteboard, it does nothing.
+- **The app** runs the call. Your agent starts it, and it quits when your agent does. Until you ask for a whiteboard, it does nothing. Run by you, it also does setup, check, remove and the list of saved calls.
 - **Speech** listens and talks. It's a separate program, so if it crashes, your call and your drawing survive and the app starts it again. You can swap its models by name.
 - **The board** is the page in your browser: Excalidraw, plus the call.
 - **The hook** is a tiny command your agent runs before each thing it does. It asks the app, "did they say something?" That's how you can interrupt an agent that's busy.
@@ -43,7 +43,7 @@ You never have to repeat yourself, and your agent never hears the same thing twi
 
 - The page works on your computer only. Its link works once, and it loads nothing from the internet.
 - Your voice is never saved. Your words, the board and the notes are, in `.doodle-with-me/` inside your project. The folder has its own `.gitignore` that hides everything in it, so nothing gets committed by accident and we never touch yours.
-- The app writes nowhere else. Your agent writes the plan itself and asks permission the way it always does.
+- The app writes nowhere else. Your agent writes the plan itself and asks permission the way it always does. Setup changes your Claude Code settings only after showing you what and asking.
 - Your agent is told which words are yours and which text was just sitting on the board, so a pasted note can't boss it around.
 - Speech models come from fixed addresses, and we check every file before using it.
 
@@ -57,4 +57,9 @@ You never have to repeat yourself, and your agent never hears the same thing twi
 
 The parts that make decisions never look at a clock or touch a microphone, so we can test them in milliseconds. We also play recorded sound through the whole thing, and the app and the board check the same example messages so they can't drift apart.
 
-Two pieces sit outside the drawings: `npm/`, which picks the right download for your computer, and `skill/`, which teaches your agent some phone manners.
+Two pieces sit outside the drawings: `npm/`, which `npx` runs to put the programs in a place that stays, and `skill/`, which teaches your agent some phone manners.
+
+## What gets installed
+
+- `~/Library/Application Support/doodle-with-me/`: the two programs (`bin/`), the speech models (`models/`), a note of what setup did and dated copies of the settings it changed.
+- In Claude Code, for all your projects: the tools (`claude mcp add --scope user`), a hook on `PreToolUse` and `SessionStart`, permission for the tools so they don't ask each time, and the skill.

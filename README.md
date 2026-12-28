@@ -11,7 +11,7 @@
 
 You talk. Your coding agent talks back. You both scribble on the same whiteboard until the bad idea turns into a slightly better one, and then it writes the plan down before anyone forgets.
 
-> **Status:** there's a logo and [a video](docs/concept/concept.mp4). It talks, it listens and it can draw a box. One kind of box. There's no installer yet. We have our priorities.
+> **Status:** there's a logo and [a video](docs/concept/concept.mp4). It talks, it listens and it can draw a box. One kind of box. The installer is written but not published. We have our priorities.
 
 ## What happens
 
@@ -25,11 +25,13 @@ You talk. Your coding agent talks back. You both scribble on the same whiteboard
 
 ## Getting it
 
-You can't yet. When you can, it will be:
+Not on npm yet. When it is:
 
 ```sh
 npx doodle-with-me
 ```
+
+It shows you what it's about to add to Claude Code and asks before touching anything. Then it downloads about 330 MB of ears and voice. `npx doodle-with-me check` tells you what's broken, `remove` makes it all go away. Macs with Apple chips only, for now.
 
 It will use the agent you already have, starting with Claude Code, so there's no extra API key. Your voice will stay on your computer. Your words will go to your agent, the same as if you had typed them.
 

@@ -9,9 +9,9 @@ import hashlib, json, os, pathlib, re, shutil, subprocess, sys, time
 
 # What each side never reads. Everything else that git doesn't ignore counts.
 NOT_READ = {
-    "rust": r"^(docs/|assets/|models/|README\.md$|CLAUDE\.md$|AGENTS\.md$|\.gitignore$|\.gitleaksignore$"
+    "rust": r"^(docs/|assets/|models/|npm/|README\.md$|CLAUDE\.md$|AGENTS\.md$|\.gitignore$|\.gitleaksignore$"
     r"|board/(?!src/protocol/examples\.json$))",
-    "board": r"^(?!board/|scripts/once$)",
+    "board": r"^(?!board/|npm/|scripts/once$)",
 }
 # Built files git ignores, which the side does read.
 ALSO = {"rust": ["board/dist"], "board": []}

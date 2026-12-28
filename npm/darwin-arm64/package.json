@@ -1,0 +1,20 @@
+{
+  "name": "doodle-with-me-darwin-arm64",
+  "version": "0.1.0",
+  "description": "The programs of doodle-with-me for Macs with Apple chips. Install doodle-with-me, not this.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/phanshiyu/doodle-with-me.git"
+  },
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "files": [
+    "bin",
+    "THIRD-PARTY-NOTICES.txt"
+  ]
+}

@@ -10,7 +10,8 @@
     "test": "vitest run",
     "build": "vite build",
     "arch": "driftwall lint . --strict",
-    "check": "npm run types && npm run lint && npm run test && npm run build && npm run arch",
+    "launcher": "cd .. && board/node_modules/.bin/tsc -p npm/tsconfig.json && board/node_modules/.bin/eslint --max-warnings 0 -c npm/eslint.config.mjs npm/launcher && node --test npm/launcher/cli.test.js",
+    "check": "npm run types && npm run lint && npm run test && npm run build && npm run arch && npm run launcher",
     "e2e": "playwright test"
   },
   "dependencies": {

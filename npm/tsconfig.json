@@ -1,0 +1,12 @@
+{
+  "extends": "../board/tsconfig.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "nodenext",
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "typeRoots": ["../board/node_modules/@types"],
+    "paths": {}
+  },
+  "include": ["launcher/*.js"]
+}

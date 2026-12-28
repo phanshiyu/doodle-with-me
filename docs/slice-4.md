@@ -9,14 +9,16 @@ npx doodle-with-me
 ```
 
 1. It gets the program made for your computer, from the same npm release. No install scripts run, and nothing is built on your machine.
-2. It shows what it will add to Claude Code, and asks once: the tools, the hook that lets you cut in, and the skill that teaches your agent some phone manners. It keeps a copy of any settings file it changes.
-3. It downloads the speech models, about 400 MB, from fixed addresses. Each file is checked against its known fingerprint before it's used. A broken download carries on where it stopped.
+2. It shows what it will add to Claude Code, and asks once: the tools, the hook that lets you cut in, permission for the tools (a call can't stop for a yes at every sentence), and the skill that teaches your agent some phone manners. It keeps a dated copy of any settings file it changes.
+3. It downloads the speech models, about 330 MB, from fixed addresses. Each file is checked against its known fingerprint before it's used. A broken download carries on where it stopped.
 4. It says it's ready. In Claude Code, say "doodle with me".
 
 Also:
 
 - `npx doodle-with-me check` tries everything and says what is wrong in plain words: microphone, speaker, models, espeak-ng, Claude Code, the hook.
-- `npx doodle-with-me remove` takes out all of it, and only what it added. It asks before deleting models and saved calls.
+- `npx doodle-with-me remove` takes out all of it, and only what it added. It asks before deleting models and saved calls. It can only offer the calls saved in the folder you run it in; the others stay with their projects.
+- If nothing else has touched your `settings.json` since setup, remove puts it back byte for byte. If something has, it takes out only our entries and says so. `~/.claude.json` is written by the `claude` command, so its layout may differ.
+- `npx doodle-with-me calls` lists the calls saved in this project and deletes the ones you pick.
 - Running it again updates it. It never touches anything else in your settings.
 - espeak-ng turns words into sounds for the voice. It has a licence we can't ship under (GPL), so the installer says how to get it, and offers to run `brew install espeak-ng` for you.
 - Before each model is offered, somebody has read its licence. The installer shows the name and the licence of each.
@@ -38,6 +40,8 @@ How it stays safe:
 - The same checks apply as on the computer: the one-time code, the cookie, the right address, the right page.
 
 `--remote`, for SSH tunnels, stays.
+
+Known on phones, for later: right after you've moved the board with your fingers, the first tap on a tool can do nothing. The second works. Measured in Chrome on 28 December 2026: 36 of 50 first taps missed within half a second of a swipe, none of 25 without one. Nothing you draw is lost.
 
 ## Asking for it in words
 

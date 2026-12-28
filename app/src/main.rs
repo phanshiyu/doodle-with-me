@@ -1,5 +1,6 @@
 //! `doodle-with-me`: the MCP server a coding agent starts to talk with its person over a shared
-//! whiteboard. `doodle-with-me hook` is what the agent runs before each tool call.
+//! whiteboard. `doodle-with-me hook` is what the agent runs before each tool call, and `setup`,
+//! `check`, `remove` and `calls` are what the person runs.
 //!
 //! Only MCP messages go to stdout. The log goes to stderr and never holds what anyone said.
 
@@ -10,6 +11,7 @@ mod edge {
 }
 mod alone {
     pub(crate) mod hook;
+    pub(crate) mod setup;
 }
 mod app {
     pub(crate) mod pen;
@@ -33,7 +35,7 @@ use std::time::Duration;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 
-use crate::alone::hook;
+use crate::alone::{hook, setup};
 use crate::app::session::{self, Call, Handle, Outside};
 use crate::domain::hook::Greeting;
 use crate::domain::ports::{Later, Running};
@@ -46,7 +48,8 @@ const MOST_LINE: u64 = 1 << 20;
 #[derive(Debug, thiserror::Error)]
 #[error(
     "usage: doodle-with-me [--models PATH] [--speech PATH] [--ears NAME] [--words NAME] \
-     [--voice NAME] [--browser PROGRAM | --no-browser] [--port NUMBER], or doodle-with-me hook"
+     [--voice NAME] [--browser PROGRAM | --no-browser] [--port NUMBER], \
+     or doodle-with-me setup | check | remove | calls | hook"
 )]
 struct Usage;
 
@@ -66,6 +69,7 @@ struct Options {
 #[derive(Debug, PartialEq, Eq)]
 enum Mode {
     Hook,
+    Tend(setup::Command),
     Serve(Options),
 }
 
@@ -75,6 +79,10 @@ fn arguments(mut given: impl Iterator<Item = OsString>) -> Option<Mode> {
     while let Some(argument) = given.next() {
         match argument.to_str()? {
             "hook" if first => return given.next().is_none().then_some(Mode::Hook),
+            "setup" if first => return alone(given, setup::Command::Setup),
+            "check" if first => return alone(given, setup::Command::Check),
+            "remove" if first => return alone(given, setup::Command::Remove),
+            "calls" if first => return alone(given, setup::Command::Calls),
             "--models" => options.models = Some(given.next()?.into()),
             "--speech" => options.speech = Some(given.next()?.into()),
             "--browser" => options.browser = Some(given.next()?),
@@ -89,6 +97,11 @@ fn arguments(mut given: impl Iterator<Item = OsString>) -> Option<Mode> {
         first = false;
     }
     Some(Mode::Serve(options))
+}
+
+/// A command that takes nothing more.
+fn alone(mut given: impl Iterator<Item = OsString>, command: setup::Command) -> Option<Mode> {
+    given.next().is_none().then_some(Mode::Tend(command))
 }
 
 /// What a panic would leave behind: nothing runs after it, so it is taken away from its hook.
@@ -240,6 +253,14 @@ fn main() -> ExitCode {
         hook::run();
         return ExitCode::SUCCESS;
     }
+    if let Some(Mode::Tend(command)) = &mode {
+        // These talk to a person, so there is no log in between.
+        return if setup::run(command) {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_max_level(tracing::Level::INFO)
@@ -289,6 +310,15 @@ mod tests {
         assert_eq!(parse(&["hook"]), Some(Mode::Hook));
         assert_eq!(parse(&["hook", "now"]), None);
         assert_eq!(parse(&["--models", "m", "hook"]), None);
+    }
+
+    #[test]
+    fn the_commands_for_a_person_stand_alone_too() {
+        assert_eq!(parse(&["check"]), Some(Mode::Tend(setup::Command::Check)));
+        assert_eq!(parse(&["remove", "--all"]), None);
+        assert_eq!(parse(&["setup"]), Some(Mode::Tend(setup::Command::Setup)));
+        assert_eq!(parse(&["setup", "--shout"]), None);
+        assert_eq!(parse(&["--port", "1", "setup"]), None);
     }
 
     #[test]
