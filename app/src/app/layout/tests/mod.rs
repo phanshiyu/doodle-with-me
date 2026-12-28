@@ -872,3 +872,25 @@ fn forty_parts_are_laid_out_fast() {
         .is_ok()
     );
 }
+
+#[test]
+fn a_diagram_stands_an_empty_cell_from_the_next() {
+    let mut book = Book::default();
+    for name in ["one", "two", "three", "four"] {
+        let plan = planning(name, "flowchart LR\n  a[Phone] --> b[API]\n");
+        assert!(book.plan(&Scene::default(), &plan).is_ok());
+    }
+    let rooms: Vec<Rect> = book.diagrams.iter().filter_map(Diagram::room).collect();
+    assert_eq!(rooms.len(), 4);
+    for (i, one) in rooms.iter().enumerate() {
+        for other in rooms.iter().skip(i + 1) {
+            assert!(
+                other.x >= one.right() + CELL.0
+                    || other.right() <= one.x - CELL.0
+                    || other.y >= one.bottom() + CELL.1
+                    || other.bottom() <= one.y - CELL.1,
+                "{one:?} {other:?}"
+            );
+        }
+    }
+}

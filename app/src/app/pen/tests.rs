@@ -1046,3 +1046,136 @@ fn an_arrow_goes_through_the_cells_it_is_told_to() {
         );
     }
 }
+
+/// Edge to edge, across or down, whichever is wider.
+fn between(a: Rect, b: Rect) -> f64 {
+    let across = (b.x - a.right()).max(a.x - b.right());
+    let down = (b.y - a.bottom()).max(a.y - b.bottom());
+    across.max(down)
+}
+
+#[test]
+fn loose_things_said_in_a_row_keep_the_least_gap() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    let names = ["A", "B", "C", "D", "E", "F", "G", "H", "I"];
+    say(&mut scene, &mut ids, &[thing("A", None)]);
+    for name in names.iter().skip(1) {
+        say(
+            &mut scene,
+            &mut ids,
+            &[thing(name, Some((Side::Below, "A")))],
+        );
+    }
+    let all = names.map(|n| Rect::of(&mark_of(&scene, n)));
+    for (i, one) in all.iter().enumerate() {
+        for other in all.iter().skip(i.saturating_add(1)) {
+            assert!(between(*one, *other) >= SHAPE_GAP, "{one:?} {other:?}");
+        }
+    }
+}
+
+#[test]
+fn what_is_said_stands_an_empty_cell_from_a_diagram() {
+    let mut scene = Scene::default();
+    let mut book = Book::default();
+    let plan = crate::domain::talk::Planning {
+        name: "flow".to_owned(),
+        text: "flowchart LR\n  a[Phone] --> b[API] --> c[Database]\n".to_owned(),
+        title: None,
+        place: None,
+    };
+    assert!(book.plan(&scene, &plan).is_ok());
+    let room = book.diagrams.first().and_then(Diagram::room);
+    assert!(room.is_some());
+    let room = room.unwrap_or_else(|| Rect::new(0.0, 0.0, 0.0, 0.0));
+    let wants = [
+        thing("A", None),
+        thing("B", Some((Side::RightOf, "A"))),
+        thing("C", Some((Side::Below, "A"))),
+        thing("D", None),
+    ];
+    place(&mut scene, &mut book, 1, "", &wants, numbered());
+    fake_page::draw(&mut scene);
+    for name in ["A", "B", "C", "D"] {
+        let at = Rect::of(&mark_of(&scene, name));
+        assert!(
+            at.x >= room.right() + CELL.0
+                || at.right() <= room.x - CELL.0
+                || at.y >= room.bottom() + CELL.1
+                || at.bottom() <= room.y - CELL.1,
+            "{name} at {at:?}, the diagram at {room:?}"
+        );
+    }
+}
+
+/// Shapes leaving no room near `a` on any side. The first is the one to its right.
+fn walls(a: Rect) -> [Rect; 4] {
+    [
+        Rect::new(a.right() + 100.0, a.y - 600.0, 200.0, 1_300.0),
+        Rect::new(a.x - 300.0, a.y - 600.0, 260.0, 1_300.0),
+        Rect::new(a.x - 300.0, a.y - 450.0, 800.0, 410.0),
+        Rect::new(a.x - 300.0, a.bottom() + 40.0, 800.0, 410.0),
+    ]
+}
+
+#[test]
+fn the_agents_own_things_make_way_for_what_belongs_there() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    say(&mut scene, &mut ids, &[thing("A", None)]);
+    let a = Rect::of(&mark_of(&scene, "A"));
+    let around = walls(a);
+    for (name, at) in ["East", "West", "North", "South"].iter().zip(around) {
+        let made = mark((*name).to_owned(), Kind::Box, at, name, Colour::Plain);
+        scene.draw(Item {
+            mark: made,
+            name: (*name).to_owned(),
+            sentence: 1,
+            around: Vec::new(),
+            diagram: None,
+        });
+    }
+    fake_page::draw(&mut scene);
+    let (_, notes) = say(
+        &mut scene,
+        &mut ids,
+        &[thing("B", Some((Side::RightOf, "A")))],
+    );
+    let (b, east) = (
+        Rect::of(&mark_of(&scene, "B")),
+        Rect::of(&mark_of(&scene, "East")),
+    );
+    assert!(between(a, b) <= NEAR, "{b:?}");
+    assert!(between(b, east) >= SHAPE_GAP, "{b:?} {east:?}");
+    assert!(
+        notes.iter().any(|n| n.starts_with("moved \"East\" along")),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn the_persons_things_never_make_way() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    say(&mut scene, &mut ids, &[thing("A", None)]);
+    let around = walls(Rect::of(&mark_of(&scene, "A")));
+    for (id, at) in ["e", "w", "n", "s"].iter().zip(around) {
+        theirs(&mut scene, id, "rectangle", at, "transparent");
+    }
+    let (_, notes) = say(
+        &mut scene,
+        &mut ids,
+        &[thing("B", Some((Side::RightOf, "A")))],
+    );
+    let b = Rect::of(&mark_of(&scene, "B"));
+    let things = scene.things();
+    for wall in around {
+        assert!(between(b, wall) >= SHAPE_GAP, "{b:?} {wall:?}");
+        assert!(things.iter().any(|t| !t.mine && t.rect == wall));
+    }
+    assert!(
+        notes.iter().any(|n| n.starts_with("there is no room near")),
+        "{notes:?}"
+    );
+}

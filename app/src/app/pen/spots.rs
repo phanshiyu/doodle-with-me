@@ -2,6 +2,7 @@
 //! out. This is the relative layout, where the agent says "below the API"; others can sit beside
 //! it.
 
+use crate::app::layout::SHAPE_GAP;
 use crate::domain::page::Kind;
 use crate::domain::talk::Side;
 use crate::scene::{Point, Rect};
@@ -11,8 +12,8 @@ pub(super) const FIRST: Point = (300.0, 260.0);
 /// Between a thing and the next in its row, and in its column.
 pub(super) const GAP_X: f64 = 100.0;
 pub(super) const GAP_Y: f64 = 90.0;
-/// The least that stays free around a thing.
-const CLEAR: f64 = 24.0;
+/// The least that stays free around a thing: as much as between the parts of a plan.
+const CLEAR: f64 = SHAPE_GAP;
 /// A row of things placed one after another is this wide at most.
 const ROW: f64 = 1_100.0;
 /// How far the search for a free place goes.
@@ -51,12 +52,15 @@ pub(super) fn size(kind: Kind, label: &str) -> (f64, f64) {
 pub(super) struct World {
     pub(super) solid: Vec<Rect>,
     pub(super) lines: Vec<Vec<Point>>,
+    /// Where nothing loose goes: each diagram with an empty cell all round it.
+    pub(super) kept_off: Vec<Rect>,
 }
 
 impl World {
     pub(super) fn free(&self, spot: Rect) -> bool {
         !self.solid.iter().any(|other| spot.touches(*other, CLEAR))
             && !self.lines.iter().any(|line| spot.grown(6.0).crossed(line))
+            && !self.kept_off.iter().any(|room| room.shared(spot) > 0.0)
     }
 }
 
@@ -101,7 +105,8 @@ pub(super) fn beside(
 /// A place under everything, which is always free.
 pub(super) fn below_all((width, height): (f64, f64), world: &World) -> Rect {
     let lines = world.lines.iter().filter_map(|line| Rect::around(line));
-    let all = world.solid.iter().copied().chain(lines).reduce(Rect::union);
+    let taken = world.solid.iter().chain(&world.kept_off).copied();
+    let all = taken.chain(lines).reduce(Rect::union);
     let (x, y) = all.map_or(FIRST, |all| (all.x, all.bottom() + GAP_Y));
     Rect::new(x.round(), y.round(), width, height)
 }

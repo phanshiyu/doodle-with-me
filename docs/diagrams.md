@@ -63,6 +63,15 @@ With `draw` it is `{ kind: "list", label, lines }`, then `add`, `strike` or `rew
 
 When a new part would make two arrows cross, the answer to `plan` or `say` says so, so your agent can tidy up before you ask. In a flowchart, an arrow with no words and a box joined to nothing are told too.
 
+## Room between things
+
+Things your agent draws outside a plan are spaced by the app too:
+
+- Shapes stand at least 40 pixels apart.
+- A diagram has at least one empty cell round it, whether the next thing is another diagram or a loose box.
+- A thing asked for beside another goes to the nearest free place, and the answer says so if that is not quite where it was asked for. If that side is full, it goes on another side.
+- If every side is full, the agent's own loose things move along to the right or down to make room, and the answer names them. Yours never move, and neither does anything in a diagram.
+
 ## The grid
 
 The whole board has a grid. Columns are letters and rows are numbers, so `C2` is a place. A cell is 280 by 180: an ordinary box with room for an arrow and its words. `A1` is where the first thing of a board goes. Left of `A` come `-A`, `-B` and so on, and above row 1 come `0`, `-1` and so on.

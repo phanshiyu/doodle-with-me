@@ -15,7 +15,7 @@ pub(super) const APART: f64 = 14.0;
 /// Except for a stretch shorter than this, as where both arrive at one shape.
 pub(super) const ALONGSIDE: f64 = 20.0;
 /// The least room between two shapes.
-pub(super) const SHAPE_GAP: f64 = 40.0;
+pub(crate) const SHAPE_GAP: f64 = 40.0;
 /// The least room between an arrow and a shape it doesn't join.
 pub(super) const CLEAR: f64 = 14.0;
 /// The least room round the words of an arrow.

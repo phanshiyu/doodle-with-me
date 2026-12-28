@@ -24,6 +24,7 @@ mod keep;
 mod nodes;
 mod piece;
 mod promises;
+pub(crate) use promises::SHAPE_GAP;
 mod read;
 pub(crate) mod route;
 mod score;
@@ -38,8 +39,6 @@ use doc::{Body, Doc, Event};
 
 /// The most diagrams one call holds.
 const MOST_DIAGRAMS: usize = 12;
-/// Between one diagram and the next.
-const APART: f64 = 160.0;
 /// Where the first diagram of a board goes.
 const FIRST: (f64, f64) = (120.0, 200.0);
 /// The size of a diagram's title.
@@ -77,6 +76,11 @@ pub(crate) enum Status {
 impl Diagram {
     pub(crate) fn piece(&self, key: &str) -> Option<&Piece> {
         self.pieces.iter().find(|p| p.key == key)
+    }
+
+    /// The shapes its pieces were given on the board.
+    pub(crate) fn shapes(&self) -> Vec<String> {
+        self.shown.values().cloned().collect()
     }
 
     pub(crate) fn shape(&self, key: &str) -> Option<&str> {
@@ -692,31 +696,37 @@ impl Book {
             let cell = cells.rect();
             return (cell.x + SPARE.0 / 2.0, cell.y + SPARE.1 / 2.0);
         }
+        // A diagram stands an empty cell from whatever else is there.
         let free = |x: f64, y: f64| {
-            let room = Rect::new(x, y, need.0, need.1);
-            !taken.iter().any(|t| t.touches(room, APART / 2.0))
+            let room = Rect::new(
+                x - CELL.0 + 1.0,
+                y - CELL.1 + 1.0,
+                CELL.0.mul_add(2.0, need.0 - 2.0),
+                CELL.1.mul_add(2.0, need.1 - 2.0),
+            );
+            !taken.iter().any(|t| t.shared(room) > 0.0)
         };
         match (anchor, all) {
             (Some((side, rect)), Some(all)) => {
                 let (x, y) = if side == Side::Below {
-                    (rect.x, rect.bottom() + APART)
+                    (rect.x, rect.bottom() + CELL.1)
                 } else {
-                    (rect.right() + APART, rect.y)
+                    (rect.right() + CELL.0, rect.y)
                 };
                 if free(x, y) {
                     (x, y)
                 } else if side == Side::Below {
-                    (x, all.bottom() + APART)
+                    (x, all.bottom() + CELL.1)
                 } else {
-                    (all.right() + APART, y)
+                    (all.right() + CELL.0, y)
                 }
             }
             (None, Some(all)) => {
                 // Keeps the whole board roughly as wide as a screen.
                 if all.width + need.0 > (all.height.max(need.1)) * 1.8 {
-                    (all.x, all.bottom() + APART)
+                    (all.x, all.bottom() + CELL.1)
                 } else {
-                    (all.right() + APART, all.y)
+                    (all.right() + CELL.0, all.y)
                 }
             }
             (_, None) => FIRST,

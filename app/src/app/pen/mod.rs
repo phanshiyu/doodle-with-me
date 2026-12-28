@@ -5,10 +5,12 @@
 
 use crate::domain::page::{Colour, Kind, Mark, Stroke, Word};
 use crate::domain::talk::{BULLET, Edit, Place, STRUCK, Side, Want, Wanted};
-use crate::scene::{Act, Cells, Item, Point, Rect, Scene, Thing, ThingKind, check, path_of, pixel};
+use crate::scene::{
+    Act, CELL, Cells, Item, Point, Rect, Scene, Thing, ThingKind, check, path_of, pixel,
+};
 
 use crate::app::layout::route::{self, End};
-use crate::app::layout::{Book, list_size};
+use crate::app::layout::{Book, Diagram, SHAPE_GAP, list_size};
 use spots::World;
 
 mod show;
@@ -168,6 +170,39 @@ fn world(things: &[Thing], but: &[String]) -> World {
     world
 }
 
+/// How far apart two places are, edge to edge.
+fn far(spot: Rect, from: Rect) -> f64 {
+    let across = (spot.x - from.right()).max(from.x - spot.right()).max(0.0);
+    let down = (spot.y - from.bottom())
+        .max(from.y - spot.bottom())
+        .max(0.0);
+    across.hypot(down)
+}
+
+/// What is inside a thing comes along when it moves; and that, with the arrows on it, which are
+/// routed afresh, is not in its way.
+fn comes_along(things: &[Thing], moving: &Thing) -> (Vec<String>, Vec<String>) {
+    let held: Vec<String> = things
+        .iter()
+        .filter(|t| t.inside.contains(&moving.id))
+        .map(|t| t.id.clone())
+        .collect();
+    let mut but = held.clone();
+    but.push(moving.id.clone());
+    but.extend(
+        things
+            .iter()
+            .filter(|t| {
+                t.ends
+                    .iter()
+                    .flatten()
+                    .any(|end| *end == moving.id || held.contains(end))
+            })
+            .map(|t| t.id.clone()),
+    );
+    (held, but)
+}
+
 /// What to say of the person's things that lie in a box of the agent's that is moving.
 fn left_behind(things: &[Thing], moving: &Thing) -> Option<String> {
     let theirs: Vec<String> = things
@@ -312,6 +347,115 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         (width.max(wide), height.max(tall), true)
     }
 
+    /// What a loose thing has to keep off: the things there, and each diagram by an empty cell.
+    fn world(&self, things: &[Thing], but: &[String]) -> World {
+        let mut world = world(things, but);
+        world.kept_off = self.diagram_rooms();
+        world
+    }
+
+    fn diagram_rooms(&self) -> Vec<Rect> {
+        self.book
+            .diagrams
+            .iter()
+            .filter_map(Diagram::room)
+            .map(|room| {
+                Rect::new(
+                    room.x - CELL.0,
+                    room.y - CELL.1,
+                    CELL.0.mul_add(2.0, room.width),
+                    CELL.1.mul_add(2.0, room.height),
+                )
+            })
+            .collect()
+    }
+
+    /// Moves the agent's own things to the right of, or under, the place a new one should have,
+    /// when that opens it. Nothing of the person's moves, and nothing of a diagram.
+    fn make_way(
+        &mut self,
+        size: (f64, f64),
+        way: Side,
+        anchor: &Thing,
+        gap: f64,
+        what: &str,
+    ) -> Option<Rect> {
+        if !matches!(way, Side::RightOf | Side::Below) {
+            return None;
+        }
+        let slot = spots::beside(size, way, anchor.rect, gap, &World::default());
+        let by = if way == Side::RightOf {
+            (size.0 + gap, 0.0)
+        } else {
+            (0.0, size.1 + spots::GAP_Y)
+        };
+        let things = self.scene.things();
+        let planned: Vec<String> = self
+            .book
+            .diagrams
+            .iter()
+            .flat_map(Diagram::shapes)
+            .collect();
+        let goes = |t: &Thing| {
+            t.mine
+                && !t.kind.joins()
+                && takes_room(t.kind)
+                && t.id != anchor.id
+                && !planned.contains(&t.id)
+                && if way == Side::RightOf {
+                    t.rect.x >= slot.x - 1.0
+                } else {
+                    t.rect.y >= slot.y - 1.0
+                }
+        };
+        let moved: Vec<(&Thing, Rect)> = things
+            .iter()
+            .filter(|t| goes(t))
+            .map(|t| {
+                let at = t.rect;
+                let to = Rect::new(at.x + by.0, at.y + by.1, at.width, at.height);
+                (t, to)
+            })
+            .collect();
+        let stays: Vec<Rect> = things
+            .iter()
+            .filter(|t| takes_room(t.kind) && !moved.iter().any(|(m, _)| m.id == t.id))
+            .map(|t| t.rect)
+            .chain(self.diagram_rooms())
+            .collect();
+        let near = |a: Rect, b: Rect| a.grown(SHAPE_GAP - 1.0).shared(b) > 0.0;
+        let open = !moved.is_empty()
+            && !stays.iter().any(|s| near(slot, *s))
+            && !moved
+                .iter()
+                .any(|(_, to)| stays.iter().any(|s| near(*to, *s)));
+        if !open {
+            return None;
+        }
+        let mut marks = Vec::new();
+        for (thing, to) in &moved {
+            let mut mark = self.scene.item(&thing.id)?.mark.clone();
+            mark.x = pixel(to.x);
+            mark.y = pixel(to.y);
+            marks.push(mark);
+        }
+        let mut also = self.rerouted(&marks);
+        let first = marks.remove(0);
+        also.splice(0..0, marks);
+        let id = (self.next)();
+        self.made.push(id.clone());
+        self.scene.change(id, self.sentence, first, also);
+        let names: Vec<String> = moved
+            .iter()
+            .map(|(t, _)| format!("\"{}\"", t.name))
+            .collect();
+        self.notes.push(format!(
+            "moved {} along to make room for \"{what}\"",
+            names.join(", ")
+        ));
+        Some(slot)
+    }
+
     /// Where a new shape of this size goes, growing what it goes into if need be.
     fn spot(&mut self, size: (f64, f64), place: Option<&Place>, what: &str, gap: f64) -> Rect {
         self.into = None;
@@ -341,7 +485,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                         && !self.scene.erasing(&item.mark.shape)
                 })
                 .map(|item| Rect::of(&item.mark));
-            return spots::after(size, last, &world(&things, &[]));
+            return spots::after(size, last, &self.world(&things, &[]));
         };
         match way {
             // Where they drew is where they mean.
@@ -356,15 +500,33 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                     anchor.name
                 ));
                 let things = self.scene.things();
-                spots::beside(size, Side::Below, anchor.rect, gap, &world(&things, &[]))
+                spots::beside(
+                    size,
+                    Side::Below,
+                    anchor.rect,
+                    gap,
+                    &self.world(&things, &[]),
+                )
             }
             Side::Over => anchor.rect,
             _ => {
-                let way = self.nearest_side(size, way, &anchor, gap, what);
+                let (way, crowded) = self.nearest_side(size, way, &anchor, gap, what);
                 // Next to something that is in a container means inside it as well.
                 let holder = holder(&things, &anchor).cloned();
                 let but: Vec<String> = holder.iter().map(|h| h.id.clone()).collect();
-                let spot = spots::beside(size, way, anchor.rect, gap, &world(&things, &but));
+                let spot = spots::beside(size, way, anchor.rect, gap, &self.world(&things, &but));
+                // No side has room near: the agent's own things make way, if that is enough.
+                if crowded {
+                    if holder.is_none()
+                        && let Some(opened) = self.make_way(size, way, &anchor, gap, what)
+                    {
+                        return opened;
+                    }
+                    self.notes.push(format!(
+                        "there is no room near \"{}\", so \"{what}\" is far from it; move something first",
+                        anchor.name
+                    ));
+                }
                 if spot != spots::beside(size, way, anchor.rect, gap, &World::default()) {
                     self.notes.push(format!(
                         "no room right there, so \"{what}\" went a little further from \"{}\"",
@@ -392,21 +554,15 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         anchor: &Thing,
         gap: f64,
         what: &str,
-    ) -> Side {
+    ) -> (Side, bool) {
         let things = self.scene.things();
         let far = |way: Side| {
-            let spot = spots::beside(size, way, anchor.rect, gap, &world(&things, &[]));
-            let across = (spot.x - anchor.rect.right())
-                .max(anchor.rect.x - spot.right())
-                .max(0.0);
-            let down = (spot.y - anchor.rect.bottom())
-                .max(anchor.rect.y - spot.bottom())
-                .max(0.0);
-            across.hypot(down)
+            let spot = spots::beside(size, way, anchor.rect, gap, &self.world(&things, &[]));
+            far(spot, anchor.rect)
         };
         // More than a cell or so away is not near.
         if far(asked) <= NEAR {
-            return asked;
+            return (asked, false);
         }
         let other = [Side::Below, Side::RightOf, Side::Above, Side::LeftOf]
             .into_iter()
@@ -419,13 +575,9 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 anchor.name,
                 said(other)
             ));
-            other
+            (other, false)
         } else {
-            self.notes.push(format!(
-                "there is no room near \"{}\", so \"{what}\" is far from it; move something first",
-                anchor.name
-            ));
-            asked
+            (asked, true)
         }
     }
 
@@ -457,11 +609,11 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         };
         // A box of the agent's with a title holds what is put within it.
         let holds = |t: &Thing, spot: Rect| t.mine && t.titled && t.rect.contains(spot);
+        let rooms = self.diagram_rooms();
         let free = |cells: &Cells| {
             let spot = fit(*cells);
-            !taken
-                .iter()
-                .any(|t| !holds(t, spot) && t.rect.grown(-2.0).shared(spot) > 0.0)
+            let clear = |t: &Thing| holds(t, spot) || !t.rect.touches(spot, SHAPE_GAP - 1.0);
+            taken.iter().all(|t| clear(t)) && !rooms.iter().any(|r| r.shared(spot) > 0.0)
         };
         let found = cells.near().find(free);
         let chosen = found.unwrap_or(cells);
@@ -542,6 +694,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
     fn inside(&mut self, size: (f64, f64), container: &Thing, what: &str) -> Rect {
         let things = self.scene.things();
         let held = World {
+            kept_off: Vec::new(),
             solid: things
                 .iter()
                 .filter(|t| {
@@ -592,7 +745,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             Side::Below,
             container.rect,
             spots::GAP_Y,
-            &world(&things, &[]),
+            &self.world(&things, &[]),
         )
     }
 
@@ -937,26 +1090,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             self.refuse(&what, "a thing can't be moved next to what it holds");
             return;
         }
-        // What is inside it comes along.
-        let held: Vec<String> = things
-            .iter()
-            .filter(|t| t.inside.contains(&thing.id))
-            .map(|t| t.id.clone())
-            .collect();
-        let mut but = held.clone();
-        but.push(thing.id.clone());
-        // Arrows on what moves are routed afresh, so they don't count as in the way.
-        but.extend(
-            things
-                .iter()
-                .filter(|t| {
-                    t.ends
-                        .iter()
-                        .flatten()
-                        .any(|end| *end == thing.id || held.contains(end))
-                })
-                .map(|t| t.id.clone()),
-        );
+        let (held, but) = comes_along(&things, &thing);
         let size = (thing.rect.width, thing.rect.height);
         self.into = None;
         let spot = match place.side {
@@ -974,8 +1108,13 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             }
             way => {
                 // Beside something in a container is in it too, if there is room there.
-                let spot =
-                    spots::beside(size, way, anchor.rect, spots::GAP_X, &world(&things, &but));
+                let spot = spots::beside(
+                    size,
+                    way,
+                    anchor.rect,
+                    spots::GAP_X,
+                    &self.world(&things, &but),
+                );
                 self.into = holder(&things, &anchor)
                     .filter(|h| h.id != thing.id && h.rect.contains(spot))
                     .map(|h| h.id.clone());
@@ -1067,7 +1206,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         if let Some(other) = &beside {
             let level = Rect::new(spot.x, other.rect.y, width, height);
             let things = self.scene.things();
-            if world(&things, &[]).free(level) {
+            if self.world(&things, &[]).free(level) {
                 spot = level;
             }
         }
