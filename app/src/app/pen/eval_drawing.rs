@@ -255,6 +255,7 @@ fn want(ask: Ask) -> Want {
         },
     };
     Want {
+        they_asked: false,
         wanted,
         on_word: None,
     }
@@ -321,7 +322,8 @@ fn run(case: &Case) -> Score {
             .map(|stroke| match stroke {
                 Stroke::Draw { end_ms, .. }
                 | Stroke::Move { end_ms, .. }
-                | Stroke::Erase { end_ms, .. } => *end_ms,
+                | Stroke::Erase { end_ms, .. }
+                | Stroke::Adjust { end_ms, .. } => *end_ms,
             })
             .max()
             .unwrap_or(0);

@@ -58,7 +58,7 @@ const all = async (app: FakeApp, found: Case): Promise<void> => {
 const marks = (found: Case): Mark[] => {
   const last = new Map<string, Mark>();
   for (const stroke of found.strokes.flat()) {
-    if (stroke.act === "erase") continue;
+    if (stroke.act === "erase" || stroke.act === "adjust") continue;
     for (const mark of stroke.act === "move" ? [stroke.mark, ...stroke.also] : [stroke.mark]) last.set(mark.shape, mark);
   }
   return [...last.values()];

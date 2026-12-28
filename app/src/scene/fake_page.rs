@@ -3,9 +3,9 @@
 
 use serde_json::{Value, json};
 
-use crate::domain::page::{Element, Kind, Mark};
+use crate::domain::page::{Element, Json, Kind, Mark};
 
-use super::Scene;
+use super::{Act, Scene};
 
 pub(crate) fn element(value: Value) -> Option<Element> {
     serde_json::from_value(value).ok()
@@ -85,8 +85,70 @@ fn elements(mark: &Mark) -> Vec<Element> {
     made
 }
 
+/// The person's shapes as the pen's changes leave them, and what is wiped.
+fn adjusted(scene: &Scene) -> (Vec<Element>, Vec<String>) {
+    let (mut changed, mut removed) = (Vec::new(), Vec::new());
+    for pending in &scene.pending {
+        let Act::Adjust { changes, .. } = &pending.act else {
+            continue;
+        };
+        for change in changes {
+            let Some(mut made) = scene.elements.get(&change.id).cloned() else {
+                continue;
+            };
+            if change.erase {
+                removed.push(change.id.clone());
+                continue;
+            }
+            let mut set = |name: &str, value: Value| {
+                if let Ok(value) = serde_json::from_value(value) {
+                    made.rest.insert(name.to_owned(), value);
+                }
+            };
+            if let Some([x, y]) = change.at {
+                set("x", json!(x));
+                set("y", json!(y));
+            }
+            if let Some([width, height]) = change.size {
+                set("width", json!(width));
+                set("height", json!(height));
+            }
+            if let Some(colour) = change.colour {
+                set("backgroundColor", json!(colour));
+            }
+            if let Some(points) = &change.points {
+                set("points", json!(points));
+            }
+            if let Some([from, to]) = &change.ends {
+                set("startBinding", json!({ "elementId": from }));
+                set("endBinding", json!({ "elementId": to }));
+            }
+            if let Some(text) = &change.text {
+                if made.kind == "text" {
+                    set("text", json!(text));
+                } else {
+                    let label = scene.elements.values().find(|e| {
+                        matches!(e.rest.get("containerId"), Some(Json::Text(c)) if *c == change.id)
+                    });
+                    if let Some(mut label) = label.cloned() {
+                        if let Ok(value) = serde_json::from_value(json!(text)) {
+                            label.rest.insert("text".into(), value);
+                            label.rest.remove("originalText");
+                        }
+                        changed.push(label);
+                    }
+                }
+            }
+            changed.push(made);
+        }
+    }
+    (changed, removed)
+}
+
 /// Draws everything the agent has on the board and says it is finished.
 pub(crate) fn draw(scene: &mut Scene) {
+    let (changed, removed) = adjusted(scene);
+    scene.drawn(changed, &removed);
     let drawn = scene
         .items()
         .iter()

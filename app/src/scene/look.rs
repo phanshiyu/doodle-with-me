@@ -245,6 +245,7 @@ impl Scene {
             .filter_map(|pending| match &pending.act {
                 Act::Draw(mark) => name(&mark.shape),
                 Act::Move { mark, .. } => name(&mark.shape).map(|n| format!("the move of {n}")),
+                Act::Adjust { what, .. } => Some(format!("the change to {}", what.join(", "))),
                 Act::Erase { targets } => targets
                     .first()
                     .and_then(|target| name(target))

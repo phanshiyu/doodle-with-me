@@ -9,7 +9,7 @@ import { isSound, scrubbed } from "./received";
 export type Element = ReturnType<typeof convertToExcalidrawElements>[number];
 export type Linear = Extract<Element, { type: "arrow" | "line" }>;
 
-const FILL: Record<Colour, string> = {
+export const FILL: Record<Colour, string> = {
   blue: "#a5d8ff",
   green: "#b2f2bb",
   yellow: "#ffec99",
@@ -17,7 +17,7 @@ const FILL: Record<Colour, string> = {
   plain: "transparent",
 };
 /** The colour of lines and loose words, readable on light and dark. */
-const LINE: Record<Colour, string> = {
+export const LINE: Record<Colour, string> = {
   blue: "#1971c2",
   green: "#2f9e44",
   yellow: "#e8590c",

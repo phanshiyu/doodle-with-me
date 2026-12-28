@@ -9,7 +9,8 @@ import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { Link } from "../link/link";
 import { ease, partly, pathOf, spread, through, type Point, type Pose } from "../player/pen";
 import type { Pen } from "../player/player";
-import { strokeId, type Mark, type Stroke, type ToPage } from "../protocol";
+import { strokeId, type Change, type Mark, type Stroke, type ToPage } from "../protocol";
+import { changed, labelled, scaled } from "./adjust";
 import { Changes, unitOf } from "./changes";
 import { markElements, measureLabel, pointsOf, receivedElements, roomFor, type Element, type Linear } from "./elements";
 import { Images } from "./images";
@@ -30,6 +31,14 @@ const REST: Spot = { x: 760, y: 560 };
 
 type Move = Extract<Stroke, { act: "move" }>;
 type Erase = Extract<Stroke, { act: "erase" }>;
+type Adjust = Extract<Stroke, { act: "adjust" }>;
+
+/** A change to the person's things that is under way: how they were, and which of them the person
+ * has since taken hold of. */
+interface Step {
+  before: Map<string, Element>;
+  left: Set<string>;
+}
 
 const isLinear = (element: Element): element is Linear => element.type === "arrow" || element.type === "line";
 
@@ -104,6 +113,7 @@ export class Board {
   readonly #before = new Map<string, Element[]>();
   /** The person's arrows a move no longer drags along, because they have taken hold of them. */
   readonly #letGo = new Map<string, Set<string>>();
+  readonly #steps = new Map<string, Step>();
   #report: ReturnType<typeof setTimeout> | undefined;
   #disposed = false;
 
@@ -149,6 +159,8 @@ export class Board {
         return areaOf(stroke.mark);
       case "erase":
         return this.#erase(stroke, id, share);
+      case "adjust":
+        return this.#adjust(stroke, id, share);
     }
   }
 
@@ -491,6 +503,162 @@ export class Board {
     return area;
   }
 
+  /** The person's things change on their say. While it runs nothing of it can be undone; when
+   * it is done the whole of it is one step, from how they were to how they are. */
+  #adjust(stroke: Adjust, id: string, share: number): Area | undefined {
+    let step = this.#steps.get(id);
+    if (step === undefined) {
+      this.#flush();
+      step = this.#begin(stroke);
+      this.#steps.set(id, step);
+    }
+    this.#released(id, [...step.before.values()]);
+    this.#taken(stroke.changes, step);
+    const k = ease(share);
+    const next = this.#changedBy(stroke.changes, step, k);
+    this.#apply(next);
+    for (const element of this.#scene()) {
+      if (next.has(element.id)) this.#changes.wrote(element, "app");
+    }
+    const moving = new Set(stroke.changes.filter((c) => !step.left.has(c.id) && c.points === undefined).map((c) => c.id));
+    this.#follow([...step.before.values()], moving, this.#letGo.get(id) ?? new Set());
+    const [first, ...also] = stroke.also;
+    if (first !== undefined) {
+      this.#move({ act: "move", shape: stroke.shape, mark: first, also, start_ms: stroke.start_ms, end_ms: stroke.end_ms }, `${id}~also`, share);
+    }
+    const lead = [...next.values()][0];
+    if (lead !== undefined) this.#aimed({ x: lead.x + lead.width, y: lead.y + lead.height }, share < 1);
+    if (share >= 1) {
+      this.#steps.delete(id);
+      this.#letGo.delete(id);
+      this.#commit(stroke.changes, step);
+    }
+    return lead === undefined ? undefined : { x: lead.x, y: lead.y, width: lead.width, height: lead.height };
+  }
+
+  /** How everything a change may touch is before it starts. */
+  #begin(stroke: Adjust): Step {
+    const ids = new Set(stroke.changes.map((change) => change.id));
+    const touched = [
+      ...this.#scene().filter((element) => !element.isDeleted && (ids.has(element.id) || ids.has(unitOf(element)))),
+      ...this.#theirArrows(ids),
+    ];
+    return { before: new Map(touched.map((element) => [element.id, { ...element }])), left: new Set() };
+  }
+
+  /** What the person has their hand on, or has changed since it was last written, stays theirs. */
+  #taken(changes: readonly Change[], step: Step): void {
+    const { selectedElementIds, cursorButton, editingTextElement } = this.#api.getAppState();
+    const editing = editingTextElement === null ? undefined : unitOf(editingTextElement);
+    for (const change of changes) {
+      if (step.left.has(change.id)) continue;
+      const members = this.#scene().filter((element) => unitOf(element) === change.id && step.before.has(element.id));
+      const held = cursorButton === "down" && change.id in selectedElementIds;
+      if (held || editing === change.id || members.some((m) => m.isDeleted || this.#changes.edited(m))) {
+        step.left.add(change.id);
+        for (const member of members) this.#changes.stale(member.id);
+        this.report();
+      }
+    }
+  }
+
+  /** The shapes of a change that isn't left alone, `k` of the way. */
+  #changedBy(changes: readonly Change[], step: Step, k: number): Map<string, Element> {
+    const now = new Map(this.#scene().map((element) => [element.id, element]));
+    const next = new Map<string, Element>();
+    for (const change of changes) {
+      const old = step.before.get(change.id);
+      const current = now.get(change.id);
+      if (step.left.has(change.id) || old === undefined || current === undefined) continue;
+      const to = scaled(old, changed(old, change, k));
+      // What Excalidraw keeps count of stays as it is now.
+      next.set(to.id, { ...to, version: current.version + 1, index: current.index, boundElements: current.boundElements });
+      for (const label of step.before.values()) {
+        const latest = now.get(label.id);
+        if (label.id === old.id || unitOf(label) !== old.id || latest === undefined) continue;
+        const made = labelled(label, old, to, change, k >= 1);
+        next.set(made.id, { ...made, version: latest.version + 1, index: latest.index });
+      }
+    }
+    // An arrow tied to what is wiped is let go of.
+    if (k >= 1) this.#untie(changes, step, next);
+    return next;
+  }
+
+  #untie(changes: readonly Change[], step: Step, next: Map<string, Element>): void {
+    const wiped = new Set(changes.filter((c) => c.erase === true && !step.left.has(c.id)).map((c) => c.id));
+    for (const element of this.#scene()) {
+      const current = next.get(element.id) ?? element;
+      if (!isLinear(current) || current.type !== "arrow" || wiped.has(current.id)) continue;
+      const start = current.startBinding !== null && wiped.has(current.startBinding.elementId);
+      const end = current.endBinding !== null && wiped.has(current.endBinding.elementId);
+      if (!start && !end) continue;
+      if (!step.before.has(current.id)) step.before.set(current.id, { ...element });
+      next.set(current.id, newElementWith(current, { ...(start ? { startBinding: null } : {}), ...(end ? { endBinding: null } : {}) }));
+    }
+  }
+
+  /** Ties go into the lists of the shapes too, so that the arrows follow them from now on. */
+  #listed(changes: readonly Change[], step: Step, final: Map<string, Element>): void {
+    for (const change of changes) {
+      if (change.ends === undefined || step.left.has(change.id)) continue;
+      for (const end of change.ends) {
+        const shape = final.get(end) ?? this.#scene().find((element) => element.id === end);
+        if (shape === undefined || shape.boundElements?.some((bound) => bound.id === change.id) === true) continue;
+        if (!step.before.has(end)) step.before.set(end, { ...shape });
+        final.set(end, newElementWith(shape, { boundElements: [...(shape.boundElements ?? []), { id: change.id, type: "arrow" }] }));
+      }
+    }
+  }
+
+  /** Makes the finished change one step of undo: back to how things were without a trace, then to
+   * how they are now as an edit. */
+  #commit(changes: readonly Change[], step: Step): void {
+    const left = [...step.left];
+    const ids = new Set([...step.before.keys()].filter((id) => !step.left.has(unitOf(step.before.get(id) ?? { id, isDeleted: false }))));
+    const final = new Map(
+      this.#scene()
+        .filter((element) => ids.has(element.id))
+        .map((element) => [element.id, { ...element }]),
+    );
+    this.#listed(changes, step, final);
+    const stamp = (element: Element, version: number): Element => ({ ...element, version, versionNonce: Math.floor(Math.random() * 2 ** 31) });
+    const back = new Map<string, Element>();
+    const forth = new Map<string, Element>();
+    for (const [id, now] of final) {
+      const old = step.before.get(id);
+      if (old === undefined) continue;
+      back.set(id, stamp({ ...old, index: now.index }, now.version + 1));
+      forth.set(id, stamp(now, now.version + 2));
+    }
+    this.#apply(back);
+    this.#apply(forth, false, CaptureUpdateAction.IMMEDIATELY);
+    const written = this.#scene().filter((element) => forth.has(element.id));
+    for (const element of written) this.#changes.wrote(element, "app");
+    this.#link.send({
+      type: "drawn",
+      changed: written.filter((element) => !element.isDeleted),
+      removed: written.filter((element) => element.isDeleted).map((element) => element.id),
+      ...(left.length > 0 ? { left } : {}),
+    });
+  }
+
+  /** A change cut off halfway goes back as if it had never begun. */
+  #abandon(stroke: Adjust, step: Step): void {
+    const now = new Map(this.#scene().map((element) => [element.id, element]));
+    const back = new Map<string, Element>();
+    for (const [id, old] of step.before) {
+      const current = now.get(id);
+      if (current === undefined || step.left.has(unitOf(old)) || this.#changes.edited(current)) continue;
+      back.set(id, { ...old, version: current.version + 1, index: current.index });
+    }
+    this.#apply(back);
+    const written = this.#scene().filter((element) => back.has(element.id));
+    for (const element of written) this.#changes.wrote(element, "app");
+    this.#link.send({ type: "drawn", changed: written.filter((element) => !element.isDeleted), removed: [] });
+    if (stroke.also.length > 0) this.report();
+  }
+
   /** A thing the person took while it was fading keeps their change, as solid as it was. */
   #unfade(current: Element, old: Element): void {
     if (current.opacity === old.opacity) return;
@@ -500,11 +668,21 @@ export class Board {
   }
 
   /** Takes back a stroke the pen didn't finish. */
-  #drop(stroke: Stroke): void {
-    const id = strokeId(stroke);
+  #drop(stroke: Stroke, id = strokeId(stroke)): void {
     if (stroke.act === "draw") {
       this.#drawing.delete(stroke.mark.shape);
       this.#remove(stroke.mark.shape);
+      return;
+    }
+    if (stroke.act === "adjust") {
+      const step = this.#steps.get(id);
+      this.#steps.delete(id);
+      this.#letGo.delete(id);
+      if (stroke.also.length > 0) {
+        const [mark, ...also] = stroke.also;
+        if (mark !== undefined) this.#drop({ act: "move", shape: stroke.shape, mark, also, start_ms: 0, end_ms: 0 }, `${id}~also`);
+      }
+      if (step !== undefined) this.#abandon(stroke, step);
       return;
     }
     const before = this.#before.get(id);
@@ -631,7 +809,11 @@ export class Board {
   /** Swaps in `next` by id and keeps everything else, the person's half-drawn shape included.
    * `together`: these are the parts of one thing, to be stacked in the order given. A part added
    * to a thing that is there would otherwise land on top, over its words. */
-  #apply(next: ReadonlyMap<string, Element>, together = false): void {
+  #apply(
+    next: ReadonlyMap<string, Element>,
+    together = false,
+    capture: (typeof CaptureUpdateAction)[keyof typeof CaptureUpdateAction] = CaptureUpdateAction.NEVER,
+  ): void {
     const scene = this.#scene();
     const clean = this.#changes.clean(scene.filter((element) => !next.has(element.id)));
     const rest = new Map(next);
@@ -648,7 +830,7 @@ export class Board {
     }
     this.#api.updateScene({
       elements: all,
-      captureUpdate: CaptureUpdateAction.NEVER,
+      captureUpdate: capture,
     });
     if (together) this.#stack([...next.keys()]);
     this.#changes.absorb(this.#scene(), clean);

@@ -15,6 +15,7 @@ use spots::World;
 
 mod show;
 mod spots;
+mod theirs;
 
 /// The furthest a thing may be from what it was said to be near.
 const NEAR: f64 = 220.0;
@@ -87,6 +88,8 @@ struct Plan<'a, N> {
     into: Option<String>,
     /// The diagram what is being placed belongs to, whose room it may stand in.
     of: Option<usize>,
+    /// The person asked for this, so it may be done to what is theirs.
+    asked: bool,
 }
 
 fn mark(shape: String, kind: Kind, at: Rect, label: &str, colour: Colour) -> Mark {
@@ -1016,13 +1019,22 @@ impl<N: FnMut() -> String> Plan<'_, N> {
 
     /// The arrows and rings that have to change when the things in `moved` have their new places.
     fn rerouted(&self, moved: &[Mark]) -> Vec<Mark> {
+        let moved: Vec<(String, Rect)> = moved
+            .iter()
+            .map(|m| (m.shape.clone(), Rect::of(m)))
+            .collect();
+        self.rerouted_to(&moved)
+    }
+
+    /// As `rerouted`, for things of either of them, each with the room it will take.
+    fn rerouted_to(&self, moved: &[(String, Rect)]) -> Vec<Mark> {
         let mut things = self.scene.things();
-        for mark in moved {
-            if let Some(thing) = things.iter_mut().find(|t| t.id == mark.shape) {
-                thing.rect = Rect::of(mark);
+        for (id, rect) in moved {
+            if let Some(thing) = things.iter_mut().find(|t| t.id == *id) {
+                thing.rect = *rect;
             }
         }
-        let ids: Vec<&String> = moved.iter().map(|m| &m.shape).collect();
+        let ids: Vec<&String> = moved.iter().map(|(id, _)| id).collect();
         let at = |id: &String| things.iter().find(|t| t.id == *id);
         self.scene
             .items()
@@ -1068,7 +1080,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             .collect()
     }
 
-    /// The thing of the agent's to move or erase, or why it can't be.
+    /// The thing to change, or why it can't be. The person's only when they asked for it.
     fn own(&mut self, target: &str, verb: &str) -> Option<Thing> {
         let what = format!("{verb} {target}");
         let Some(thing) = self.resolve(target) else {
@@ -1076,9 +1088,10 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             self.refuse(&what, &why);
             return None;
         };
-        if !thing.mine {
+        if !thing.mine && !self.asked {
             let why = format!(
-                "\"{}\" is the person's, so ask them to {verb} it",
+                "\"{}\" is theirs. Ask them, or, if they just asked you to {verb} it, set \
+                 they_asked",
                 thing.name
             );
             self.refuse(&what, &why);
@@ -1089,15 +1102,43 @@ impl<N: FnMut() -> String> Plan<'_, N> {
 
     /// Where a thing goes when it is moved to cells: over several it takes their size, in one
     /// it keeps its own for its words.
-    fn cells_for(&mut self, old: &Mark, thing: &Thing, cells: &str, but: &[String]) -> Rect {
+    fn cells_for(
+        &mut self,
+        old: Option<&Mark>,
+        thing: &Thing,
+        cells: &str,
+        but: &[String],
+    ) -> Rect {
         let size = (thing.rect.width, thing.rect.height);
         let range = Cells::read(cells).is_some_and(|c| c.from != c.to);
-        let natural = if range && old.kind != Kind::Path {
-            spots::size(old.kind, &old.label)
-        } else {
-            size
+        let natural = match old {
+            Some(old) if range && old.kind != Kind::Path => spots::size(old.kind, &old.label),
+            // What they drew is made the size of the cells, unless its words need more.
+            None if range => spots::size(Kind::Box, thing.text.as_deref().unwrap_or_default()),
+            _ => size,
         };
         self.at_cells(natural, cells, &thing.name, but)
+    }
+
+    /// Before a move: what comes along, what is not in its way, and which diagram it joins.
+    fn sets_out(
+        &mut self,
+        things: &[Thing],
+        thing: &Thing,
+        place: &Place,
+    ) -> (Vec<String>, Vec<String>) {
+        let (held, mut but) = comes_along(things, thing);
+        self.into = None;
+        self.of = self
+            .belongs(&[], Some(place))
+            .or_else(|| self.book.diagrams.iter().position(|d| d.holds(&thing.id)));
+        if thing.mine {
+            self.join(&thing.id);
+        } else {
+            let parts = self.scene.unit_of_theirs(&thing.id);
+            but.extend(parts.into_iter().map(|p| p.id));
+        }
+        (held, but)
     }
 
     fn shift(&mut self, target: &str, place: &Place) {
@@ -1126,23 +1167,16 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             self.refuse(&what, "a thing can't be moved next to itself");
             return;
         }
-        let Some(old) = self.scene.item(&thing.id).map(|item| item.mark.clone()) else {
-            return;
-        };
+        let old = self.scene.item(&thing.id).map(|item| item.mark.clone());
         let things = self.scene.things();
         if anchor.inside.contains(&thing.id) && place.side != Side::At {
             self.refuse(&what, "a thing can't be moved next to what it holds");
             return;
         }
-        let (held, but) = comes_along(&things, &thing);
+        let (held, but) = self.sets_out(&things, &thing, place);
         let size = (thing.rect.width, thing.rect.height);
-        self.into = None;
-        self.of = self
-            .belongs(&[], Some(place))
-            .or_else(|| self.book.diagrams.iter().position(|d| d.holds(&thing.id)));
-        self.join(&thing.id);
         let spot = match place.side {
-            Side::At => self.cells_for(&old, &thing, &place.of, &but),
+            Side::At => self.cells_for(old.as_ref(), &thing, &place.of, &but),
             Side::Inside if anchor.kind == ThingKind::Box => {
                 self.inside(size, &anchor, &thing.name)
             }
@@ -1168,6 +1202,10 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                     .map(|h| h.id.clone());
                 spot
             }
+        };
+        let Some(old) = old else {
+            self.put_theirs(&thing, spot, &what);
+            return;
         };
         self.notes.extend(left_behind(&things, &thing));
         let (dx, dy) = (pixel(spot.x - thing.rect.x), pixel(spot.y - thing.rect.y));
@@ -1200,6 +1238,10 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         let Some(thing) = self.own(target, "erase") else {
             return;
         };
+        if !thing.mine {
+            self.wipe_theirs(&thing);
+            return;
+        }
         let mut targets = vec![thing.id.clone()];
         let mut with = Vec::new();
         for item in self.scene.items() {
@@ -1273,6 +1315,12 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         let Some(thing) = self.own(target, "change") else {
             return;
         };
+        if let Edit::Reword { to, .. } = edit
+            && !thing.mine
+        {
+            self.reword_theirs(&thing, to);
+            return;
+        }
         let Some(mut new) = self.scene.item(&thing.id).map(|item| item.mark.clone()) else {
             return;
         };
@@ -1335,10 +1383,34 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         let Some(thing) = self.own(target, "colour") else {
             return;
         };
+        if !thing.mine {
+            self.recolour_theirs(&thing, colour);
+            return;
+        }
         let Some(mut new) = self.scene.item(&thing.id).map(|item| item.mark.clone()) else {
             return;
         };
         new.colour = colour;
+        let id = (self.next)();
+        self.made.push(id.clone());
+        self.scene
+            .change(id, self.sentence, new.clone(), Vec::new());
+        self.book.moved_to(&thing.id, &new);
+    }
+
+    /// Other words on a shape or a text.
+    fn reword(&mut self, target: &str, to: &str) {
+        let Some(thing) = self.own(target, "reword") else {
+            return;
+        };
+        if !thing.mine {
+            self.reword_theirs(&thing, to);
+            return;
+        }
+        let Some(mut new) = self.scene.item(&thing.id).map(|item| item.mark.clone()) else {
+            return;
+        };
+        to.clone_into(&mut new.label);
         let id = (self.next)();
         self.made.push(id.clone());
         self.scene
@@ -1386,6 +1458,8 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             ),
             Wanted::Count { target, count } => self.count(target, count),
             Wanted::Recolour { target, colour } => self.recolour(target, *colour),
+            Wanted::Reword { target, to } => self.reword(target, to),
+            Wanted::Tidy { targets } => self.tidy(targets),
             Wanted::List {
                 heading,
                 lines,
@@ -1441,8 +1515,10 @@ fn naming(wanted: &Wanted) -> Option<String> {
         | Wanted::Line { target, .. }
         | Wanted::Count { target, .. }
         | Wanted::Recolour { target, .. }
+        | Wanted::Reword { target, .. }
         | Wanted::Erase { target }
         | Wanted::Show { target, .. } => Some(target.clone()),
+        Wanted::Tidy { targets } => targets.first().cloned(),
         Wanted::Path { name, .. } => name.clone(),
         Wanted::List { heading, .. } => Some(heading.clone()),
     }
@@ -1546,6 +1622,7 @@ pub(crate) fn place(
             later: wants.get(at.saturating_add(1)..).unwrap_or_default(),
             into: None,
             of: None,
+            asked: want.they_asked,
         };
         plan.want(&want.wanted);
         // A part of a plan counts what it shows; anything else is one thing. The tool already

@@ -90,7 +90,8 @@ Draw while you talk, and only what you are saying: one or two things in a senten
 most. Don't draw ahead of the explanation, and don't explain a drawing once it is finished. \
 Refer to things by their names. You \
 can draw boxes, circles, diamonds, text, arrows, lines, rings and freehand paths, and move and \
-erase your own things, and plan whole diagrams, so never say you can't draw one of these.
+erase your own things, and plan whole diagrams, so never say you can't draw one of these. When \
+they ask you to move, erase, colour, reword or tidy what they drew, do it with they_asked.
 
 Show, don't only tell: when you explain how something works or why it is a problem, draw a small \
 example with real names and numbers as you say it, without being asked, in the diagram you are \
@@ -566,6 +567,25 @@ fn listing(
     Ok(Wanted::Line { target, edit })
 }
 
+fn tidying(target: Option<String>, around: Option<Vec<String>>) -> Result<Wanted, Misuse> {
+    let targets: Vec<String> = target
+        .into_iter()
+        .chain(around.unwrap_or_default())
+        .collect();
+    if targets.is_empty() || targets.len() > MOST_AROUND {
+        return Err(Misuse::Needs("around: one to eight names"));
+    }
+    Ok(Wanted::Tidy { targets })
+}
+
+/// Other words for a whole thing, not for a line of a list.
+fn reword(target: Option<String>, to: Option<String>) -> Result<Wanted, Misuse> {
+    Ok(Wanted::Reword {
+        target: needed(target, "target")?,
+        to: needed(to, "to, the new words")?,
+    })
+}
+
 fn ring(around: Vec<String>, name: Option<String>, colour: Colour) -> Result<Wanted, Misuse> {
     if around.is_empty() || around.len() > MOST_AROUND {
         return Err(Misuse::Needs("around: one to eight names"));
@@ -648,18 +668,8 @@ fn want(drawing: Drawing) -> Result<Want, Misuse> {
                 },
             }
         }
-        Asks::Tidy => {
-            let around = drawing.around.unwrap_or_default();
-            let targets: Vec<String> = drawing.target.into_iter().chain(around).collect();
-            if targets.is_empty() || targets.len() > MOST_AROUND {
-                return Err(Misuse::Needs("around: one to eight names"));
-            }
-            Wanted::Tidy { targets }
-        }
-        Asks::Reword if drawing.text.is_none() => Wanted::Reword {
-            target: needed(drawing.target.or(name), "target")?,
-            to: needed(drawing.to, "to, the new words")?,
-        },
+        Asks::Tidy => tidying(drawing.target, drawing.around)?,
+        Asks::Reword if drawing.text.is_none() => reword(drawing.target.or(name), drawing.to)?,
         Asks::List | Asks::Add | Asks::Strike | Asks::Reword => listing(
             drawing.kind,
             label,

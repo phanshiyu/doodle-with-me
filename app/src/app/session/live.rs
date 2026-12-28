@@ -371,6 +371,7 @@ impl<O: Outside> Session<O> {
             diagram: Some(name.to_owned()),
         };
         let want = Want {
+            they_asked: false,
             wanted,
             on_word: None,
         };

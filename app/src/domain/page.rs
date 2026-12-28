@@ -409,7 +409,7 @@ pub(crate) enum FromPage {
         changed: Vec<Element>,
         removed: Vec<String>,
         /// Shapes of the person's that a change left alone, because they had hold of them.
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         left: Vec<String>,
     },
     /// The part of the board the person can see, in board coordinates.

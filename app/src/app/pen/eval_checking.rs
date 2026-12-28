@@ -13,6 +13,7 @@ const BOARDS: u32 = 12;
 
 fn thing(scene: &mut Scene, ids: &mut u32, label: &str, place: Option<(Side, &str)>) {
     let want = Want {
+        they_asked: false,
         wanted: Wanted::Thing {
             kind: Kind::Box,
             label: label.to_owned(),
@@ -39,6 +40,7 @@ fn say(scene: &mut Scene, ids: &mut u32, want: Want) {
 
 fn link(from: &str, to: &str) -> Want {
     Want {
+        they_asked: false,
         wanted: Wanted::Link {
             kind: Kind::Arrow,
             from: from.to_owned(),
@@ -171,6 +173,7 @@ fn follow(scene: &mut Scene, ids: &mut u32, problem: &Problem) -> bool {
         _ => return false,
     };
     let want = Want {
+        they_asked: false,
         wanted: Wanted::Move {
             target: (*target).to_owned(),
             place: Some(Place {

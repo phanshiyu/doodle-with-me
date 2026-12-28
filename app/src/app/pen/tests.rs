@@ -55,6 +55,7 @@ fn erasing(target: &str) -> Want {
 
 const fn want(wanted: Wanted) -> Want {
     Want {
+        they_asked: false,
         wanted,
         on_word: None,
     }
@@ -273,11 +274,11 @@ fn what_cannot_be_drawn_is_said_and_remembered() {
     );
     assert_eq!(planned, Vec::new());
     assert!(
-        notes.iter().any(|n| n.contains("ask them to erase")),
+        notes.iter().any(|n| n.contains("just asked you to erase")),
         "{notes:?}"
     );
     assert!(
-        notes.iter().any(|n| n.contains("ask them to move")),
+        notes.iter().any(|n| n.contains("just asked you to move")),
         "{notes:?}"
     );
     let missing: Vec<String> = problems(&scene).into_iter().map(|p| p.what).collect();
@@ -384,6 +385,9 @@ fn strokes_follow_the_words_and_one_another() {
                 start_ms, end_ms, ..
             }
             | Stroke::Erase {
+                start_ms, end_ms, ..
+            }
+            | Stroke::Adjust {
                 start_ms, end_ms, ..
             } => (*start_ms, *end_ms),
         })
@@ -1299,4 +1303,230 @@ fn a_part_of_a_diagram_takes_a_box_right_beside_it() {
         api.is_some_and(|api| between(api.rect, logs) <= NEAR),
         "{logs:?} {notes:?}"
     );
+}
+
+/// As `wanted`, when the person asked for it.
+fn asked(wanted: Wanted) -> Want {
+    Want {
+        they_asked: true,
+        ..want(wanted)
+    }
+}
+
+fn their_box(scene: &mut Scene, id: &str, at: Rect) {
+    theirs(scene, id, "rectangle", at, "transparent");
+}
+
+fn where_is(scene: &Scene, id: &str) -> Option<Rect> {
+    scene
+        .things()
+        .into_iter()
+        .find(|t| t.id == id)
+        .map(|t| t.rect)
+}
+
+/// The changes of the one stroke a sentence makes on the person's things.
+fn changes_of(scene: &Scene, planned: &[Planned]) -> Vec<crate::domain::page::Change> {
+    let adjusting: Vec<Vec<crate::domain::page::Change>> = planned
+        .iter()
+        .filter_map(|p| match scene.act(&p.shape) {
+            Some(Act::Adjust { changes, .. }) => Some(changes.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(adjusting.len(), 1, "one step for one sentence");
+    adjusting.into_iter().flatten().collect()
+}
+
+#[test]
+fn what_is_theirs_changes_only_when_they_asked() {
+    let mut scene = Scene::default();
+    their_box(&mut scene, "p", Rect::new(100.0, 100.0, 200.0, 100.0));
+    let unasked = [
+        erasing("box 1"),
+        want(Wanted::Recolour {
+            target: "box 1".to_owned(),
+            colour: Colour::Blue,
+        }),
+    ];
+    let (planned, notes) = say(&mut scene, &mut numbered(), &unasked);
+    assert_eq!(planned, Vec::new());
+    assert_eq!(
+        notes
+            .iter()
+            .filter(|n| n.contains("set they_asked"))
+            .count(),
+        2
+    );
+    assert!(where_is(&scene, "p").is_some());
+}
+
+#[test]
+fn what_one_sentence_asks_of_their_things_is_one_stroke() {
+    let mut scene = Scene::default();
+    their_box(&mut scene, "p", Rect::new(100.0, 100.0, 200.0, 100.0));
+    their_box(&mut scene, "q", Rect::new(100.0, 400.0, 200.0, 100.0));
+    let wants = [
+        asked(Wanted::Move {
+            target: "box 1".to_owned(),
+            place: Some(Place {
+                side: Side::RightOf,
+                of: "box 2".to_owned(),
+            }),
+            diagram: None,
+        }),
+        asked(Wanted::Recolour {
+            target: "box 1".to_owned(),
+            colour: Colour::Blue,
+        }),
+        asked(Wanted::Erase {
+            target: "box 2".to_owned(),
+        }),
+    ];
+    let (planned, notes) = place(&mut scene, &mut Book::default(), 1, "", &wants, numbered());
+    let changes = changes_of(&scene, &planned);
+    assert_eq!(changes.len(), 2, "{changes:?}");
+    assert!(
+        changes
+            .iter()
+            .any(|c| c.id == "p" && c.at.is_some() && c.colour == Some(Colour::Blue))
+    );
+    assert!(changes.iter().any(|c| c.id == "q" && c.erase));
+    assert!(notes.iter().any(|n| n.contains("moved their")), "{notes:?}");
+    fake_page::draw(&mut scene);
+    assert!(where_is(&scene, "q").is_none());
+    assert!(where_is(&scene, "p").is_some_and(|p| p.x > 300.0));
+    assert!(scene.things().iter().all(|t| !t.mine), "it stays theirs");
+}
+
+#[test]
+fn a_stop_leaves_their_things_as_they_were() {
+    let mut scene = Scene::default();
+    let at = Rect::new(100.0, 100.0, 200.0, 100.0);
+    their_box(&mut scene, "p", at);
+    let gone = asked(Wanted::Erase {
+        target: "box 1".to_owned(),
+    });
+    place(&mut scene, &mut Book::default(), 7, "", &[gone], numbered());
+    assert!(where_is(&scene, "p").is_none(), "planned as wiped");
+    assert!(scene.drop_unfinished(|sentence| sentence == 7));
+    assert_eq!(where_is(&scene, "p"), Some(at));
+    assert_eq!(scene.taken_back(), ["the change to \"box 1\""]);
+}
+
+#[test]
+fn a_locked_thing_is_left_and_said() {
+    let mut scene = Scene::default();
+    let made = element(serde_json::json!({
+        "id": "p", "type": "rectangle", "version": 1, "locked": true,
+        "x": 100, "y": 100, "width": 200, "height": 100,
+    }));
+    scene.person(made.into_iter().collect(), &[]);
+    let gone = asked(Wanted::Erase {
+        target: "box 1".to_owned(),
+    });
+    let (planned, notes) = say(&mut scene, &mut numbered(), &[gone]);
+    assert_eq!(planned, Vec::new());
+    assert!(notes.iter().any(|n| n.contains("locked")), "{notes:?}");
+}
+
+#[test]
+fn a_group_moves_as_one() {
+    let mut scene = Scene::default();
+    for (id, x) in [("p", 100), ("q", 320)] {
+        let made = element(serde_json::json!({
+            "id": id, "type": "rectangle", "version": 1, "groupIds": ["g"],
+            "x": x, "y": 100, "width": 200, "height": 100,
+        }));
+        scene.person(made.into_iter().collect(), &[]);
+    }
+    let moved = asked(Wanted::Move {
+        target: "box 1".to_owned(),
+        place: Some(Place {
+            side: Side::At,
+            of: "F6".to_owned(),
+        }),
+        diagram: None,
+    });
+    say(&mut scene, &mut numbered(), &[moved]);
+    let (p, q) = (where_is(&scene, "p"), where_is(&scene, "q"));
+    assert!(
+        p.zip(q)
+            .is_some_and(|(p, q)| (q.x - p.x - 220.0).abs() < 1.0 && p.x > 100.0),
+        "{p:?} {q:?}"
+    );
+}
+
+#[test]
+fn tidying_lines_them_up_evens_them_and_keeps_their_order() {
+    let mut scene = Scene::default();
+    their_box(&mut scene, "a", Rect::new(100.0, 110.0, 160.0, 90.0));
+    their_box(&mut scene, "b", Rect::new(330.0, 95.0, 200.0, 100.0));
+    their_box(&mut scene, "c", Rect::new(540.0, 130.0, 150.0, 80.0));
+    let tidy = asked(Wanted::Tidy {
+        targets: vec!["box 3".to_owned(), "box 1".to_owned(), "box 2".to_owned()],
+    });
+    say(&mut scene, &mut numbered(), &[tidy]);
+    let found = ["a", "b", "c"].map(|id| where_is(&scene, id));
+    let [Some(a), Some(b), Some(c)] = found else {
+        assert!(found.iter().all(Option::is_some));
+        return;
+    };
+    assert_eq!((a.width, a.height), (200.0, 100.0));
+    assert_eq!((b.width, c.width), (200.0, 200.0));
+    assert_eq!((a.y, b.y), (b.y, c.y), "one row");
+    assert_eq!(b.x - a.right(), SHAPE_GAP);
+    assert_eq!(c.x - b.right(), SHAPE_GAP);
+}
+
+#[test]
+fn tidying_ties_their_loose_arrow_to_what_it_points_from_and_to() {
+    let mut scene = Scene::default();
+    their_box(&mut scene, "a", Rect::new(100.0, 100.0, 160.0, 90.0));
+    their_box(&mut scene, "b", Rect::new(420.0, 130.0, 160.0, 90.0));
+    let made = element(serde_json::json!({
+        "id": "r", "type": "arrow", "version": 1, "x": 270, "y": 150,
+        "width": 135, "height": 20, "points": [[0, 0], [135, 20]],
+    }));
+    scene.person(made.into_iter().collect(), &[]);
+    let tidy = asked(Wanted::Tidy {
+        targets: vec!["box 1".to_owned(), "box 2".to_owned()],
+    });
+    let (planned, _) = place(&mut scene, &mut Book::default(), 1, "", &[tidy], numbered());
+    let changes = changes_of(&scene, &planned);
+    let arrow = changes.iter().find(|c| c.id == "r");
+    assert_eq!(
+        arrow.and_then(|c| c.ends.clone()),
+        Some(["a".to_owned(), "b".to_owned()])
+    );
+}
+
+/// Where the shape saved to disk, and shown after a reload, says it is.
+fn saved_x(scene: &Scene, id: &str) -> Option<f64> {
+    let saved = serde_json::to_value(scene.shapes()).ok()?;
+    let found = saved.as_array()?.iter().find(|s| s["id"] == id)?;
+    found["x"].as_f64()
+}
+
+#[test]
+fn what_is_saved_follows_a_change_and_its_undo() {
+    let mut scene = Scene::default();
+    their_box(&mut scene, "p", Rect::new(100.0, 100.0, 200.0, 100.0));
+    let moved = asked(Wanted::Move {
+        target: "box 1".to_owned(),
+        place: Some(Place {
+            side: Side::At,
+            of: "F6".to_owned(),
+        }),
+        diagram: None,
+    });
+    say(&mut scene, &mut numbered(), &[moved]);
+    assert!(
+        saved_x(&scene, "p").is_some_and(|x| x > 101.0),
+        "{:?}",
+        saved_x(&scene, "p")
+    );
+    // Undone on the page, it is reported as anything they do is.
+    their_box(&mut scene, "p", Rect::new(100.0, 100.0, 200.0, 100.0));
+    assert!(saved_x(&scene, "p").is_some_and(|x| (x - 100.0).abs() < 1.0));
 }

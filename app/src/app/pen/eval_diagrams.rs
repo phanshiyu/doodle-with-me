@@ -124,12 +124,14 @@ const fn end_of(stroke: &Stroke) -> u64 {
     match stroke {
         Stroke::Draw { end_ms, .. }
         | Stroke::Move { end_ms, .. }
-        | Stroke::Erase { end_ms, .. } => *end_ms,
+        | Stroke::Erase { end_ms, .. }
+        | Stroke::Adjust { end_ms, .. } => *end_ms,
     }
 }
 
 fn want(wanted: Wanted) -> Want {
     Want {
+        they_asked: false,
         wanted,
         on_word: None,
     }

@@ -18,6 +18,7 @@ mod gesture;
 mod look;
 mod news;
 mod parts;
+mod theirs;
 mod things;
 
 pub(crate) use cells::{CELL, Cell, Cells, SPARE, cells_of};
@@ -26,6 +27,7 @@ pub(crate) use geometry::{Point, Rect, cross, length, path_of, pixel};
 pub(crate) use look::Snapshot;
 pub(crate) use news::Changes;
 pub(crate) use parts::Part;
+pub(crate) use theirs::Shaped;
 pub(crate) use things::{Thing, ThingKind};
 
 /// The most shapes of the person's that are kept.
@@ -58,7 +60,10 @@ pub(crate) struct Item {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Act {
     Draw(Mark),
-    Move { mark: Mark, also: Vec<Mark> },
+    Move {
+        mark: Mark,
+        also: Vec<Mark>,
+    },
     /// Changes to the person's shapes, and to the agent's that go with them. `what` names what
     /// of theirs changes.
     Adjust {
@@ -66,7 +71,9 @@ pub(crate) enum Act {
         also: Vec<Mark>,
         what: Vec<String>,
     },
-    Erase { targets: Vec<String> },
+    Erase {
+        targets: Vec<String>,
+    },
 }
 
 /// How to take an unfinished action back.
@@ -367,10 +374,13 @@ impl Scene {
 
     /// What the pen is still to do to this shape of the person's.
     fn coming(&self, id: &str) -> Option<&Change> {
-        self.pending.iter().rev().find_map(|pending| match &pending.act {
-            Act::Adjust { changes, .. } => changes.iter().find(|change| change.id == id),
-            _ => None,
-        })
+        self.pending
+            .iter()
+            .rev()
+            .find_map(|pending| match &pending.act {
+                Act::Adjust { changes, .. } => changes.iter().find(|change| change.id == id),
+                _ => None,
+            })
     }
 
     /// The page did not change these of the person's: they had hold of them.

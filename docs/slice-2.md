@@ -50,8 +50,10 @@ A television or other people talking nearby will still get through, because they
 | `arrow`, `line` | `from` and `to`, and maybe a `label` |
 | `ring` | `around` one to eight things, to point them out |
 | `path` | `points`: a freehand stroke in a square 1000 wide, and maybe `size` and where. For anything the other kinds can't draw. |
-| `move` | `target`, one of the agent's own things, and where to |
-| `erase` | `target`, one of the agent's own things |
+| `move` | `target`, one thing, and where to |
+| `erase` | `target`, one thing |
+| `reword` | `target` and `to`: other words on a thing |
+| `tidy` | `around`, the names or a ring |
 
 "Where" is one of `right_of`, `left_of`, `above`, `below` or `inside` something. A `path` may also go `over` an earlier path of the agent's, so that several strokes make one picture; nothing else may. Without it, a thing goes after the last one.
 
@@ -59,7 +61,7 @@ A television or other people talking nearby will still get through, because they
 - `on_word` ties each one to a word, as now.
 - An arrow is tied to both ends, so it follows when either side moves. It runs from edge to edge, and goes round other things where it can.
 - A box with things inside grows to hold them, if that covers nothing else. The app remembers what was put inside what. Moving a box takes those along; the person's things that happen to lie in it stay, and the answer says so.
-- `move` and `erase` only work on what is still the agent's. For the person's shapes the answer says to ask them. Erasing a thing also takes the agent's arrows on it, and says so.
+- `move`, `erase`, `recolour`, `reword` and `tidy` work on what is still the agent's. For the person's shapes they need `they_asked: true`, which says the person asked for exactly that; without it the answer says to ask them. Erasing a thing also takes the agent's arrows on it, and says so.
 - When something can't be drawn as asked, the sentence is still said, and `notes` say what went wrong and what to do.
 - New things don't land on old ones. When the pen works out of sight, the view moves and zooms so it can be seen, clear of the call bar and captions, unless the person is touching the board.
 - A `stop` in the middle takes back what the pen hadn't finished: a half-drawn thing goes, a half-done move goes back (with any of the person's arrows it had dragged, unless they have taken hold of them), and a thing being erased stays. The agent is told what was taken back, as `not_drawn`, so it doesn't redraw what the person interrupted.
@@ -73,6 +75,8 @@ The agent should know what is on the board without having to remember to ask.
 - `on_board` holds only what changed since the agent was last told, at most 12 short lines. Three or more moves, or erasures, are one line: "moved 6 things to the right: ...".
 - When words can't say it (handwriting, a freehand sketch, a pasted image, several unlabelled shapes), `listen` and a cut-in `say` also carry pictures of what changed. Each shows a changed part with what it touches, points at or sits inside: up to three small ones when the changes are far apart, or the whole board once if they would cover more than half of it. Each comes with a line saying where it is and what is in it. Something deleted can only be said in words. The app asks the page for it as soon as the person lifts the pen. Words never wait for it: if it isn't there, or for the hook, which carries only text, a note says to call `look` with `picture`.
 - The checks are plain code, one function over the board, run twice. First on the plan, before the pen moves: the app puts right what it can among the new things, and `say`'s `notes` say in a few words what it changed. Then, when the agent calls `look`, on what the page says it really drew.
+- Your agent changes what you drew only when you ask for it. It can move, resize, colour, reword, erase or tidy it. `tidy` lines things up, makes boxes of a kind the same size and spaces them out, keeping your order. It takes names, or a ring round the things.
+- What it changes this way is one undo step for each sentence. It stays yours. Something you are holding or editing is left as you have it, a locked thing is left alone, and a change you cut off goes back.
 - `look { picture?, at?, since? }` returns one short line for each thing: name, kind, what an arrow joins, what a drawing or ring surrounds, rough place, and "theirs" if the person drew it. No coordinates. Then `clean: true`, or `problems`, worst first and at most 40. Each has its `rule`, `severity`, the `names` involved, `where`, `what` is wrong and a `fix` the agent can do with its tools. The rules find things on top of each other, words that don't fit or are missing, arrows with a loose end or running through a shape, things out of the person's view, and anything asked for that isn't there. What the pen is still drawing is not a problem; a note names it.
 - With `picture: true` it also returns a PNG on a light background, at most 800 pixels on the long side and never blown up (a picture costs about one token for every 750 pixels): the whole board, with `at: NAME` a close-up of that thing and its neighbours, or with `since: "last"` only the parts that changed, by the same rule as above. The app checks it is a PNG and not too large, and after 3 s answers with the list alone and a note. The same picture is never sent twice, and it is never written to disk.
 - With `since: "last"` it also says what changed since the agent's last look, whoever changed it. What counts as seen only moves on when the answer really reaches the agent, so a cancelled call loses nothing.
@@ -108,6 +112,7 @@ A **stroke** is one thing the pen does, with `start_ms` and `end_ms`, in place o
 - `{ act: "draw", mark }`
 - `{ act: "move", shape, mark, also }`: the thing goes to where `mark` says, or grows to it. `also` is what changes with it: what is inside, and arrows and rings on it.
 - `{ act: "erase", shape, targets }`
+- `{ act: "adjust", shape, changes, also }`: changes to the person's shapes, all of one sentence together. Each change has an `id` and only what is new: `at`, `size`, `colour`, `text`, `points`, `ends` or `erase`. `also` is the agent's marks that change with them. The page makes it one undo step and answers `drawn`, with `left` naming what it left alone because the person had hold of it.
 
 A stroke's `shape` (for a drawing, its mark's) is what `finished` lists. A sentence may have any number of strokes; the limit of three is the tool's.
 

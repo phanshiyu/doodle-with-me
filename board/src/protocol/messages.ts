@@ -75,12 +75,31 @@ interface Timed {
   end_ms: number;
 }
 
+/** What becomes of one of the person's shapes. What is left out stays as it is. */
+export interface Change {
+  id: string;
+  /** Its new `x` and `y`. */
+  at?: [number, number];
+  /** Its new width and height. */
+  size?: [number, number];
+  colour?: Colour;
+  /** New words, on it or in it. */
+  text?: string;
+  /** The way an arrow goes now, from its new `x` and `y`. */
+  points?: [number, number][];
+  /** What a loose arrow is now tied to at its start and end. */
+  ends?: [string, string];
+  erase?: boolean;
+}
+
 /** One thing the pen does, timed from the start of its sentence's sound. */
 export type Stroke = Timed &
   (
     | { act: "draw"; mark: Mark }
     | { act: "move"; shape: string; mark: Mark; also: Mark[] }
     | { act: "erase"; shape: string; targets: string[] }
+    // Changes to the person's things, which they asked for: one step to undo.
+    | { act: "adjust"; shape: string; changes: Change[]; also: Mark[] }
   );
 
 /** What a stroke is called in `finished`. */
@@ -119,7 +138,8 @@ export type ToApp =
   | { type: "played"; sentence: number }
   | { type: "stopped"; sentence: number; played_ms: number; finished: string[] }
   | { type: "shapes"; changed: WireElement[]; removed: string[] }
-  | { type: "drawn"; changed: WireElement[]; removed: string[] }
+  // `left`: shapes a change left alone, because the person had hold of them.
+  | { type: "drawn"; changed: WireElement[]; removed: string[]; left?: string[] }
   | { type: "view"; x: number; y: number; width: number; height: number }
   | { type: "picture"; id: number; pngs: string[] }
   | { type: "image"; id: string; data: string };

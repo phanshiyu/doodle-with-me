@@ -1,5 +1,5 @@
 import { MAX_RATE, MIN_RATE } from "./binary";
-import type { Mark, Stroke, ToApp, ToPage, WireElement, Word } from "./messages";
+import type { Change, Mark, Stroke, ToApp, ToPage, WireElement, Word } from "./messages";
 
 type Fields = Readonly<Record<string, unknown>>;
 type Read<T> = (value: unknown) => T;
@@ -93,10 +93,28 @@ const markAt = (value: unknown, deep: number): Mark => {
 };
 const mark: Read<Mark> = (value) => markAt(value, 0);
 
+const change: Read<Change> = (value) => {
+  const f = fields(value);
+  return {
+    id: text(f["id"]),
+    ...(f["at"] === undefined ? {} : { at: pair(f["at"]) }),
+    ...(f["size"] === undefined ? {} : { size: pair(f["size"]) }),
+    ...(f["colour"] === undefined ? {} : { colour: colour(f["colour"]) }),
+    ...(f["text"] === undefined ? {} : { text: text(f["text"]) }),
+    ...(f["points"] === undefined ? {} : { points: list(pair)(f["points"]) }),
+    ...(f["ends"] === undefined ? {} : { ends: ends(f["ends"]) }),
+    ...(f["erase"] === undefined ? {} : { erase: flag(f["erase"]) }),
+  };
+};
+const ends: Read<[string, string]> = (value) => {
+  const [from, to, ...more] = list(text)(value);
+  return from === undefined || to === undefined || more.length > 0 ? fail("two ends") : [from, to];
+};
+
 const stroke: Read<Stroke> = (value) => {
   const f = fields(value);
   const timed = { start_ms: size(f["start_ms"]), end_ms: size(f["end_ms"]) };
-  const act = oneOf("draw", "move", "erase")(f["act"]);
+  const act = oneOf("draw", "move", "erase", "adjust")(f["act"]);
   switch (act) {
     case "draw":
       return { act, mark: mark(f["mark"]), ...timed };
@@ -104,6 +122,8 @@ const stroke: Read<Stroke> = (value) => {
       return { act, shape: text(f["shape"]), mark: mark(f["mark"]), also: list(mark)(f["also"]), ...timed };
     case "erase":
       return { act, shape: text(f["shape"]), targets: list(text)(f["targets"]), ...timed };
+    case "adjust":
+      return { act, shape: text(f["shape"]), changes: list(change)(f["changes"]), also: list(mark)(f["also"]), ...timed };
   }
 };
 
@@ -211,7 +231,12 @@ const toApp: Read<ToApp> = (value) => {
       return { type, sentence: count(f["sentence"]) };
     case "shapes":
     case "drawn":
-      return { type, changed: list(element)(f["changed"]), removed: list(text)(f["removed"]) };
+      return {
+        type,
+        changed: list(element)(f["changed"]),
+        removed: list(text)(f["removed"]),
+        ...(type === "drawn" && f["left"] !== undefined ? { left: list(text)(f["left"]) } : {}),
+      };
     case "view":
       return { type, x: number(f["x"]), y: number(f["y"]), width: size(f["width"]), height: size(f["height"]) };
     case "picture":
