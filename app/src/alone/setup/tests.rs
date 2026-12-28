@@ -6,6 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use super::claude::Claude;
+use super::local::Login;
 use super::{Machine, Talk, calls, check, install};
 
 /// A home folder that goes away with the test.
@@ -41,11 +42,36 @@ if args[:4] == ["mcp", "add", "--scope", "user"]:
     if name in servers:
         sys.exit("MCP server already exists")
     servers[name] = {"type": "stdio", "command": command, "args": args[7:], "env": {}}
+    if args[4:6] == ["--transport", "http"]:
+        del servers[name]
+        key, value = args[9].split(": ", 1)
+        servers[args[6]] = {"type": "http", "url": args[7], "headers": {key: value}}
 elif args[:4] == ["mcp", "remove", "--scope", "user"]:
     del servers[args[4]]
 else:
     sys.exit("odd arguments")
 json.dump(data, open(state, "w"), indent=2)
+"#;
+
+/// Starts and stops what a description says, as far as the port: something has to answer there.
+const LAUNCHCTL: &str = r#"#!/usr/bin/env python3
+import os, plistlib, signal, subprocess, sys
+here = os.path.dirname(os.path.abspath(__file__))
+running = os.path.join(here, "running")
+if sys.argv[1] == "bootstrap":
+    if os.path.exists(running):
+        sys.exit(5)
+    arguments = plistlib.load(open(sys.argv[3], "rb"))["ProgramArguments"]
+    port = arguments[arguments.index("--port") + 1]
+    code = "import socket,sys,time\\ns=socket.create_server(('127.0.0.1',int(sys.argv[1])))\\ntime.sleep(60)"
+    code = code.replace("\\\\n", "\\n")
+    child = subprocess.Popen([sys.executable, "-c", code, port], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    open(running, "w").write(str(child.pid))
+elif sys.argv[1] == "bootout":
+    if not os.path.exists(running):
+        sys.exit(3)
+    os.kill(int(open(running).read()), signal.SIGKILL)
+    os.remove(running)
 "#;
 
 /// Fetching makes a models folder, removing takes it away.
@@ -65,6 +91,7 @@ impl Home {
         fs::remove_dir_all(&dir).ok();
         assert!(fs::create_dir_all(dir.join("project")).is_ok());
         script(&dir.join("stand-in/claude"), CLAUDE);
+        script(&dir.join("stand-in/launchctl"), LAUNCHCTL);
         Self(dir)
     }
 
@@ -81,6 +108,10 @@ impl Home {
         Machine {
             support: self.support(),
             claude,
+            login: Login {
+                folder: self.0.join("Library/LaunchAgents"),
+                launchctl: self.0.join("stand-in/launchctl"),
+            },
             program: bin.join("doodle-with-me"),
             project: self.0.join("project"),
         }
@@ -112,7 +143,7 @@ fn typed<T>(answers: &str, run: impl FnOnce(&mut Talk<'_>) -> T) -> (T, String) 
 }
 
 fn set_up(machine: &Machine, answers: &str) -> (Result<bool, String>, String) {
-    typed(answers, |talk| install::setup(machine, talk))
+    typed(answers, |talk| install::setup(machine, talk, false))
 }
 
 fn take_out(machine: &Machine, answers: &str) -> (Result<bool, String>, String) {
@@ -349,4 +380,61 @@ fn the_default_microphone_and_speaker_are_found() {
         (Some("Webcam".to_owned()), Some("Screen".to_owned()))
     );
     assert_eq!(check::devices("nonsense"), (None, None));
+}
+
+#[test]
+fn an_address_is_given_when_no_program_may_be_started_and_all_of_it_goes_again() {
+    let home = Home::new("http");
+    home.write_settings(MINE);
+    let first = home.machine("0.1.0");
+    let (done, shown) = typed("y\n", |talk| install::setup(&first, talk, true));
+    assert_eq!(done, Ok(true), "{shown}");
+    assert!(
+        shown.contains("http://127.0.0.1:") && shown.contains("LaunchAgents"),
+        "{shown}"
+    );
+
+    let token = fs::read_to_string(home.support().join("token")).unwrap_or_default();
+    assert_eq!(token.len(), 64);
+    let mode = fs::metadata(home.support().join("token")).map(|found| found.permissions().mode());
+    assert_eq!(mode.ok().map(|mode| mode & 0o777), Some(0o600));
+    let state = home.read(".claude.json");
+    assert!(
+        state.contains("\"type\": \"http\"") && state.contains(&token),
+        "{state}"
+    );
+    assert!(!state.contains("\"command\""), "{state}");
+    // The secret is in a file, not in what every program can read about a process.
+    let login = home.read("Library/LaunchAgents/io.github.phanshiyu.doodle-with-me.plist");
+    assert!(
+        login.contains("bin/0.1.0/doodle-with-me") && !login.contains(&token),
+        "{login}"
+    );
+    // Cutting in works as it does for everybody else.
+    assert!(
+        home.read(".claude/settings.json")
+            .contains("bin/0.1.0/doodle-with-me")
+    );
+
+    // An update keeps the address and the secret, without being told again.
+    let second = home.machine("0.2.0");
+    assert_eq!(set_up(&second, "y\n").0, Ok(true));
+    assert_eq!(home.read(".claude.json"), state);
+    let login = home.read("Library/LaunchAgents/io.github.phanshiyu.doodle-with-me.plist");
+    assert!(
+        login.contains("bin/0.2.0/") && !login.contains("bin/0.1.0/"),
+        "{login}"
+    );
+    assert!(home.0.join("stand-in/running").exists());
+
+    let (done, shown) = take_out(&second, "y\ny\n");
+    assert_eq!(done, Ok(true), "{shown}");
+    assert_eq!(home.read(".claude/settings.json"), MINE);
+    assert!(!home.read(".claude.json").contains("doodle"));
+    assert!(!home.0.join("stand-in/running").exists(), "it still runs");
+    assert!(
+        fs::read_dir(home.0.join("Library/LaunchAgents"))
+            .is_ok_and(|mut left| left.next().is_none())
+    );
+    assert!(!home.support().exists());
 }
