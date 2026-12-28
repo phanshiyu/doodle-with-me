@@ -140,6 +140,7 @@ impl Board<'_> {
         });
         let with = Input {
             most: self.input.most,
+            countable: self.input.countable,
             across: self.input.across,
             backwards: self.input.backwards,
             parts: input_parts,

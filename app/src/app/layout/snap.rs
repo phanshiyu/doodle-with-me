@@ -6,6 +6,7 @@ use crate::scene::{CELL, Rect};
 use super::geometry::count;
 use super::graph::{End, HEADING, Input, PADDING, Placed};
 use super::keep;
+use super::nodes::LINE_SHOWS;
 
 /// The least room there is between parts in neighbouring cells, across and down, so this is what
 /// a block of cells has to leave.
@@ -13,6 +14,9 @@ pub(super) const ACROSS: f64 = 60.0;
 /// Down, a part may nearly fill its cell, so that things of everyday heights stay in one row and
 /// the arrows along a row stay straight. Rows that need more room get an empty one between.
 pub(super) const DOWN: f64 = 20.0;
+
+/// The room counted round words beside their width.
+const AIR: f64 = 16.0;
 
 /// How many cells something this long takes, in one direction.
 pub(super) fn cells_for(length: f64, cell: f64, least: f64) -> f64 {
@@ -54,7 +58,7 @@ impl Way {
 
     /// The room the words of a link between the two need.
     fn words(self, input: &Input, before: usize, after: usize) -> f64 {
-        input
+        let words = input
             .links
             .iter()
             .filter(|l| {
@@ -62,7 +66,18 @@ impl Way {
                 ends.contains(&End::Node(before)) && ends.contains(&End::Node(after))
             })
             .map(|l| if self.across { l.words.0 } else { l.words.1 })
-            .fold(0.0, f64::max)
+            .fold(0.0, f64::max);
+        if words > 0.0 {
+            // Along a row the line and the head have to show beside the words.
+            words
+                + if self.across && input.countable {
+                    LINE_SHOWS - AIR
+                } else {
+                    0.0
+                }
+        } else {
+            0.0
+        }
     }
 
     /// Which cell each part starts at: after all that was wholly before it.
