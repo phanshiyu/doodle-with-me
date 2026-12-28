@@ -10,7 +10,7 @@ use crate::app::turns::{Input, Output};
 use crate::domain::page::{Activity, CallState, FromPage, ToPage, Who, Word};
 use crate::domain::ports::{SpeechEvent, SpeechLost};
 
-use crate::domain::talk::{Planning, Told, Want};
+use crate::domain::talk::{Planning, Told, Want, Wanted};
 
 use super::seeing::{Asker, Seeing};
 use super::{
@@ -62,6 +62,8 @@ struct Asked {
 
 pub(super) struct Live {
     pub(super) call: Call,
+    /// How many strokes the app has asked for itself, for numbering them clear of the calls.
+    own_says: u32,
     /// Microphone samples handed to speech.
     pub(super) samples: u64,
     page: Option<(u64, mpsc::Sender<PageOut>)>,
@@ -86,6 +88,7 @@ impl Live {
         Self {
             call,
             samples: 0,
+            own_says: 0,
             page: None,
             joined: false,
             ready: false,
@@ -340,9 +343,40 @@ impl<O: Outside> Session<O> {
             };
         }
         match self.book.plan(&self.scene, planning) {
-            Ok(stock) => Took::Planned(stock),
+            Ok(stock) => {
+                if stock.relaid {
+                    self.glide(&stock.name);
+                }
+                Took::Planned(stock)
+            }
             Err(why) => Took::Refused(why),
         }
+    }
+
+    /// After a diagram was laid out afresh, the pen takes what is on the board to its new
+    /// places, without a word.
+    fn glide(&mut self, name: &str) {
+        let target = self
+            .book
+            .get(name)
+            .and_then(|d| self.book.diagrams.get(d))
+            .and_then(|d| d.stale(&self.scene).into_iter().next());
+        let Some(target) = target else { return };
+        let wanted = Wanted::Move {
+            target,
+            place: None,
+            diagram: Some(name.to_owned()),
+        };
+        let want = Want {
+            wanted,
+            on_word: None,
+        };
+        // Nobody waits for the answer: it is the app's own stroke.
+        let (reply, _) = oneshot::channel();
+        let Some(live) = &mut self.live else { return };
+        live.own_says = live.own_says.saturating_add(1);
+        let call = u64::MAX.saturating_sub(u64::from(live.own_says));
+        self.say(call, String::new(), vec![want], reply);
     }
 
     fn page_connected(&mut self, page: u64, sender: mpsc::Sender<PageOut>) {

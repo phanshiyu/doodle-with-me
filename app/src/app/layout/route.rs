@@ -526,3 +526,261 @@ pub(crate) fn route_minding(a: End, b: End, minding: Minding<'_>, twin: bool) ->
         detour
     }
 }
+
+/// A side of a thing that an arrow leaves or enters by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Face {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl Face {
+    const fn out(self) -> Point {
+        match self {
+            Self::Left => (-1.0, 0.0),
+            Self::Right => (1.0, 0.0),
+            Self::Top => (0.0, -1.0),
+            Self::Bottom => (0.0, 1.0),
+        }
+    }
+
+    const fn sideways(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+}
+
+/// The sides an arrow from `a` to `b` leaves and enters by: those that face each other, along the
+/// way the diagram reads where there is room.
+pub(crate) fn faces(a: Rect, b: Rect, across: bool) -> (Face, Face) {
+    let beside = if b.x >= a.right() + 10.0 {
+        Some((Face::Right, Face::Left))
+    } else if a.x >= b.right() + 10.0 {
+        Some((Face::Left, Face::Right))
+    } else {
+        None
+    };
+    let stacked = if b.y >= a.bottom() + 10.0 {
+        Some((Face::Bottom, Face::Top))
+    } else if a.y >= b.bottom() + 10.0 {
+        Some((Face::Top, Face::Bottom))
+    } else {
+        None
+    };
+    let (first, second) = if across {
+        (beside, stacked)
+    } else {
+        (stacked, beside)
+    };
+    first.or(second).unwrap_or((Face::Right, Face::Left))
+}
+
+/// The `slot`th of `of` places along a side, just clear of it. One is in the middle.
+pub(crate) fn port(rect: Rect, face: Face, slot: usize, of: usize) -> Point {
+    let (cx, cy) = rect.centre();
+    let length = if face.sideways() {
+        rect.height
+    } else {
+        rect.width
+    };
+    let number = |n: usize| f64::from(u32::try_from(n).unwrap_or(0));
+    let apart = ((length - 12.0) / (number(of) - 1.0).max(1.0)).clamp(0.0, 32.0);
+    let off = (number(slot) - (number(of) - 1.0) / 2.0) * apart;
+    match face {
+        Face::Left => (rect.x - GAP, cy + off),
+        Face::Right => (rect.right() + GAP, cy + off),
+        Face::Top => (cx + off, rect.y - GAP),
+        Face::Bottom => (cx + off, rect.bottom() + GAP),
+    }
+}
+
+/// A way of level and upright parts from one port to another. `minding.solid` holds the ends
+/// themselves too, so that it goes round them.
+pub(crate) fn lanes(
+    (a, b): (Rect, Rect),
+    (from, leaving): (Point, Face),
+    (to, entering): (Point, Face),
+    minding: Minding<'_>,
+) -> Option<Vec<Point>> {
+    let stub = |p: Point, face: Face| {
+        let (x, y) = face.out();
+        (x.mul_add(16.0, p.0), y.mul_add(16.0, p.1))
+    };
+    let (first, last) = (stub(from, leaving), stub(to, entering));
+    let mut ways: Vec<Vec<Point>> = Vec::new();
+    let level = (from.1 - to.1).abs() < 1.0 || (from.0 - to.0).abs() < 1.0;
+    if level {
+        ways.push(vec![from, to]);
+    }
+    let share = [0.5, 0.25, 0.75];
+    if leaving.sideways() && entering.sideways() {
+        let lanes = share
+            .iter()
+            .map(|s| (last.0 - first.0).mul_add(*s, first.0));
+        for x in lanes.chain([first.0, last.0]) {
+            ways.push(vec![from, (x, from.1), (x, to.1), to]);
+        }
+    } else if !leaving.sideways() && !entering.sideways() {
+        let lanes = share
+            .iter()
+            .map(|s| (last.1 - first.1).mul_add(*s, first.1));
+        for y in lanes.chain([first.1, last.1]) {
+            ways.push(vec![from, (from.0, y), (to.0, y), to]);
+        }
+    } else if leaving.sideways() {
+        ways.push(vec![from, (to.0, from.1), to]);
+    } else {
+        ways.push(vec![from, (from.0, to.1), to]);
+    }
+    let clear = |path: &[Point]| !minding.solid.iter().any(|r| r.grown(-1.0).crossed(path));
+    // The first and last parts must go the way their side faces.
+    let faces_right = |path: &[Point]| {
+        let heads = |a: Option<&Point>, b: Option<&Point>, face: Face| {
+            a.zip(b).is_some_and(|(a, b)| {
+                let (x, y) = face.out();
+                (b.0 - a.0).mul_add(x, (b.1 - a.1) * y) >= -0.5
+            })
+        };
+        heads(path.first(), path.get(1), leaving)
+            && heads(path.last(), path.iter().rev().nth(1), entering)
+    };
+    let cost = |path: &[Point]| {
+        let bends = f64::from(u32::try_from(path.len().saturating_sub(2)).unwrap_or(0));
+        let parts = || {
+            path.windows(2).filter_map(|w| match w {
+                [a, b] => Some((*a, *b)),
+                _ => None,
+            })
+        };
+        let soft: f64 = parts()
+            .filter(|(a, b)| minding.soft.iter().any(|r| r.crossed_by(*a, *b)))
+            .map(|(a, b)| (b.0 - a.0).abs() + (b.1 - a.1).abs())
+            .sum();
+        let shared: f64 = parts().map(|p| along_used(p, minding.used)).sum();
+        // Another way round is worth a good deal if it crosses fewer arrows.
+        let crossed: f64 = parts().map(|(a, b)| crosses(a, b, minding.used)).sum();
+        bends.mul_add(
+            60.0,
+            soft.mul_add(
+                1.5,
+                shared.mul_add(2.0, crossed.mul_add(90.0, length(path))),
+            ),
+        )
+    };
+    let best = ways
+        .iter()
+        .map(|way| straighten(way))
+        .filter(|way| clear(way) && faces_right(way))
+        .min_by(|x, y| cost(x).total_cmp(&cost(y)));
+    if let Some(best) = best {
+        return Some(best);
+    }
+    let mut way = vec![from];
+    way.extend(search((a, b), first, last, minding)?);
+    way.push(to);
+    Some(straighten(&way)).filter(|way| clear(way))
+}
+
+/// How many of the level or upright arrows that are there the stretch from `a` to `b` crosses.
+fn crosses(a: Point, b: Point, used: &[(Point, Point)]) -> f64 {
+    let level = (a.1 - b.1).abs() < 1.0;
+    let turned = |p: Point| if level { p } else { (p.1, p.0) };
+    let (a, b) = (turned(a), turned(b));
+    let found = used
+        .iter()
+        .filter(|&&(c, d)| {
+            let (c, d) = (turned(c), turned(d));
+            (c.0 - d.0).abs() < 1.0
+                && c.0 > a.0.min(b.0) + 1.0
+                && c.0 < a.0.max(b.0) - 1.0
+                && a.1 > c.1.min(d.1) + 1.0
+                && a.1 < c.1.max(d.1) - 1.0
+        })
+        .count();
+    f64::from(u32::try_from(found).unwrap_or(0))
+}
+
+/// A square cornered way from one thing to another, by the sides that face each other. `None`
+/// when there is none.
+pub(crate) fn square(a: Rect, b: Rect, solid: &[Rect]) -> Option<Vec<Point>> {
+    let ((ax, ay), (bx, by)) = (a.centre(), b.centre());
+    let (leaving, entering) = faces(a, b, (bx - ax).abs() >= (by - ay).abs());
+    let mut all = solid.to_vec();
+    all.extend([a, b]);
+    let minding = Minding {
+        solid: &all,
+        soft: &[],
+        used: &[],
+    };
+    lanes(
+        (a, b),
+        (port(a, leaving, 0, 1), leaving),
+        (port(b, entering, 0, 1), entering),
+        minding,
+    )
+}
+
+/// Upright and level stretches that lie on each other are set side by side.
+pub(crate) fn side_by_side(ways: &mut [Vec<Point>]) {
+    for upright in [true, false] {
+        let turned = |p: Point| if upright { p } else { (p.1, p.0) };
+        // Each stretch between two corners: where it is, how far it reaches, and whose.
+        let mut found: Vec<(f64, f64, f64, usize, usize)> = Vec::new();
+        for (w, way) in ways.iter().enumerate() {
+            for (i, pair) in way.windows(2).enumerate() {
+                let [a, b] = pair else { continue };
+                let (a, b) = (turned(*a), turned(*b));
+                let inner = i > 0 && i.saturating_add(2) < way.len();
+                if inner && (a.0 - b.0).abs() < 1.0 {
+                    found.push((a.0, a.1.min(b.1), a.1.max(b.1), w, i));
+                }
+            }
+        }
+        found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        let mut done = vec![false; found.len()];
+        for i in 0..found.len() {
+            if done.get(i) != Some(&false) {
+                continue;
+            }
+            let Some(&(at, mut low, mut high, _, _)) = found.get(i) else {
+                continue;
+            };
+            let mut together = vec![i];
+            for (j, other) in found.iter().enumerate().skip(i.saturating_add(1)) {
+                if done.get(j) == Some(&false)
+                    && (other.0 - at).abs() < 24.0
+                    && other.1 < high
+                    && low < other.2
+                {
+                    together.push(j);
+                    low = low.min(other.1);
+                    high = high.max(other.2);
+                }
+            }
+            let n = f64::from(u32::try_from(together.len()).unwrap_or(1));
+            for (k, &j) in together.iter().enumerate() {
+                if let Some(flag) = done.get_mut(j) {
+                    *flag = true;
+                }
+                if together.len() < 2 {
+                    continue;
+                }
+                let new =
+                    (f64::from(u32::try_from(k).unwrap_or(0)) - (n - 1.0) / 2.0).mul_add(28.0, at);
+                let Some(&(_, _, _, w, seg)) = found.get(j) else {
+                    continue;
+                };
+                for end in [seg, seg.saturating_add(1)] {
+                    if let Some(point) = ways.get_mut(w).and_then(|way| way.get_mut(end)) {
+                        if upright {
+                            point.0 = new;
+                        } else {
+                            point.1 = new;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -29,6 +29,19 @@ fn within(input: &Input, inner: Option<usize>, outer: usize) -> bool {
     inner.is_some_and(|a| input.chain(End::Area(a)).contains(&End::Area(outer)))
 }
 
+/// An area round what it holds, no narrower than its name.
+pub(super) fn around(held: Rect, title: f64) -> Rect {
+    let width = 2.0_f64
+        .mul_add(PADDING, held.width)
+        .max(2.0_f64.mul_add(PADDING, title));
+    Rect::new(
+        (held.x + held.width / 2.0 - width / 2.0).round(),
+        held.y - HEADING,
+        width,
+        held.height + HEADING + PADDING,
+    )
+}
+
 /// The room every area takes round what is placed in it, the innermost first. An area with nothing
 /// in it keeps the place it had.
 pub(super) fn frames(
@@ -57,17 +70,7 @@ pub(super) fn frames(
         let title = input.frames.get(a).map_or(0.0, |f| f.title);
         let rect = held.map_or_else(
             || empty.get(a).copied().flatten(),
-            |held| {
-                let width = 2.0_f64
-                    .mul_add(PADDING, held.width)
-                    .max(2.0_f64.mul_add(PADDING, title));
-                Some(Rect::new(
-                    (held.x + held.width / 2.0 - width / 2.0).round(),
-                    held.y - HEADING,
-                    width,
-                    held.height + HEADING + PADDING,
-                ))
-            },
+            |held| Some(around(held, title)),
         );
         if let Some(slot) = found.get_mut(a) {
             *slot = rect;
@@ -121,6 +124,7 @@ impl Board<'_> {
             area: Some(area),
         });
         let with = Input {
+            most: self.input.most,
             across: self.input.across,
             backwards: self.input.backwards,
             parts: input_parts,

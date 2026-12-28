@@ -130,6 +130,8 @@ pub(crate) struct Stock {
     pub(crate) gone: Vec<String>,
     /// The cell of each part.
     pub(crate) cells: Vec<(String, String)>,
+    /// The diagram was laid out afresh, and the pen moves what is on the board.
+    pub(crate) relaid: bool,
 }
 
 /// What a waiting `say`, `listen` or hook is told about the person.

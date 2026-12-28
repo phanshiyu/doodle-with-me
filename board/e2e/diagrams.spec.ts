@@ -54,8 +54,15 @@ const all = async (app: FakeApp, found: Case): Promise<void> => {
   for (const strokes of found.strokes) await drawn(app, strokes);
 };
 
-const marks = (found: Case): Mark[] =>
-  found.strokes.flat().flatMap((s) => (s.act === "draw" ? [s.mark] : []));
+/** Each shape as the pen leaves it: an area is stretched after it is drawn. */
+const marks = (found: Case): Mark[] => {
+  const last = new Map<string, Mark>();
+  for (const stroke of found.strokes.flat()) {
+    if (stroke.act === "erase") continue;
+    for (const mark of stroke.act === "move" ? [stroke.mark, ...stroke.also] : [stroke.mark]) last.set(mark.shape, mark);
+  }
+  return [...last.values()];
+};
 
 /** Each element as the page last said it is, and undefined once it said it went. */
 const elements = (app: FakeApp): Map<string, WireElement | undefined> => {
@@ -318,7 +325,8 @@ onCall("the pen moves without a word when there is none", async (page, app) => {
 onCall("a box that becomes a stack keeps its words on top", async (page, app) => {
   const box: Mark = { shape: "k1", kind: "box", x: 300, y: 260, width: 180, height: 90, label: "API server", colour: "blue" };
   await drawn(app, [{ act: "draw", mark: box, start_ms: 0, end_ms: 80 }]);
-  await drawn(app, [{ act: "move", shape: "s902", mark: { ...box, count: "3" }, also: [], start_ms: 0, end_ms: 80 }]);
+  // Long enough to be drawn part way: that is where the copies first appear.
+  await drawn(app, [{ act: "move", shape: "s902", mark: { ...box, x: 600, count: "3" }, also: [], start_ms: 0, end_ms: 600 }]);
   await still(page);
   const found = elements(app);
   const order = (id: string): string => {

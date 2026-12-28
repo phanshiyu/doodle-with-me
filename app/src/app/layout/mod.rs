@@ -8,13 +8,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::page::Mark;
 use crate::domain::talk::{Place, Planning, Side, Stock};
-use crate::scene::{CELL, Cells, Item, Rect, SPARE, Scene, cells_of, check, crossings};
+use crate::scene::{CELL, Cells, Item, Rect, SPARE, Scene, cells_of, check, crossings, pixel};
 
 pub(crate) use geometry::list_size;
 pub(crate) use nodes::Was;
 pub(crate) use piece::Piece;
 pub(crate) use write::Now;
 
+mod areas;
 mod charts;
 mod doc;
 mod geometry;
@@ -24,6 +25,9 @@ mod nodes;
 mod piece;
 mod read;
 pub(crate) mod route;
+mod score;
+#[cfg(test)]
+pub(crate) use nodes::words_at;
 mod sequence;
 mod snap;
 mod write;
@@ -98,7 +102,11 @@ impl Diagram {
             return Status::Hidden;
         }
         if let Some(item) = scene.item(shape) {
-            let stale = self.piece(key).is_some_and(|p| differs(p, &item.mark));
+            // An area with nothing shown in it stays as it was drawn.
+            let stale = !self.waits(key, scene, &[])
+                && self
+                    .target(key, scene, &[])
+                    .is_some_and(|p| differs(&p, &item.mark));
             return if stale { Status::Stale } else { Status::Shown };
         }
         if scene.theirs(shape).is_some() {
@@ -108,6 +116,54 @@ impl Diagram {
         } else {
             Status::Hidden
         }
+    }
+
+    /// A piece as it should be drawn now. An area is as large as what is shown in it, and what
+    /// is about to be.
+    pub(crate) fn target(&self, key: &str, scene: &Scene, coming: &[&str]) -> Option<Piece> {
+        let mut piece = self.piece(key)?.clone();
+        if is_area(key)
+            && let Some(held) = self.held(key, scene, coming, 0)
+        {
+            let title = geometry::room(&piece.mark.label, geometry::FONT).0;
+            let rect = keep::around(held, title);
+            piece.mark.x = pixel(rect.x);
+            piece.mark.y = pixel(rect.y);
+            piece.mark.width = pixel(rect.width);
+            piece.mark.height = pixel(rect.height);
+        }
+        Some(piece)
+    }
+
+    /// Whether this is an area with parts, none of them shown or about to be: there is nothing
+    /// to draw it round yet.
+    pub(crate) fn waits(&self, key: &str, scene: &Scene, coming: &[&str]) -> bool {
+        is_area(key)
+            && self.pieces.iter().any(|p| p.holder.as_deref() == Some(key))
+            && self.held(key, scene, coming, 0).is_none()
+    }
+
+    /// The room taken by what an area holds, of what is on the board or about to be.
+    fn held(&self, key: &str, scene: &Scene, coming: &[&str], deep: usize) -> Option<Rect> {
+        if deep > 8 {
+            return None;
+        }
+        self.pieces
+            .iter()
+            .filter(|p| p.holder.as_deref() == Some(key))
+            .filter_map(|p| {
+                if is_area(&p.key) {
+                    let inner = self.held(&p.key, scene, coming, deep.saturating_add(1))?;
+                    let title = geometry::room(&p.mark.label, geometry::FONT).0;
+                    return Some(keep::around(inner, title));
+                }
+                if coming.contains(&p.key.as_str()) {
+                    return Some(p.rect());
+                }
+                let shape = self.shown.get(&p.key).filter(|s| !scene.erasing(s))?;
+                scene.item(shape).map(|i| Rect::of(&i.mark))
+            })
+            .reduce(Rect::union)
     }
 
     /// Where a piece is on the board: where it was drawn or the person put it, else where it
@@ -277,6 +333,12 @@ impl Diagram {
     }
 }
 
+/// Whether a piece is an area of a flowchart, drawn round its parts. The frames of other kinds
+/// of diagram are drawn as planned.
+pub(crate) fn is_area(key: &str) -> bool {
+    key.starts_with("area:")
+}
+
 /// Whether a drawn mark is no longer what its piece asks for.
 fn differs(piece: &Piece, drawn: &Mark) -> bool {
     let new = &piece.mark;
@@ -338,13 +400,7 @@ fn arranged(doc: &Doc, origin: (f64, f64), was: &Was) -> Vec<Piece> {
     {
         let words = geometry::wrap(title, 40);
         let (_, height) = geometry::room(&words, TITLE_FONT);
-        let at = was
-            .rects
-            .get(TITLE_KEY)
-            .map_or((room.x, room.y - height - 24.0), |r| {
-                (r.x, r.y.min(room.y - height - 24.0))
-            });
-        let mark = piece::words(at.0, at.1, &words, TITLE_FONT);
+        let mark = piece::words(room.x, room.y - height - 24.0, &words, TITLE_FONT);
         let mut piece = Piece::new(TITLE_KEY.to_owned(), title.clone(), mark);
         piece.framing = true;
         pieces.insert(0, piece);
@@ -353,7 +409,7 @@ fn arranged(doc: &Doc, origin: (f64, f64), was: &Was) -> Vec<Piece> {
 }
 
 fn shift(pieces: &mut [Piece], dx: f64, dy: f64) {
-    let (dx, dy) = (crate::scene::pixel(dx), crate::scene::pixel(dy));
+    let (dx, dy) = (pixel(dx), pixel(dy));
     for piece in pieces {
         piece.mark = piece.mark.shifted(dx, dy);
     }
@@ -489,7 +545,8 @@ impl Book {
             || self.fresh(scene, &doc, planning.place.as_ref(), &was),
             |old| again(old, &doc, &was),
         );
-        let relaid = old.is_some_and(|old| tidied(old, &doc, scene, &was, &mut pieces));
+        let fresh = old.is_some_and(|old| tidied(old, &doc, scene, &was, &mut pieces));
+        let relaid = fresh || old.is_some_and(|d| d.relaid);
         // What the person moved stays where they put it, in the plan too.
         if let Some(old) = old {
             for piece in &mut pieces {
@@ -497,10 +554,7 @@ impl Book {
                 if moved && let Some(at) = old.place(&piece.key, scene) {
                     let new = piece.rect();
                     if piece.ends.is_none() {
-                        piece.mark = piece.mark.shifted(
-                            crate::scene::pixel(at.x - new.x),
-                            crate::scene::pixel(at.y - new.y),
-                        );
+                        piece.mark = piece.mark.shifted(pixel(at.x - new.x), pixel(at.y - new.y));
                     }
                 }
             }
@@ -521,6 +575,7 @@ impl Book {
         let keys: BTreeSet<String> = next.pieces.iter().map(|p| p.key.clone()).collect();
         next.shown.retain(|key, _| keys.contains(key));
         stock.problems = problems;
+        stock.relaid = fresh;
         // A changed plan lists what is new to show, not all it had.
         stock.order = next
             .pieces
@@ -638,33 +693,52 @@ fn rewired(old: &Diagram, pieces: &[Piece]) -> bool {
     })
 }
 
-/// Keeping places is only good while the picture stays clean: when the same things are joined
-/// anew and staying put would tangle the arrows, lays the diagram out afresh, keeping only what
-/// the person moved and what was put in cells. Says whether parts now move together.
+/// How many of the parts of a changed plan are new, when that is more than a third of what
+/// there was; or how many arrows cross that did not before.
+fn much_changed(old: &Diagram, pieces: &[Piece]) -> bool {
+    let part = |p: &&Piece| p.ends.is_none() && !p.framing;
+    let was = old.pieces.iter().filter(part).count();
+    let new = pieces
+        .iter()
+        .filter(part)
+        .filter(|p| old.piece(&p.key).is_none())
+        .count();
+    let crossed = |pieces: &[Piece]| crossings(&sketch(pieces).things(), &[]).len();
+    // One crossing more or two, or one part more, is not worth moving everything for.
+    new.saturating_mul(3) > was
+        || (new > 1 && crossed(pieces) > crossed(&old.pieces).saturating_add(2))
+}
+
+/// Keeping places is only good while the picture stays clean. After a change that adds a lot, or
+/// that would tangle the arrows, the diagram is laid out afresh, keeping only what the person
+/// moved and what was put in cells. Says whether it was.
 fn tidied(old: &Diagram, doc: &Doc, scene: &Scene, was: &Was, pieces: &mut Vec<Piece>) -> bool {
-    if old.in_order() && !old.relaid {
+    // Only a graph is laid out; everything else follows its order anyway.
+    if !matches!(doc.body, Body::Flow(_) | Body::State(_) | Body::Tables(_)) {
         return false;
     }
-    if !rewired(old, pieces) || tangle(pieces, doc) <= tangle(&old.pieces, doc) {
-        return old.relaid;
+    let worse = rewired(old, pieces) && tangle(pieces, doc) > tangle(&old.pieces, doc);
+    let large = much_changed(old, pieces);
+    if !large && !worse {
+        return false;
     }
     let mut held = Was {
-        rects: was.pins.clone(),
+        rects: BTreeMap::new(),
         theirs: was.theirs.clone(),
         pins: was.pins.clone(),
     };
-    held.rects.extend(
+    held.pins.extend(
         was.rects
             .iter()
             .filter(|(key, _)| old.status(key, scene) == Status::Theirs)
             .map(|(key, rect)| (key.clone(), *rect)),
     );
     let fresh = again(old, doc, &held);
-    if tangle(&fresh, doc) < tangle(pieces, doc) {
+    if large || tangle(&fresh, doc) < tangle(pieces, doc) {
         *pieces = fresh;
         return true;
     }
-    old.relaid
+    false
 }
 
 /// How tangled a graph is: arrows that cross count most, then those that go against the way it
