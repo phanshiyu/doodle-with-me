@@ -1179,3 +1179,124 @@ fn the_persons_things_never_make_way() {
         "{notes:?}"
     );
 }
+
+/// One sentence on a board that has plans, drawn by the page at once.
+fn say_on(
+    scene: &mut Scene,
+    book: &mut Book,
+    ids: &mut impl FnMut() -> String,
+    wants: &[Want],
+) -> Vec<String> {
+    let (_, notes) = place(scene, book, 1, "Look at this.", wants, ids);
+    fake_page::draw(scene);
+    assert!(
+        !notes.iter().any(|n| n.contains("nothing called")),
+        "{notes:?}"
+    );
+    notes
+}
+
+#[test]
+fn what_grows_a_diagram_one_box_at_a_time_stays_with_it() {
+    let mut scene = Scene::default();
+    let mut book = Book::default();
+    let mut ids = numbered();
+    let plan = crate::domain::talk::Planning {
+        name: "feed".to_owned(),
+        text: "flowchart LR\n  Phone --> Gateway\n  Gateway --> ps[Post service]\n  \
+               Gateway --> fs[Feed service]\n  ps --> db[Database]\n  fs --> fc[Feed cache]\n"
+            .to_owned(),
+        title: None,
+        place: None,
+    };
+    assert!(book.plan(&scene, &plan).is_ok());
+    for part in [
+        "Phone",
+        "Gateway",
+        "Post service",
+        "Feed service",
+        "Database",
+        "Feed cache",
+    ] {
+        let shown = want(Wanted::Show {
+            target: part.to_owned(),
+            diagram: None,
+        });
+        say_on(&mut scene, &mut book, &mut ids, &[shown]);
+    }
+    let asked = [
+        (
+            "Photo storage S3",
+            "C4",
+            vec![arrow("Phone", "Photo storage S3", "")],
+        ),
+        (
+            "CDN",
+            "A4",
+            vec![
+                arrow("Phone", "CDN", ""),
+                arrow("CDN", "Photo storage S3", ""),
+            ],
+        ),
+        ("Queue", "D1", vec![arrow("Post service", "Queue", "")]),
+    ];
+    let mut notes = Vec::new();
+    for (label, cell, arrows) in asked {
+        let mut wants = vec![at(label, cell)];
+        wants.extend(arrows);
+        notes.extend(say_on(&mut scene, &mut book, &mut ids, &wants));
+        let wanted = Cells::read(cell).map(Cells::rect);
+        let got = Rect::of(&mark_of(&scene, label));
+        assert!(
+            wanted.is_some_and(|w| between(w, got) < CELL.0),
+            "{label} at {got:?}, asked for {cell}: {notes:?}"
+        );
+    }
+    let workers = thing("Workers", Some((Side::RightOf, "Queue")));
+    notes.extend(say_on(&mut scene, &mut book, &mut ids, &[workers]));
+    let (queue, workers) = (
+        Rect::of(&mark_of(&scene, "Queue")),
+        Rect::of(&mark_of(&scene, "Workers")),
+    );
+    assert!(between(queue, workers) <= NEAR, "{queue:?} {workers:?}");
+    assert!(
+        !notes.iter().any(|n| n.contains("no room near")),
+        "{notes:?}"
+    );
+    // What joined it is part of its room: a thing on its own keeps a cell from them too.
+    say_on(&mut scene, &mut book, &mut ids, &[thing("Aside", None)]);
+    let aside = Rect::of(&mark_of(&scene, "Aside"));
+    for name in ["Photo storage S3", "CDN", "Queue", "Workers"] {
+        let from = Rect::of(&mark_of(&scene, name));
+        assert!(between(aside, from) >= CELL.1, "{aside:?} {name} {from:?}");
+    }
+}
+
+#[test]
+fn a_part_of_a_diagram_takes_a_box_right_beside_it() {
+    let mut scene = Scene::default();
+    let mut book = Book::default();
+    let mut ids = numbered();
+    let plan = crate::domain::talk::Planning {
+        name: "flow".to_owned(),
+        text: "flowchart LR\n  a[Phone] --> b[API]\n".to_owned(),
+        title: None,
+        place: None,
+    };
+    assert!(book.plan(&scene, &plan).is_ok());
+    for part in ["Phone", "API"] {
+        let shown = want(Wanted::Show {
+            target: part.to_owned(),
+            diagram: None,
+        });
+        say_on(&mut scene, &mut book, &mut ids, &[shown]);
+    }
+    let logs = thing("Logs", Some((Side::RightOf, "API")));
+    let notes = say_on(&mut scene, &mut book, &mut ids, &[logs]);
+    let api = scene.things().into_iter().find(|t| t.name == "API");
+    let logs = Rect::of(&mark_of(&scene, "Logs"));
+    assert!(
+        api.is_some_and(|api| between(api.rect, logs) <= NEAR),
+        "{logs:?} {notes:?}"
+    );
+}

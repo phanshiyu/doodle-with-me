@@ -69,8 +69,10 @@ Things your agent draws outside a plan are spaced by the app too:
 
 - Shapes stand at least 40 pixels apart.
 - A diagram has at least one empty cell round it, whether the next thing is another diagram or a loose box.
+- What adds to a diagram stays with it. A shape put beside one of its parts, or anything joined to a part by an arrow in the same sentence, may stand as close as 40 pixels, and counts as part of the diagram from then on.
+- A thing asked for in a cell goes to that cell, however near a diagram it is.
 - A thing asked for beside another goes to the nearest free place, and the answer says so if that is not quite where it was asked for. If that side is full, it goes on another side.
-- If every side is full, the agent's own loose things move along to the right or down to make room, and the answer names them. Yours never move, and neither does anything in a diagram.
+- If every side is full, the agent's own loose things move along to the right or down to make room, and the answer names them. Yours never move, and neither does anything in a diagram. Nothing you are pressing on moves either.
 
 ## The grid
 

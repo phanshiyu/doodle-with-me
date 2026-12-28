@@ -102,6 +102,14 @@ export class Changes {
     return this.#theirs.has(unit);
   }
 
+  /** The person has hold of these: theirs from now on, and said so even before they move. */
+  take(members: readonly Seen[]): void {
+    for (const member of members) {
+      this.#theirs.add(unitOf(member));
+      this.stale(member.id);
+    }
+  }
+
   /** Whether someone has changed `element` since the page or the app last had it. */
   edited(element: Seen): boolean {
     const known = this.#known.get(element.id);
