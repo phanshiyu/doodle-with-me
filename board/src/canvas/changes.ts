@@ -73,7 +73,24 @@ export interface Report<T> {
   followed: T[];
 }
 
+/** A change the person can undo: how everything it touched looked before and after it. */
+interface Past {
+  step: string;
+  before: Map<string, string>;
+  after: Map<string, string>;
+}
+
+/** The most changes remembered for undo. */
+const MOST_PAST = 100;
+
+/** Where an element is, to the pixel. */
+const place = (element: Seen): string =>
+  "x" in element && "y" in element ? `${String(Math.round(Number(element.x)))} ${String(Math.round(Number(element.y)))}` : "";
+
 export class Changes {
+  readonly #places = new Map<string, string>();
+  /** The changes that can be undone, the newest last. */
+  readonly #past: Past[] = [];
   /** How each element looked when the page or the app last had it. */
   readonly #known = new Map<string, Signature>();
   /** Elements the agent drew, and units the person has taken over. */
@@ -83,6 +100,7 @@ export class Changes {
   /** The page itself put `element` on the board, on the agent's or the app's word. */
   wrote(element: Seen, by: "agent" | "app"): void {
     this.#known.set(element.id, signature(element));
+    this.#places.set(element.id, place(element));
     if (by === "agent") this.#mine.add(element.id);
   }
 
@@ -96,7 +114,9 @@ export class Changes {
       const before = known[i];
       // A label the person typed into the agent's box counts, too.
       if (before === undefined) return known.some((other) => other !== undefined);
-      return before.own !== signature(member).own;
+      const own = signature(member).own;
+      // Undo and redo bring back what the page itself had there.
+      return before.own !== own && !this.#was(member.id, own);
     });
     if (edited) this.#theirs.add(unit);
     return this.#theirs.has(unit);
@@ -108,6 +128,35 @@ export class Changes {
       this.#theirs.add(unitOf(member));
       this.stale(member.id);
     }
+  }
+
+  /** Whether words in a shape are somewhere else than last recorded, which signatures leave out. */
+  #moved(label: Seen): boolean {
+    return this.#places.get(label.id) !== place(label);
+  }
+
+  /** A change that is one step of undo: what it touched, before and after. */
+  remember(step: string, before: readonly Seen[], after: readonly Seen[]): void {
+    const looks = (elements: readonly Seen[]) => new Map(elements.map((element) => [element.id, signature(element).own]));
+    this.#past.push({ step, before: looks(before), after: looks(after) });
+    if (this.#past.length > MOST_PAST) this.#past.shift();
+  }
+
+  #was(id: string, own: string): boolean {
+    return this.#past.some((past) => past.before.get(id) === own || past.after.get(id) === own);
+  }
+
+  /** Which changes these elements show to have been undone or done again. A tied arrow looks
+   * the same both ways, so it says nothing. */
+  stepped(elements: readonly Seen[]): { step: string; back: boolean }[] {
+    const found = new Map<string, boolean>();
+    for (const element of elements) {
+      if (tied(element)) continue;
+      const own = signature(element).own;
+      const past = this.#past.findLast((each) => each.before.get(element.id) !== each.after.get(element.id) && (each.before.get(element.id) === own || each.after.get(element.id) === own));
+      if (past !== undefined) found.set(past.step, past.before.get(element.id) === own);
+    }
+    return [...found].map(([step, back]) => ({ step, back }));
   }
 
   /** Whether someone has changed `element` since the page or the app last had it. */
@@ -150,7 +199,9 @@ export class Changes {
       const news = members.some((m) => dirty.has(m.id) && (!m.isDeleted || this.#known.has(m.id)));
       if (!news) continue;
       if (members.some((m) => this.#mine.has(m.id)) && !this.isTheirs(members)) {
-        report.followed.push(...members.filter((m) => !m.isDeleted && dirty.has(m.id)));
+        // Words move with their shape without that counting as a change to them, so they go with it.
+        const inMoved = (m: Seen) => typeof m.containerId === "string" && dirty.has(m.containerId) && this.#moved(m);
+        report.followed.push(...members.filter((m) => !m.isDeleted && (dirty.has(m.id) || inMoved(m))));
         continue;
       }
       for (const member of members) {
@@ -170,7 +221,9 @@ export class Changes {
   sent<T extends Seen>(elements: readonly T[], report: Report<T>): void {
     const followed = new Set(report.followed.map((element) => element.id));
     for (const element of elements) {
-      if (followed.has(element.id)) this.#known.set(element.id, signature(element));
+      if (!followed.has(element.id)) continue;
+      this.#known.set(element.id, signature(element));
+      this.#places.set(element.id, place(element));
     }
     const ids = new Set([...report.removed, ...report.changed.map((element) => element.id)]);
     for (const element of elements) {

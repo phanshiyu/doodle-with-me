@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::domain::page::{Change, Element, Json, Mark, Shape};
+use crate::domain::page::{Change, Element, Json, Mark, Shape, Stepped};
 use crate::domain::talk::Picture;
 
 mod cells;
@@ -54,6 +54,16 @@ pub(crate) struct Item {
     pub(crate) around: Vec<String>,
     /// The diagram it is part of. Names are each diagram's own.
     pub(crate) diagram: Option<String>,
+}
+
+/// The most changes whose undo is followed.
+const MOST_STEPS: usize = 100;
+
+#[derive(Debug, Clone)]
+struct Step {
+    id: String,
+    before: Vec<Mark>,
+    after: Vec<Mark>,
 }
 
 /// What the pen has still to do.
@@ -128,6 +138,9 @@ pub(crate) struct Scene {
     pictures: Vec<Picture>,
     /// How each thing was at the agent's last look.
     looked: Option<Snapshot>,
+    /// The changes the person can undo, the newest last: each with the agent's marks that went
+    /// with it, as they were and as they became.
+    steps: Vec<Step>,
     /// The agent's things the person has taken off the board.
     taken_away: BTreeSet<String>,
 }
@@ -383,6 +396,25 @@ impl Scene {
             })
     }
 
+    /// The person undid or redid changes: the agent's things that went with them are where they
+    /// were, or where they went. Returns them, by shape.
+    pub(crate) fn stepped(&mut self, stepped: &[Stepped]) -> Vec<(String, Mark)> {
+        let mut moved = Vec::new();
+        for one in stepped {
+            let Some(step) = self.steps.iter().find(|step| step.id == one.step) else {
+                continue;
+            };
+            let marks = if one.back { &step.before } else { &step.after };
+            for mark in marks {
+                if let Some(item) = self.items.iter_mut().find(|i| i.mark.shape == mark.shape) {
+                    item.mark = mark.clone();
+                    moved.push((mark.shape.clone(), mark.clone()));
+                }
+            }
+        }
+        moved
+    }
+
     /// The page did not change these of the person's: they had hold of them.
     pub(crate) fn left_alone(&mut self, ids: &[String]) {
         let mut left = Vec::new();
@@ -620,6 +652,18 @@ impl Scene {
             .partition(which);
         self.pending = waiting;
         for pending in done {
+            if let (Act::Adjust { also, .. }, Undo::Change(before)) = (&pending.act, &pending.undo)
+                && !also.is_empty()
+            {
+                if self.steps.len() >= MOST_STEPS {
+                    self.steps.remove(0);
+                }
+                self.steps.push(Step {
+                    id: pending.id.clone(),
+                    before: before.iter().map(|(item, _)| item.mark.clone()).collect(),
+                    after: also.clone(),
+                });
+            }
             if let Act::Erase { targets } = pending.act {
                 self.items
                     .retain(|item| !targets.contains(&item.mark.shape));

@@ -1530,3 +1530,63 @@ fn what_is_saved_follows_a_change_and_its_undo() {
     their_box(&mut scene, "p", Rect::new(100.0, 100.0, 200.0, 100.0));
     assert!(saved_x(&scene, "p").is_some_and(|x| (x - 100.0).abs() < 1.0));
 }
+
+#[test]
+fn an_undone_change_puts_the_agents_part_back_and_the_plan_goes_on() {
+    let mut scene = Scene::default();
+    let mut book = Book::default();
+    let mut ids = numbered();
+    let mut plan = crate::domain::talk::Planning {
+        name: "flow".to_owned(),
+        text: "flowchart LR\n  Phone --> API\n".to_owned(),
+        title: None,
+        place: None,
+    };
+    assert!(book.plan(&scene, &plan).is_ok());
+    for part in ["Phone", "API"] {
+        let shown = want(Wanted::Show {
+            target: part.to_owned(),
+            diagram: None,
+        });
+        say_on(&mut scene, &mut book, &mut ids, &[shown]);
+    }
+    their_box(&mut scene, "p", Rect::new(120.0, 900.0, 200.0, 100.0));
+    say_on(
+        &mut scene,
+        &mut book,
+        &mut ids,
+        &[arrow("API", "box 1", "")],
+    );
+    let marks =
+        |scene: &Scene| -> Vec<Mark> { scene.items().iter().map(|i| i.mark.clone()).collect() };
+    let before = marks(&scene);
+    let moved = asked(Wanted::Move {
+        target: "box 1".to_owned(),
+        place: Some(Place {
+            side: Side::At,
+            of: "F6".to_owned(),
+        }),
+        diagram: None,
+    });
+    let (planned, _) = place(&mut scene, &mut book, 2, "", &[moved], &mut ids);
+    fake_page::draw(&mut scene);
+    assert_ne!(marks(&scene), before, "the arrow went with it");
+    let step = planned.first().map(|p| p.shape.clone()).unwrap_or_default();
+    let undone = [crate::domain::page::Stepped {
+        step: step.clone(),
+        back: true,
+    }];
+    let restored = scene.stepped(&undone);
+    assert_ne!(restored, []);
+    for (shape, mark) in restored {
+        book.moved_to(&shape, &mark);
+    }
+    assert_eq!(marks(&scene), before);
+    let redone = scene.stepped(&[crate::domain::page::Stepped { step, back: false }]);
+    assert_ne!(redone, []);
+    assert_ne!(marks(&scene), before);
+    scene.stepped(&undone);
+    plan.text.push_str("  API --> Database\n");
+    let changed = book.plan(&scene, &plan);
+    assert!(changed.is_ok_and(|s| s.problems.iter().all(|p| p.starts_with("mild:"))));
+}

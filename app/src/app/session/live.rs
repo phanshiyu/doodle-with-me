@@ -500,8 +500,13 @@ impl<O: Outside> Session<O> {
                 changed,
                 removed,
                 left,
+                stepped,
             } => {
                 self.scene.left_alone(&left);
+                // Before the elements are read, so they are read against what they show.
+                for (shape, mark) in self.scene.stepped(&stepped) {
+                    self.book.moved_to(&shape, &mark);
+                }
                 self.scene.drawn(changed, &removed);
                 self.save_board();
             }

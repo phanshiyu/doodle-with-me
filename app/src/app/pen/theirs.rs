@@ -17,18 +17,18 @@ struct Unit {
 }
 
 /// Which row or column each of these middles is in: a new one starts where the next middle is
-/// more than `apart` from where the last one started.
+/// more than `apart` from the one before it, so a ragged row is still one row.
 fn lanes(middles: &[f64], apart: f64) -> Vec<usize> {
     let mut sorted: Vec<usize> = (0..middles.len()).collect();
     let middle = |i: usize| middles.get(i).copied().unwrap_or_default();
     sorted.sort_by(|a, b| middle(*a).total_cmp(&middle(*b)));
     let mut of = vec![0; middles.len()];
-    let (mut lane, mut start) = (0_usize, sorted.first().map_or(0.0, |i| middle(*i)));
+    let (mut lane, mut last) = (0_usize, sorted.first().map_or(0.0, |i| middle(*i)));
     for i in sorted {
-        if middle(i) - start > apart {
+        if middle(i) - last > apart {
             lane = lane.saturating_add(1);
-            start = middle(i);
         }
+        last = middle(i);
         if let Some(slot) = of.get_mut(i) {
             *slot = lane;
         }
@@ -61,9 +61,13 @@ fn lined_up(rooms: &[Rect], (gap_x, gap_y): (f64, f64)) -> Vec<Rect> {
     let middles_y: Vec<f64> = rooms.iter().map(|r| r.centre().1).collect();
     let widths: Vec<f64> = rooms.iter().map(|r| r.width).collect();
     let heights: Vec<f64> = rooms.iter().map(|r| r.height).collect();
-    let least = |sizes: &[f64]| sizes.iter().copied().fold(f64::INFINITY, f64::min);
-    let rows = lanes(&middles_y, least(&heights) / 2.0);
-    let mut columns = lanes(&middles_x, least(&widths) / 2.0);
+    // Middles this near, as a part of the usual size, are meant to be in line.
+    let near = |sizes: &[f64]| {
+        let count = f64::from(u32::try_from(sizes.len()).unwrap_or(u32::MAX));
+        sizes.iter().sum::<f64>() / count.max(1.0) * 0.75
+    };
+    let rows = lanes(&middles_y, near(&heights));
+    let mut columns = lanes(&middles_x, near(&widths));
     let shared = |columns: &[usize]| {
         let mut taken: Vec<(usize, usize)> =
             rows.iter().copied().zip(columns.iter().copied()).collect();
@@ -357,6 +361,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                     mark.y = pixel(spot.y);
                     mark.width = pixel(spot.width);
                     mark.height = pixel(spot.height);
+                    self.book.moved_to(&unit.thing.id, &mark);
                     also.push(mark);
                 }
                 continue;

@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { tone, type FakeApp } from "../dev/fake-app.mjs";
 import { parseToApp } from "../src/protocol/parse";
-import type { Change, WireElement } from "../src/protocol/messages";
+import type { Change, Mark, WireElement } from "../src/protocol/messages";
 import { joinCall, open, received, waitFor } from "./support";
 
 type Body = (page: Page, app: FakeApp) => Promise<void>;
@@ -144,4 +144,246 @@ onCall("erasing their box lets their arrow go, and undo brings back both", async
   await expect.poll(() => board(app).get(mine)).toBeDefined();
   await expect.poll(() => arrow()?.["startBinding"]).toBeTruthy();
   expect(received(app, "drawn").length).toBeGreaterThan(0);
+});
+
+/** Everything that shows: place, size, colour, words and ties of each element. */
+const looks = (app: FakeApp): string[] =>
+  [...board(app).values()]
+    .flatMap((element) => {
+      if (element === undefined) return [];
+      const number = (field: string): number => Math.round(Number(element[field] ?? 0));
+      const tie = (field: string): unknown => {
+        const end: unknown = element[field];
+        return typeof end === "object" && end !== null && "elementId" in end ? end.elementId : null;
+      };
+      const listed: unknown[] = Array.isArray(element["points"]) ? element["points"] : [];
+      const points = listed.map((point) => (Array.isArray(point) ? [Math.round(Number(point[0])), Math.round(Number(point[1]))] : null));
+      return [
+        JSON.stringify([
+          element.id,
+          number("x"),
+          number("y"),
+          number("width"),
+          number("height"),
+          element["backgroundColor"],
+          element["strokeColor"],
+          element["text"] ?? null,
+          points,
+          tie("startBinding"),
+          tie("endBinding"),
+          element["frameId"] ?? null,
+        ]),
+      ];
+    })
+    .toSorted();
+
+const agentBox = (shape: string, left: number, top: number, label: string): Mark => ({
+  shape,
+  kind: "box",
+  x: left,
+  y: top,
+  width: 160,
+  height: 90,
+  label,
+  colour: "yellow",
+});
+
+const agentArrow = (shape: string, from: string, to: string, a: [number, number], b: [number, number]): Mark => ({
+  shape,
+  kind: "arrow",
+  x: a[0],
+  y: a[1],
+  width: Math.abs(b[0] - a[0]),
+  height: Math.abs(b[1] - a[1]),
+  label: "",
+  colour: "plain",
+  points: [
+    [0, 0],
+    [b[0] - a[0], b[1] - a[1]],
+  ],
+  from,
+  to,
+});
+
+const speak = (app: FakeApp, sentence: number, strokes: object[], ms = 500): void => {
+  app.send({ type: "say", sentence, text: "Done.", rate: 24_000, words: [], length_ms: ms, strokes });
+  app.voice(sentence, tone(ms, 24_000));
+  app.send({ type: "say_done", sentence });
+};
+
+const agentDraws = async (app: FakeApp, sentence: number, marks: Mark[]): Promise<void> => {
+  const each = 500 / marks.length;
+  speak(app, sentence, marks.map((mark, i) => ({ act: "draw", mark, start_ms: i * each, end_ms: (i + 1) * each })));
+  await expect.poll(() => marks.every((mark) => board(app).get(mark.shape) !== undefined)).toBe(true);
+  await waitFor(app, "played", sentence);
+};
+
+const together = (app: FakeApp, sentence: number, changes: Change[], also: Mark[], ms = 600): void => {
+  speak(app, sentence, [{ act: "adjust", shape: `a${String(sentence)}`, changes, also, start_ms: 0, end_ms: ms }], ms);
+};
+
+const same = async (app: FakeApp, wanted: string[]): Promise<void> => {
+  await expect.poll(() => looks(app)).toEqual(wanted);
+};
+
+/** Their box, the agent's box, and the agent's arrow from one to the other; then theirs is moved
+ * down and the arrow with it. */
+const tiedPair = async (page: Page, app: FakeApp) => {
+  const mine = await rectangle(page, app, 300, 250);
+  const api = agentBox("s1", 700, 250, "API");
+  const line = agentArrow("s2", mine, "s1", [466, 300], [694, 300]);
+  await agentDraws(app, 1, [api, line]);
+  await page.waitForTimeout(400);
+  const before = looks(app);
+  const moved = agentArrow("s2", mine, "s1", [466, 500], [694, 320]);
+  together(app, 2, [{ id: mine, at: [300, 450] }], [moved]);
+  await waitFor(app, "played", 2);
+  await expect.poll(() => x(app, mine)).toBe(300);
+  await page.waitForTimeout(400);
+  return { mine, api, before, after: looks(app) };
+};
+
+onCall("the agent's arrow goes back and forth with their box, and stays the agent's", async (page, app) => {
+  const { before, after, api } = await tiedPair(page, app);
+  expect(after).not.toEqual(before);
+  await undo(page);
+  await same(app, before);
+  await redo(page);
+  await same(app, after);
+  await undo(page);
+  await same(app, before);
+  expect(received(app, "drawn").flatMap((m) => m.stepped ?? []).map((s) => s.back)).toEqual([true, false, true]);
+  // It is still the agent's to move.
+  speak(app, 3, [{ act: "move", shape: "m1", mark: { ...api, x: 800 }, also: [], start_ms: 0, end_ms: 400 }]);
+  await waitFor(app, "played", 3);
+  await expect.poll(() => x(app, "s1")).toBe(800);
+});
+
+onCall("tidying theirs with the agent's is undone in one press", async (page, app) => {
+  const one = await rectangle(page, app, 300, 200);
+  const two = await rectangle(page, app, 560, 215);
+  await page.keyboard.press("a");
+  await drag(page, [466, 250], [554, 260]);
+  await page.keyboard.press("Escape");
+  const [a, b] = [agentBox("s1", 310, 420, "A"), agentBox("s2", 590, 450, "B")];
+  await agentDraws(app, 1, [a, b, agentArrow("s3", "s1", "s2", [476, 465], [584, 495])]);
+  await page.waitForTimeout(400);
+  const before = looks(app);
+  together(
+    app,
+    2,
+    [
+      { id: one, at: [300, 200] },
+      { id: two, at: [560, 200] },
+    ],
+    [
+      { ...a, x: 300, y: 400 },
+      { ...b, x: 560, y: 400 },
+      agentArrow("s3", "s1", "s2", [466, 445], [554, 445]),
+    ],
+  );
+  await waitFor(app, "played", 2);
+  await expect.poll(() => x(app, "s2")).toBe(560);
+  await page.waitForTimeout(400);
+  await undo(page);
+  await same(app, before);
+});
+
+onCall("after an undo the reloaded page shows what was on screen", async (page, app) => {
+  const { mine, before, api } = await tiedPair(page, app);
+  await undo(page);
+  await same(app, before);
+  const theirs = board(app).get(mine);
+  await page.reload();
+  await joinCall(page, app);
+  const line = agentArrow("s2", mine, "s1", [466, 300], [694, 300]);
+  app.send({ type: "board", shapes: [api, line, ...(theirs === undefined ? [] : [theirs])] });
+  await page.waitForTimeout(800);
+  await same(app, before);
+});
+
+onCall("an undo while the agent draws takes back only the last whole change", async (page, app) => {
+  const mine = await rectangle(page, app, 300, 300);
+  const was = x(app, mine) ?? 0;
+  adjust(app, 1, [{ id: mine, at: [was + 300, 300] }]);
+  await waitFor(app, "played");
+  await expect.poll(() => x(app, mine)).toBe(was + 300);
+  speak(app, 2, [{ act: "draw", mark: agentBox("s1", 300, 500, "Queue"), start_ms: 0, end_ms: 2_500 }], 2_500);
+  await page.waitForTimeout(900);
+  await undo(page);
+  await expect.poll(() => x(app, mine)).toBe(was);
+  await waitFor(app, "played", 2);
+  await expect.poll(() => board(app).get("s1")?.["width"]).toBe(160);
+});
+
+onCall("an undo while a second change runs leaves what it undid", async (page, app) => {
+  const mine = await rectangle(page, app, 300, 300);
+  const second = await rectangle(page, app, 300, 500);
+  const [was, other] = [x(app, mine) ?? 0, x(app, second) ?? 0];
+  adjust(app, 1, [{ id: mine, at: [was + 200, 300] }]);
+  await waitFor(app, "played");
+  await expect.poll(() => x(app, mine)).toBe(was + 200);
+  adjust(app, 2, [{ id: mine, at: [was + 400, 300] }, { id: second, at: [other + 400, 500] }], 3_000);
+  await page.waitForTimeout(900);
+  await undo(page);
+  await waitFor(app, "played", 2);
+  await expect.poll(() => x(app, second)).toBe(other + 400);
+  expect(x(app, mine)).toBe(was);
+  expect(received(app, "drawn").at(-1)?.left).toEqual([mine]);
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
+
+  onCall("the undo button takes a change back", async (page, app) => {
+    const api = agentBox("s1", 60, 200, "API");
+    await agentDraws(app, 1, [api]);
+    await page.getByRole("button", { name: "Rectangle" }).or(page.locator('[data-testid="toolbar-rectangle"]')).first().click({ force: true });
+    await drag(page, [60, 400], [220, 480]);
+    await expect.poll(() => [...board(app).values()].filter((e) => e?.type === "rectangle").length).toBe(2);
+    const mine = [...board(app).keys()].find((id) => id !== "s1" && board(app).get(id)?.type === "rectangle") ?? "";
+    const was = x(app, mine) ?? 0;
+    adjust(app, 2, [{ id: mine, at: [was + 100, 400] }]);
+    await waitFor(app, "played", 2);
+    await expect.poll(() => x(app, mine)).toBe(was + 100);
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect.poll(() => x(app, mine)).toBe(was);
+  });
+});
+
+onCall("a box moved out of their frame leaves it, and undo puts it back in", async (page, app) => {
+  const mine = await rectangle(page, app, 320, 320);
+  await page.keyboard.press("f");
+  await drag(page, [280, 280], [540, 480]);
+  await expect.poll(() => board(app).get(mine)?.["frameId"]).toBeTruthy();
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
+  const before = looks(app);
+  const was = x(app, mine) ?? 0;
+  adjust(app, 1, [{ id: mine, at: [was + 500, 320] }]);
+  await waitFor(app, "played");
+  await expect.poll(() => board(app).get(mine)?.["frameId"]).toBeNull();
+  await undo(page);
+  await same(app, before);
+});
+
+onCall("a loose arrow is given its new way and tied, and undo lets it go again", async (page, app) => {
+  const one = await rectangle(page, app, 300, 300);
+  const two = await rectangle(page, app, 600, 420);
+  await page.keyboard.press("a");
+  await drag(page, [472, 380], [590, 430]);
+  await page.keyboard.press("Escape");
+  const arrow = (): WireElement | undefined => [...board(app).values()].find((e) => e?.type === "arrow");
+  await expect.poll(arrow).toBeDefined();
+  await page.waitForTimeout(400);
+  const before = looks(app);
+  const id = arrow()?.id ?? "";
+  adjust(app, 1, [
+    { id: two, at: [600, 300] },
+    { id, at: [464, 350], points: [[0, 0], [132, 0]], ends: [one, two] },
+  ]);
+  await waitFor(app, "played");
+  await expect.poll(() => [x(app, id), arrow()?.["y"]]).toEqual([464, 350]);
+  await undo(page);
+  await same(app, before);
 });

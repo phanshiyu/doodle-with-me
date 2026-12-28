@@ -92,6 +92,11 @@ export interface Change {
   erase?: boolean;
 }
 
+export interface Stepped {
+  step: string;
+  back: boolean;
+}
+
 /** One thing the pen does, timed from the start of its sentence's sound. */
 export type Stroke = Timed &
   (
@@ -139,7 +144,8 @@ export type ToApp =
   | { type: "stopped"; sentence: number; played_ms: number; finished: string[] }
   | { type: "shapes"; changed: WireElement[]; removed: string[] }
   // `left`: shapes a change left alone, because the person had hold of them.
-  | { type: "drawn"; changed: WireElement[]; removed: string[]; left?: string[] }
+  // `stepped`: changes the person has undone (`back`) or done again.
+  | { type: "drawn"; changed: WireElement[]; removed: string[]; left?: string[]; stepped?: Stepped[] }
   | { type: "view"; x: number; y: number; width: number; height: number }
   | { type: "picture"; id: number; pngs: string[] }
   | { type: "image"; id: string; data: string };

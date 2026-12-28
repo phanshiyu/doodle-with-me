@@ -92,3 +92,14 @@ export function scaled(old: Element, to: Element): Element {
   if (across === 1 && down === 1) return to;
   return Object.assign({}, to, { points: pointsOf(old).map(([x, y]) => [x * across, y * down]) });
 }
+
+/** A shape moved outside its frame would be cut off by it, so it is taken out of the frame, as
+ * when it is dragged out by hand. */
+export function unframe(next: Map<string, Element>, now: ReadonlyMap<string, Element>): void {
+  for (const [id, element] of next) {
+    const frame = element.frameId === null ? undefined : (next.get(element.frameId) ?? now.get(element.frameId));
+    if (frame === undefined) continue;
+    const inside = element.x >= frame.x && element.y >= frame.y && element.x + element.width <= frame.x + frame.width && element.y + element.height <= frame.y + frame.height;
+    if (!inside) next.set(id, newElementWith(element, { frameId: null }));
+  }
+}

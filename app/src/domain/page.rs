@@ -283,6 +283,14 @@ pub(crate) struct Change {
     pub(crate) erase: bool,
 }
 
+/// An `adjust` stroke the person has undone (`back`) or done again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Stepped {
+    pub(crate) step: String,
+    pub(crate) back: bool,
+}
+
 /// One thing on the board.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -411,6 +419,9 @@ pub(crate) enum FromPage {
         /// Shapes of the person's that a change left alone, because they had hold of them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         left: Vec<String>,
+        /// Changes the person has undone, or done again.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        stepped: Vec<Stepped>,
     },
     /// The part of the board the person can see, in board coordinates.
     View {
@@ -455,7 +466,14 @@ impl FromPage {
             Self::Progress { finished, .. } | Self::Stopped { finished, .. } => {
                 finished.len() <= MOST_FINISHED && finished.iter().all(id)
             }
-            Self::Drawn { left, .. } if left.len() > MOST_CHANGED || !left.iter().all(id) => false,
+            Self::Drawn { left, stepped, .. }
+                if left.len() > MOST_CHANGED
+                    || !left.iter().all(id)
+                    || stepped.len() > MOST_FINISHED
+                    || !stepped.iter().all(|one| id(&one.step)) =>
+            {
+                false
+            }
             Self::Shapes { changed, removed }
             | Self::Drawn {
                 changed, removed, ..

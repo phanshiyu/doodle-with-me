@@ -1,5 +1,5 @@
 import { MAX_RATE, MIN_RATE } from "./binary";
-import type { Change, Mark, Stroke, ToApp, ToPage, WireElement, Word } from "./messages";
+import type { Change, Mark, Stepped, Stroke, ToApp, ToPage, WireElement, Word } from "./messages";
 
 type Fields = Readonly<Record<string, unknown>>;
 type Read<T> = (value: unknown) => T;
@@ -109,6 +109,11 @@ const change: Read<Change> = (value) => {
 const ends: Read<[string, string]> = (value) => {
   const [from, to, ...more] = list(text)(value);
   return from === undefined || to === undefined || more.length > 0 ? fail("two ends") : [from, to];
+};
+
+const stepped: Read<Stepped> = (value) => {
+  const f = fields(value);
+  return { step: text(f["step"]), back: flag(f["back"]) };
 };
 
 const stroke: Read<Stroke> = (value) => {
@@ -236,6 +241,7 @@ const toApp: Read<ToApp> = (value) => {
         changed: list(element)(f["changed"]),
         removed: list(text)(f["removed"]),
         ...(type === "drawn" && f["left"] !== undefined ? { left: list(text)(f["left"]) } : {}),
+        ...(type === "drawn" && f["stepped"] !== undefined ? { stepped: list(stepped)(f["stepped"]) } : {}),
       };
     case "view":
       return { type, x: number(f["x"]), y: number(f["y"]), width: size(f["width"]), height: size(f["height"]) };
