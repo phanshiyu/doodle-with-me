@@ -1088,7 +1088,10 @@ fn mended(
             })
         })
         .collect();
-    if stay.len() != wanted.len() || stay.iter().all(Option::is_some) {
+    let at_fault = stay.iter().filter(|s| s.is_none()).count();
+    // Mending is for a few faults: many are seldom mended this way, and trying takes time.
+    let many = at_fault.saturating_mul(3) > stay.len().saturating_add(3);
+    if stay.len() != wanted.len() || at_fault == 0 || many {
         return None;
     }
     let mut laid = tracks::lay_round(input, &made.placed, solid, wanted, &stay)?;
@@ -1140,6 +1143,21 @@ fn kept_promises(graph: &Graph, was: &Was, countable: bool, made: Built) -> Buil
             .nodes
             .iter()
             .map(|n| countable || n.count.is_some())
+            .collect(),
+        rounded: graph
+            .nodes
+            .iter()
+            .map(|n| {
+                matches!(
+                    n.shape,
+                    NodeShape::Cloud
+                        | NodeShape::Circle
+                        | NodeShape::Decision
+                        | NodeShape::Person
+                        | NodeShape::Start
+                        | NodeShape::End
+                )
+            })
             .collect(),
         names: graph.areas.iter().map(|a| a.title.clone()).collect(),
         theirs: was.theirs.clone(),

@@ -304,7 +304,8 @@ fn eval_diagrams_large() {
             found.detour
         );
         assert!(
-            found.zoom >= 0.59,
+            // Lines 14 from shapes and shapes 40 apart take a point or two of the zoom.
+            found.zoom >= 0.58,
             "{name}: fits a screen only at {}",
             found.zoom
         );

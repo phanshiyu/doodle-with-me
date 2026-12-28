@@ -77,6 +77,8 @@ pub(super) struct Solid {
     pub(super) numbers: Vec<Option<Rect>>,
     /// Whether each part may become a stack.
     pub(super) stacked: Vec<bool>,
+    /// Whether each part's outline pulls in at its corners, as a cloud or a diamond does.
+    pub(super) rounded: Vec<bool>,
     /// The names of the areas, by their width.
     pub(super) names: Vec<String>,
     /// What the person drew.
@@ -234,14 +236,17 @@ impl Grid {
 
     /// Where arrows may leave or reach a thing at `rect`, reaching as far as `full` with its
     /// stack. `inward` for an area joined from inside it.
-    fn ports(&self, rect: Rect, full: Rect, inward: bool) -> Vec<Port> {
+    fn ports(&self, rect: Rect, full: Rect, inward: bool, rounded: bool) -> Vec<Port> {
         let mut found = Vec::new();
         for side in 0..4 {
             let across = !level(side);
+            // Near the corner of a cloud an arrow would stop short of the outline.
+            let long = if across { rect.width } else { rect.height };
+            let off = if rounded { long * 0.3 } else { 6.0 };
             let (from, to, start, most) = if across {
-                (rect.x + 6.0, rect.right() - 6.0, self.left, self.columns)
+                (rect.x + off, rect.right() - off, self.left, self.columns)
             } else {
-                (rect.y + 6.0, rect.bottom() - 6.0, self.top, self.rows)
+                (rect.y + off, rect.bottom() - off, self.top, self.rows)
             };
             for track in Self::span(from, to, start, most) {
                 if let Some(port) = self.port(rect, full, side, track, inward) {
@@ -818,8 +823,11 @@ fn lay_all(
         let Some(arrow) = wanted.get(i) else { continue };
         let inside =
             |one: End, other: End| matches!(one, End::Area(_)) && input.chain(other).contains(&one);
-        let ports =
-            |one: End, other: End| grid.ports(rect_of(placed, one), full(one), inside(one, other));
+        let round = |end: End| matches!(end, End::Node(n) if solid.rounded.get(n) == Some(&true));
+        let ports = |one: End, other: End| {
+            let inward = inside(one, other);
+            grid.ports(rect_of(placed, one), full(one), inward, round(one))
+        };
         let (from, to) = (ports(arrow.from, arrow.to), ports(arrow.to, arrow.from));
         if let Some(laid) = grid.lay(&from, &to, arrow.words, &mut room) {
             if let Some(slot) = found.get_mut(i) {
@@ -836,16 +844,7 @@ fn lay_all(
         left = left.saturating_sub(1);
         let around = count(*times).mul_add(4.0 * TRACK, CLEAR);
         let near = [arrow.from, arrow.to].map(|end| full(end).grown(around));
-        let mut again = Vec::new();
-        for (j, slot) in found.iter_mut().enumerate() {
-            let close = slot
-                .as_ref()
-                .is_some_and(|(laid, _)| near.iter().any(|r| r.crossed(&laid.path)));
-            if close {
-                *slot = None;
-                again.push(j);
-            }
-        }
+        let again = take_up(&mut found, &near);
         if again.is_empty() {
             return Err(i);
         }
@@ -871,6 +870,21 @@ fn lay_all(
             )
         })
         .collect())
+}
+
+/// Takes up every arrow that runs through one of `near`, and says which.
+fn take_up(found: &mut [Option<(Laid, Trace)>], near: &[Rect]) -> Vec<usize> {
+    let mut taken = Vec::new();
+    for (i, slot) in found.iter_mut().enumerate() {
+        let close = slot
+            .as_ref()
+            .is_some_and(|(laid, _)| near.iter().any(|r| r.crossed(&laid.path)));
+        if close {
+            *slot = None;
+            taken.push(i);
+        }
+    }
+    taken
 }
 
 /// Moves everything beyond `at` one cell further, across or down.
