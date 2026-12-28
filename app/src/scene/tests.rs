@@ -14,10 +14,7 @@ fn mark(shape: &str, kind: Kind, x: i32, y: i32, width: i32, height: i32, label:
         height,
         label: label.to_owned(),
         colour: Colour::Blue,
-        titled: false,
-        points: Vec::new(),
-        from: None,
-        to: None,
+        ..Mark::new(Kind::Box, Colour::Blue)
     }
 }
 
@@ -44,6 +41,7 @@ fn add(scene: &mut Scene, mark: Mark, sentence: u64) {
         name,
         sentence,
         around: Vec::new(),
+        diagram: None,
     });
 }
 

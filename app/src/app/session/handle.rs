@@ -5,9 +5,9 @@ use tokio::sync::{mpsc, oneshot};
 use crate::domain::page::FromPage;
 use crate::domain::ports::{Later, SpeechEvent, SpeechSink};
 
-use crate::domain::talk::{Looking, News, Told, Want};
+use crate::domain::talk::{Looking, News, Planning, Told, Want};
 
-use super::{Listened, Looked, Msg, PageOut, Sayed, Started};
+use super::{Listened, Looked, Msg, PageOut, Sayed, Started, Took};
 
 #[derive(Debug, Clone)]
 pub(crate) struct Handle {
@@ -57,6 +57,12 @@ impl Handle {
             reply,
         })
         .await;
+        answer
+    }
+
+    pub(crate) async fn plan(&self, planning: Planning) -> oneshot::Receiver<Took> {
+        let (reply, answer) = oneshot::channel();
+        self.send(Msg::Plan { planning, reply }).await;
         answer
     }
 

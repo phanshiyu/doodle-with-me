@@ -47,7 +47,24 @@ const colour = oneOf("blue", "green", "yellow", "red", "plain");
 const pair: Read<[number, number]> = (value) =>
   Array.isArray(value) && value.length === 2 ? [number(value[0]), number(value[1])] : fail("pair");
 
-const mark: Read<Mark> = (value) => {
+const form = oneOf(
+  "database",
+  "queue",
+  "cache",
+  "storage",
+  "cloud",
+  "person",
+  "phone",
+  "browser",
+  "pill",
+  "start",
+  "end",
+  "cell",
+);
+const head = oneOf("none", "arrow", "dot", "bar", "one", "one_or_many", "many");
+
+/** `deep`: a mark drawn with another has none of its own. */
+const markAt = (value: unknown, deep: number): Mark => {
   const f = fields(value);
   return {
     shape: text(f["shape"]),
@@ -62,8 +79,18 @@ const mark: Read<Mark> = (value) => {
     ...(f["points"] === undefined ? {} : { points: list(pair)(f["points"]) }),
     ...(f["from"] === undefined ? {} : { from: text(f["from"]) }),
     ...(f["to"] === undefined ? {} : { to: text(f["to"]) }),
+    ...(f["form"] === undefined ? {} : { form: form(f["form"]) }),
+    ...(f["rows"] === undefined ? {} : { rows: list(text)(f["rows"]) }),
+    ...(f["dashed"] === undefined ? {} : { dashed: flag(f["dashed"]) }),
+    ...(f["tail"] === undefined ? {} : { tail: head(f["tail"]) }),
+    ...(f["head"] === undefined ? {} : { head: head(f["head"]) }),
+    ...(f["font"] === undefined ? {} : { font: size(f["font"]) }),
+    ...(f["with"] === undefined
+      ? {}
+      : { with: deep > 0 ? fail("nested") : list((item) => markAt(item, deep + 1))(f["with"]) }),
   };
 };
+const mark: Read<Mark> = (value) => markAt(value, 0);
 
 const stroke: Read<Stroke> = (value) => {
   const f = fields(value);

@@ -58,8 +58,13 @@ const signature = (element: Seen): Signature => {
   };
 };
 
-/** The shape a label belongs to, or the element itself. */
-export const unitOf = (element: Seen): string => element.containerId ?? element.id;
+/** The shape a label or a part belongs to, or the element itself. The parts of one thing are
+ * named after it, `shape~1` and so on. */
+export const unitOf = (element: Seen): string => {
+  const id = element.containerId ?? element.id;
+  const part = id.indexOf("~");
+  return part < 0 ? id : id.slice(0, part);
+};
 
 export interface Report<T> {
   changed: T[];

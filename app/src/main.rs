@@ -12,6 +12,7 @@ mod alone {
     pub(crate) mod hook;
 }
 mod app {
+    pub(crate) mod layout;
     pub(crate) mod pen;
     pub(crate) mod session;
     pub(crate) mod turns;

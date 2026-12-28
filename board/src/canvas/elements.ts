@@ -1,8 +1,9 @@
 // The agent's marks and received shapes as Excalidraw elements. Everything is an ordinary element
 // the person can select, change and keep.
 import { convertToExcalidrawElements, FONT_FAMILY, restoreElements } from "@excalidraw/excalidraw";
-import type { Point, Pose } from "../player/pen";
-import type { Colour, Mark, WireElement } from "../protocol";
+import { partly, type Point, type Pose } from "../player/pen";
+import type { Colour, Head, Mark, WireElement } from "../protocol";
+import { build, LID, type Art } from "./forms";
 import { isSound, scrubbed } from "./received";
 
 export type Element = ReturnType<typeof convertToExcalidrawElements>[number];
@@ -29,6 +30,18 @@ const LOOSE = 24;
 const ON_ARROW = 20;
 /** How far below the top of a container its words sit. */
 const TITLE = 12;
+/** The lines of a table. */
+const ROWS = 16;
+type Arrowhead = Extract<Linear, { type: "arrow" }>["endArrowhead"];
+const ARROWHEADS: Record<Head, Arrowhead> = {
+  none: null,
+  arrow: "arrow",
+  dot: "dot",
+  bar: "bar",
+  one: "crowfoot_one",
+  one_or_many: "crowfoot_one_or_many",
+  many: "crowfoot_many",
+};
 
 const seed = (id: string): number =>
   Array.from(id).reduce((hash, char) => (hash * 31 + (char.codePointAt(0) ?? 0)) % 2_147_483_647, 7);
@@ -39,7 +52,7 @@ const textElement = (
   text: string,
   fontSize: number,
   containerId?: string,
-  more: { id?: string; textAlign?: "left" | "center"; verticalAlign?: "top" | "middle"; strokeColor?: string } = {},
+  more: { id?: string; textAlign?: "left" | "center"; verticalAlign?: "top" | "middle" | "bottom"; strokeColor?: string } = {},
 ): Element | undefined => {
   const id = more.id ?? labelId(containerId ?? "");
   return convertToExcalidrawElements(
@@ -80,7 +93,7 @@ export const roomFor = (mark: Mark): number => {
     case "box":
     case "ring":
     case "path":
-      return mark.width - 12;
+      return mark.form === "person" ? mark.width : mark.width - 12;
   }
 };
 
@@ -129,17 +142,27 @@ function joined(mark: Mark, shown: Omit<Pose, "visible">, whole: boolean): Eleme
     smooth: mark.kind === "path" || mark.kind === "ring",
   });
   if (line === undefined) return [];
-  // Tied only once it gets there.
-  const tied =
-    whole && (mark.kind === "arrow" || mark.kind === "line")
+  const styled =
+    line.type === "arrow"
       ? {
           ...line,
+          startArrowhead: ARROWHEADS[mark.tail ?? "none"],
+          // The head arrives with the line.
+          endArrowhead: ARROWHEADS[mark.head ?? "arrow"],
+        }
+      : line;
+  const dashed = mark.dashed === true ? { ...styled, strokeStyle: "dashed" as const } : styled;
+  // Tied only once it gets there.
+  const tied =
+    whole && (mark.kind === "arrow" || mark.kind === "line") && dashed.type === "arrow"
+      ? {
+          ...dashed,
           startBinding: mark.from === undefined ? null : tie(mark.from),
           endBinding: mark.to === undefined ? null : tie(mark.to),
         }
-      : line;
+      : dashed;
   if (shown.label === "") return [tied];
-  const text = textElement(shown.label, ON_ARROW, mark.shape);
+  const text = textElement(shown.label, mark.font ?? ON_ARROW, mark.shape);
   if (text === undefined) return [tied];
   const middle = midway(shown.points);
   return [
@@ -154,8 +177,22 @@ const midway = (points: readonly Point[]): Point => {
   return [(first[0] + second[0]) / 2, (first[1] + second[1]) / 2];
 };
 
-/** The elements of a mark as far as it is shown. `whole` once the pen has finished it. */
+/** The elements of a mark as far as it is shown, with what is drawn along with it. `whole` once
+ * the pen has finished it. All of one thing is one group. */
 export function markElements(mark: Mark, shown: Omit<Pose, "visible">, fontSize: number, whole: boolean): Element[] {
+  const own = plain(mark, shown, fontSize, whole);
+  const along = mark.with ?? [];
+  // What comes along shows once there is something for it to come along with.
+  const begun = whole || shown.width >= mark.width * 0.9;
+  const others = begun
+    ? along.flatMap((other) => plain(other, partly(other, 1), other.font ?? fontSize, true))
+    : [];
+  const all = [...own, ...others];
+  if (along.length === 0 && mark.form === undefined && mark.rows === undefined) return all;
+  return all.map((element) => ({ ...element, groupIds: [mark.shape] }));
+}
+
+function plain(mark: Mark, shown: Omit<Pose, "visible">, fontSize: number, whole: boolean): Element[] {
   switch (mark.kind) {
     case "arrow":
     case "line":
@@ -164,7 +201,7 @@ export function markElements(mark: Mark, shown: Omit<Pose, "visible">, fontSize:
       return joined(mark, shown, whole);
     case "text": {
       if (shown.label === "") return [];
-      const text = textElement(shown.label, LOOSE, undefined, {
+      const text = textElement(shown.label, mark.font ?? LOOSE, undefined, {
         id: mark.shape,
         textAlign: "left",
         strokeColor: LINE[mark.colour],
@@ -174,13 +211,69 @@ export function markElements(mark: Mark, shown: Omit<Pose, "visible">, fontSize:
     case "box":
     case "circle":
     case "diamond":
-      return boxed(mark, shown, fontSize);
+      return boxed(mark, shown, fontSize, whole);
   }
 }
 
+/** One part of a form, filled with the mark's colour. */
+function part(art: Art, id: string, colour: Colour): Element | undefined {
+  const fill = colour === "plain" ? "#ffffff00" : FILL[colour];
+  if (art.type === "line") {
+    const [first] = art.points;
+    if (first === undefined) return undefined;
+    const points = art.points.map(([x, y]): Point => [x - first[0], y - first[1]]);
+    const line = linear("line", id, first[0], first[1], points, { stroke: INK, smooth: art.smooth });
+    if (line === undefined) return undefined;
+    return art.filled ? { ...line, backgroundColor: fill, fillStyle: "solid" } : line;
+  }
+  const [element] = convertToExcalidrawElements(
+    [
+      {
+        type: art.type,
+        id,
+        ...art.room,
+        strokeColor: INK,
+        backgroundColor: art.ink ? INK : art.filled ? fill : "transparent",
+        fillStyle: "solid",
+        seed: seed(id),
+      },
+    ],
+    { regenerateIds: false },
+  );
+  return element;
+}
+
+/** The lines of a table: a rule under its title, then the lines. */
+function table(mark: Mark): Element[] {
+  const top = mark.y + 44;
+  const rule = linear("line", `${mark.shape}~rule`, mark.x, top, [[0, 0], [mark.width, 0]], {
+    stroke: INK,
+    smooth: false,
+  });
+  const text = textElement((mark.rows ?? []).join("\n"), ROWS, undefined, {
+    id: `${mark.shape}~rows`,
+    textAlign: "left",
+  });
+  return [...(rule === undefined ? [] : [rule]), ...(text === undefined ? [] : [{ ...text, x: mark.x + 12, y: top + 6 }])];
+}
+
+/** Where the words of a box sit, and which way they are held. */
+function words(mark: Mark, height: number, textHeight: number): { y: number; align: "top" | "middle" | "bottom" } {
+  if (mark.titled === true) return { y: mark.y + TITLE, align: "top" };
+  if (mark.form === "person") return { y: mark.y + height - textHeight - 4, align: "bottom" };
+  // Under the lid or the bar, the middle is a little lower.
+  const lower = mark.form === "database" || mark.form === "storage" ? LID / 3 : mark.form === "browser" ? 14 : 0;
+  return { y: mark.y + (height - textHeight) / 2 + lower, align: "middle" };
+}
+
 /** The shape and, once a letter is typed, its label. */
-function boxed(mark: Mark, shown: Omit<Pose, "visible">, fontSize: number): Element[] {
+function boxed(mark: Mark, shown: Omit<Pose, "visible">, fontSize: number, whole: boolean): Element[] {
   const type = mark.kind === "circle" ? "ellipse" : mark.kind === "diamond" ? "diamond" : "rectangle";
+  const room = { x: mark.x, y: mark.y, width: shown.width, height: shown.height };
+  const built = mark.form === undefined ? undefined : build(mark.form, room);
+  const hidden = built?.hidden === true;
+  // An area is a frame round things: its edge is lighter, and nothing fills it.
+  const corner = type === "rectangle" ? { type: 3 as const } : type === "diamond" ? { type: 2 as const } : null;
   const [shape] = convertToExcalidrawElements(
     [
       {
@@ -190,10 +283,11 @@ function boxed(mark: Mark, shown: Omit<Pose, "visible">, fontSize: number): Elem
         y: mark.y,
         width: shown.width,
         height: shown.height,
-        strokeColor: INK,
-        backgroundColor: FILL[mark.colour],
+        strokeColor: hidden ? "transparent" : INK,
+        backgroundColor: hidden ? "transparent" : mark.form === "start" ? INK : FILL[mark.colour],
         fillStyle: "solid",
-        roundness: type === "rectangle" ? { type: 3 } : type === "diamond" ? { type: 2 } : null,
+        ...(mark.dashed === true ? { strokeStyle: "dashed" as const } : {}),
+        roundness: mark.form === "cell" ? null : corner,
         seed: seed(mark.shape),
         ...(shown.label === "" ? {} : { boundElements: [{ type: "text", id: labelId(mark.shape) }] }),
       },
@@ -201,14 +295,16 @@ function boxed(mark: Mark, shown: Omit<Pose, "visible">, fontSize: number): Elem
     { regenerateIds: false },
   );
   if (shape === undefined) return [];
-  const titled = mark.titled === true;
-  const text =
-    shown.label === ""
-      ? undefined
-      : textElement(shown.label, fontSize, mark.shape, titled ? { verticalAlign: "top" } : {});
-  if (text === undefined) return [shape];
-  const y = titled ? mark.y + TITLE : mark.y + (shown.height - text.height) / 2;
-  return [shape, { ...text, x: mark.x + (shown.width - text.width) / 2, y }];
+  const art = (built?.art ?? []).flatMap((each, i) => part(each, `${mark.shape}~a${String(i)}`, mark.colour) ?? []);
+  const rows = mark.rows !== undefined && whole ? table(mark) : [];
+  const under = [shape, ...art, ...rows];
+  if (shown.label === "") return under;
+  const measured = textElement(shown.label, fontSize, mark.shape);
+  if (measured === undefined) return under;
+  const { y, align } = words(mark, shown.height, measured.height);
+  const text = textElement(shown.label, fontSize, mark.shape, { verticalAlign: align });
+  if (text === undefined) return under;
+  return [...under, { ...text, x: mark.x + (shown.width - text.width) / 2, y }];
 }
 
 // `isSound` checks what each type can't do without. `restoreElements` fills in and mends the rest.

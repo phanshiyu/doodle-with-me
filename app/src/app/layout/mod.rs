@@ -1,0 +1,639 @@
+//! Where the parts of a diagram go. Pure: the plan as text, what is already on the board and where
+//! it stays in; places out.
+//!
+//! A `Book` holds the diagrams of a call. A plan draws nothing: it says where every part would go,
+//! and the pen shows them one at a time.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::domain::page::Mark;
+use crate::domain::talk::{Place, Planning, Side, Stock};
+use crate::scene::{Item, Rect, Scene, check};
+
+pub(crate) use nodes::Was;
+pub(crate) use piece::Piece;
+pub(crate) use write::Now;
+
+mod charts;
+mod doc;
+mod geometry;
+mod graph;
+mod keep;
+mod nodes;
+mod piece;
+mod read;
+pub(crate) mod route;
+mod sequence;
+mod write;
+
+use doc::{Body, Doc, Event};
+
+/// The most diagrams one call holds.
+const MOST_DIAGRAMS: usize = 12;
+/// Between one diagram and the next.
+const APART: f64 = 160.0;
+/// Where the first diagram of a board goes.
+const FIRST: (f64, f64) = (120.0, 200.0);
+/// The size of a diagram's title.
+const TITLE_FONT: u16 = 28;
+/// The key of the piece that is a diagram's title.
+pub(crate) const TITLE_KEY: &str = "title";
+
+/// One diagram: what was asked for, where everything would go, and what has been shown.
+#[derive(Debug, Default)]
+pub(crate) struct Diagram {
+    pub(crate) name: String,
+    doc: Doc,
+    pub(crate) pieces: Vec<Piece>,
+    /// The shape each shown piece was given, by key.
+    shown: BTreeMap<String, String>,
+}
+
+/// What has become of a piece.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Status {
+    Hidden,
+    Shown,
+    /// Shown, but the plan has since changed it or moved it.
+    Stale,
+    /// The person has changed it.
+    Theirs,
+    /// The person took it away.
+    Removed,
+}
+
+impl Diagram {
+    pub(crate) fn piece(&self, key: &str) -> Option<&Piece> {
+        self.pieces.iter().find(|p| p.key == key)
+    }
+
+    pub(crate) fn shape(&self, key: &str) -> Option<&str> {
+        self.shown.get(key).map(String::as_str)
+    }
+
+    /// Whether it reads in order, so that when one part shifts the rest do too.
+    pub(crate) const fn in_order(&self) -> bool {
+        !matches!(
+            self.doc.body,
+            Body::Flow(_) | Body::State(_) | Body::Tables(_)
+        )
+    }
+
+    pub(crate) fn show(&mut self, key: &str, shape: &str) {
+        self.shown.insert(key.to_owned(), shape.to_owned());
+    }
+
+    pub(crate) fn status(&self, key: &str, scene: &Scene) -> Status {
+        let Some(shape) = self.shown.get(key) else {
+            return Status::Hidden;
+        };
+        if scene.erasing(shape) {
+            return Status::Hidden;
+        }
+        if let Some(item) = scene.item(shape) {
+            let stale = self.piece(key).is_some_and(|p| differs(p, &item.mark));
+            return if stale { Status::Stale } else { Status::Shown };
+        }
+        if scene.theirs(shape).is_some() {
+            Status::Theirs
+        } else if scene.taken_away(shape) {
+            Status::Removed
+        } else {
+            Status::Hidden
+        }
+    }
+
+    /// Where a piece is on the board: where it was drawn or the person put it, else where it
+    /// would go.
+    pub(crate) fn place(&self, key: &str, scene: &Scene) -> Option<Rect> {
+        let shape = self.shown.get(key);
+        shape
+            .and_then(|s| scene.item(s).map(|i| Rect::of(&i.mark)))
+            .or_else(|| shape.and_then(|s| scene.theirs(s)))
+            .or_else(|| self.piece(key).map(Piece::rect))
+    }
+
+    /// The room the whole diagram takes, shown or not.
+    pub(crate) fn room(&self) -> Option<Rect> {
+        self.pieces.iter().map(Piece::extent).reduce(Rect::union)
+    }
+
+    /// The names of what is planned and not on the board.
+    pub(crate) fn hidden(&self, scene: &Scene) -> Vec<String> {
+        self.pieces
+            .iter()
+            .filter(|p| !p.framing && self.status(&p.key, scene) == Status::Hidden)
+            .map(|p| p.name.clone())
+            .collect()
+    }
+
+    /// The names of what is on the board and is drawn or placed differently from the plan.
+    pub(crate) fn stale(&self, scene: &Scene) -> Vec<String> {
+        self.pieces
+            .iter()
+            .filter(|p| !p.framing && self.status(&p.key, scene) == Status::Stale)
+            .map(|p| p.name.clone())
+            .collect()
+    }
+
+    /// The diagram as it is now, in the plan language.
+    pub(crate) fn text(&self, scene: &Scene) -> String {
+        let now = |key: &str| {
+            let status = self.status(key, scene);
+            let words = self
+                .shown
+                .get(key)
+                .filter(|_| status == Status::Theirs)
+                .and_then(|shape| scene.words_of(shape))
+                .filter(|words| {
+                    let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+                    self.piece(key)
+                        .is_some_and(|p| flat(&p.mark.label) != flat(words))
+                });
+            Now {
+                words,
+                removed: status == Status::Removed,
+                hidden: status == Status::Hidden,
+            }
+        };
+        let mut text = write::write(&self.doc, &now);
+        self.added(scene, &mut text);
+        text
+    }
+
+    /// What the person drew among the diagram's parts, as lines of it.
+    fn added(&self, scene: &Scene, text: &mut String) {
+        let (Body::Flow(_) | Body::State(_)) = &self.doc.body else {
+            return;
+        };
+        let Some(room) = self.room() else { return };
+        let mine: BTreeMap<&str, &Piece> = self
+            .pieces
+            .iter()
+            .filter_map(|p| Some((self.shown.get(&p.key)?.as_str(), p)))
+            .collect();
+        let things = scene.things();
+        let id = |shape: &String| {
+            mine.get(shape.as_str()).map_or_else(
+                || {
+                    things
+                        .iter()
+                        .find(|t| t.id == *shape && !t.kind.joins())
+                        .map(|t| t.name.replace(|c: char| !c.is_alphanumeric(), "_"))
+                },
+                |p| p.key.split_once(':').map(|(_, id)| id.to_owned()),
+            )
+        };
+        let state = matches!(self.doc.body, Body::State(_));
+        for thing in things
+            .iter()
+            .filter(|t| !t.mine && !mine.contains_key(t.id.as_str()))
+        {
+            if thing.kind.joins() {
+                let [Some(from), Some(to)] = &thing.ends else {
+                    continue;
+                };
+                if !mine.contains_key(from.as_str()) && !mine.contains_key(to.as_str()) {
+                    continue;
+                }
+                if let (Some(from), Some(to)) = (id(from), id(to)) {
+                    let words = thing.text.clone().unwrap_or_default().replace('|', "/");
+                    let line = match (words.is_empty(), state) {
+                        (true, _) => format!("  {from} --> {to}  %% they drew this\n"),
+                        (false, true) => format!("  {from} --> {to}: {words}  %% they drew this\n"),
+                        (false, false) => {
+                            format!("  {from} -->|{words}| {to}  %% they drew this\n")
+                        }
+                    };
+                    text.push_str(&line);
+                }
+            } else if thing.kind.solid() && room.touches(thing.rect, 0.0) {
+                let name = thing.name.replace(|c: char| !c.is_alphanumeric(), "_");
+                let words = thing.name.replace('"', "'");
+                let line = if state {
+                    format!("  state \"{words}\" as {name}  %% they drew this\n")
+                } else {
+                    format!("  {name}[\"{words}\"]  %% they drew this\n")
+                };
+                text.push_str(&line);
+            }
+        }
+    }
+
+    /// What is odd about it as its kind of diagram.
+    fn odd(&self) -> Vec<String> {
+        match &self.doc.body {
+            Body::Flow(g) => nodes::odd(g, false, false),
+            Body::State(g) => nodes::odd(g, false, true),
+            Body::Tables(g) => nodes::odd(g, true, false),
+            Body::Sequence(s) => s
+                .people
+                .iter()
+                .filter(|p| {
+                    !s.events.iter().any(|e| match e {
+                        Event::Message(m) => m.from == p.id || m.to == p.id,
+                        _ => false,
+                    })
+                })
+                .map(|p| format!("\"{}\" sends and gets no message", p.label))
+                .collect(),
+            Body::Grid(g) => {
+                let width = g.columns.len();
+                g.rows
+                    .iter()
+                    .filter(|r| width > 0 && r.cells.len() != width)
+                    .map(|r| {
+                        format!(
+                            "the row \"{}\" does not have a cell for each column",
+                            r.head
+                        )
+                    })
+                    .collect()
+            }
+            Body::Timeline(_) | Body::Quadrants(_) | Body::Screen(_) => Vec::new(),
+        }
+    }
+
+    /// The plan's faults, by the same checks as the board's, before anything is drawn.
+    pub(crate) fn faults(&self) -> Vec<String> {
+        let scene = sketch(&self.pieces);
+        check(&scene.things(), None, &[])
+            .into_iter()
+            .map(|fault| fault.problem.what)
+            .collect()
+    }
+}
+
+/// Whether a drawn mark is no longer what its piece asks for.
+fn differs(piece: &Piece, drawn: &Mark) -> bool {
+    let new = &piece.mark;
+    let looks = new.label != drawn.label
+        || new.rows != drawn.rows
+        || new.form != drawn.form
+        || new.colour != drawn.colour
+        || new.dashed != drawn.dashed
+        || new.head != drawn.head
+        || new.tail != drawn.tail;
+    // An arrow tied to its ends goes where they go.
+    if piece.tied {
+        return looks;
+    }
+    looks
+        || (new.x, new.y, new.width, new.height) != (drawn.x, drawn.y, drawn.width, drawn.height)
+        || new.points != drawn.points
+        || new.with.len() != drawn.with.len()
+        || new.with.iter().zip(&drawn.with).any(|(a, b)| {
+            (a.x, a.y, a.width, a.height, &a.label) != (b.x, b.y, b.width, b.height, &b.label)
+        })
+}
+
+/// The pieces as a board of their own, for the checks and the tests.
+pub(crate) fn sketch(pieces: &[Piece]) -> Scene {
+    let mut scene = Scene::default();
+    for piece in pieces {
+        let mut mark = piece.mark.clone();
+        mark.name(&piece.key);
+        if let Some([from, to]) = &piece.ends {
+            mark.from = Some(from.clone());
+            mark.to = Some(to.clone());
+        }
+        scene.draw(Item {
+            mark,
+            name: piece.name.clone(),
+            sentence: 0,
+            around: Vec::new(),
+            diagram: Some(String::new()),
+        });
+        scene.put_inside(&piece.key, piece.holder.as_deref());
+    }
+    scene
+}
+
+fn arranged(doc: &Doc, origin: (f64, f64), was: &Was) -> Vec<Piece> {
+    let mut pieces = match &doc.body {
+        Body::Flow(g) | Body::State(g) | Body::Tables(g) => nodes::pieces(g, origin, was),
+        Body::Sequence(s) => sequence::pieces(s, origin, was),
+        Body::Timeline(t) => charts::timeline(t, origin),
+        Body::Grid(g) => charts::grid(g, origin),
+        Body::Quadrants(q) => charts::quadrants(q, origin),
+        Body::Screen(s) => charts::screen(s, origin),
+    };
+    if let Some(title) = &doc.title
+        && let Some(room) = pieces.iter().map(Piece::extent).reduce(Rect::union)
+    {
+        let words = geometry::wrap(title, 40);
+        let (_, height) = geometry::room(&words, TITLE_FONT);
+        let at = was
+            .rects
+            .get(TITLE_KEY)
+            .map_or((room.x, room.y - height - 24.0), |r| {
+                (r.x, r.y.min(room.y - height - 24.0))
+            });
+        let mark = piece::words(at.0, at.1, &words, TITLE_FONT);
+        let mut piece = Piece::new(TITLE_KEY.to_owned(), title.clone(), mark);
+        piece.framing = true;
+        pieces.insert(0, piece);
+    }
+    pieces
+}
+
+fn shift(pieces: &mut [Piece], dx: f64, dy: f64) {
+    let (dx, dy) = (crate::scene::pixel(dx), crate::scene::pixel(dy));
+    for piece in pieces {
+        piece.mark = piece.mark.shifted(dx, dy);
+    }
+}
+
+/// The diagrams of a call.
+#[derive(Debug, Default)]
+pub(crate) struct Book {
+    pub(crate) diagrams: Vec<Diagram>,
+    /// The one being talked about.
+    focus: usize,
+}
+
+/// A piece in the book.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct At {
+    pub(crate) diagram: usize,
+    pub(crate) piece: usize,
+}
+
+impl Book {
+    pub(crate) fn get(&self, name: &str) -> Option<usize> {
+        let same = |a: &str| a.trim().eq_ignore_ascii_case(name.trim());
+        self.diagrams
+            .iter()
+            .position(|d| same(&d.name) || d.piece(TITLE_KEY).is_some_and(|t| same(&t.name)))
+    }
+
+    /// A part was moved by hand to a place of the agent's choosing: the plan has it there now.
+    pub(crate) fn moved_to(&mut self, shape: &str, mark: &Mark) {
+        for diagram in &mut self.diagrams {
+            let key = diagram
+                .shown
+                .iter()
+                .find(|(_, s)| s.as_str() == shape)
+                .map(|(key, _)| key.clone());
+            if let Some(piece) = key.and_then(|k| diagram.pieces.iter_mut().find(|p| p.key == k)) {
+                piece.mark = mark.clone();
+                piece.mark.shape.clear();
+            }
+        }
+    }
+
+    /// Changes where a part goes.
+    pub(crate) fn replace(&mut self, diagram: usize, piece: &Piece) {
+        if let Some(found) = self.diagrams.get_mut(diagram)
+            && let Some(slot) = found.pieces.iter_mut().find(|p| p.key == piece.key)
+        {
+            slot.mark = piece.mark.clone();
+        }
+    }
+
+    pub(crate) const fn focus_on(&mut self, diagram: usize) {
+        self.focus = diagram;
+    }
+
+    pub(crate) fn current(&self) -> Option<&Diagram> {
+        self.diagrams.get(self.focus)
+    }
+
+    /// The diagrams, the one being talked about first, then the newest.
+    fn order(&self, only: Option<usize>) -> Vec<usize> {
+        only.map_or_else(
+            || {
+                std::iter::once(self.focus)
+                    .chain((0..self.diagrams.len()).rev().filter(|&d| d != self.focus))
+                    .filter(|&d| d < self.diagrams.len())
+                    .collect()
+            },
+            |only| vec![only],
+        )
+    }
+
+    /// The piece called `target`: by its name, then by another name it answers to.
+    pub(crate) fn find(&self, target: &str, only: Option<usize>, scene: &Scene) -> Option<At> {
+        let wanted = target.trim().replace('→', "->").to_lowercase();
+        let squeezed = |s: &str| s.to_lowercase().replace(" -> ", "->");
+        let same = |s: &str| s.to_lowercase() == wanted || squeezed(s) == squeezed(&wanted);
+        let order = self.order(only);
+        let by = |test: &dyn Fn(&Diagram, &Piece) -> bool| {
+            order.iter().find_map(|&d| {
+                let diagram = self.diagrams.get(d)?;
+                let piece = diagram.pieces.iter().position(|p| test(diagram, p))?;
+                Some(At { diagram: d, piece })
+            })
+        };
+        by(&|_, p| same(&p.name))
+            .or_else(|| {
+                // The next of them that isn't shown yet, when several answer to it.
+                by(&|d, p| {
+                    d.status(&p.key, scene) == Status::Hidden && p.aliases.iter().any(|a| same(a))
+                })
+            })
+            .or_else(|| by(&|_, p| p.aliases.iter().any(|a| same(a))))
+    }
+
+    /// Takes a plan in: lays it out, keeping what is there where it is, and says what it found.
+    /// Nothing is drawn.
+    pub(crate) fn plan(&mut self, scene: &Scene, planning: &Planning) -> Result<Stock, String> {
+        let name = planning.name.trim();
+        if name.is_empty() {
+            return Err("a diagram needs a name".to_owned());
+        }
+        let existing = self.get(name);
+        if existing.is_none() && self.diagrams.len() >= MOST_DIAGRAMS {
+            return Err("there are too many diagrams; change one of them".to_owned());
+        }
+        let (mut doc, skipped) = read::read(&planning.text);
+        if planning.title.is_some() {
+            doc.title.clone_from(&planning.title);
+        }
+        let old = existing.and_then(|d| self.diagrams.get(d));
+        if doc.title.is_none() {
+            doc.title = old
+                .and_then(|d| d.doc.title.clone())
+                .or_else(|| Some(name.to_owned()));
+        }
+        let was = old.map_or_else(Was::default, |d| was(d, scene));
+        let mut pieces = old.map_or_else(
+            || self.fresh(scene, &doc, planning.place.as_ref()),
+            |old| again(old, &doc, &was),
+        );
+        // What the person moved stays where they put it, in the plan too.
+        if let Some(old) = old {
+            for piece in &mut pieces {
+                let moved = matches!(old.status(&piece.key, scene), Status::Theirs);
+                if moved && let Some(at) = old.place(&piece.key, scene) {
+                    let new = piece.rect();
+                    if piece.ends.is_none() {
+                        piece.mark = piece.mark.shifted(
+                            crate::scene::pixel(at.x - new.x),
+                            crate::scene::pixel(at.y - new.y),
+                        );
+                    }
+                }
+            }
+        }
+        let mut problems = skipped.told();
+        let mut next = Diagram {
+            name: old.map_or_else(|| name.to_owned(), |d| d.name.clone()),
+            doc,
+            pieces,
+            shown: old.map_or_else(BTreeMap::new, |d| d.shown.clone()),
+        };
+        let mut stock = changes(old, &next, scene);
+        problems.extend(next.odd());
+        problems.extend(next.faults().into_iter().take(6));
+        // Gone pieces keep their shapes on the board until they are erased.
+        let keys: BTreeSet<String> = next.pieces.iter().map(|p| p.key.clone()).collect();
+        next.shown.retain(|key, _| keys.contains(key));
+        stock.problems = problems;
+        stock.order = next
+            .pieces
+            .iter()
+            .filter(|p| !p.framing)
+            .map(|p| p.name.clone())
+            .collect();
+        stock.name.clone_from(&next.name);
+        self.focus = if let Some(at) = existing
+            && let Some(slot) = self.diagrams.get_mut(at)
+        {
+            *slot = next;
+            at
+        } else {
+            self.diagrams.push(next);
+            self.diagrams.len().saturating_sub(1)
+        };
+        Ok(stock)
+    }
+
+    /// A new diagram, laid out and put where there is room for it.
+    fn fresh(&self, scene: &Scene, doc: &Doc, place: Option<&Place>) -> Vec<Piece> {
+        let mut pieces = arranged(doc, (0.0, 0.0), &Was::default());
+        if let Some(room) = pieces.iter().map(Piece::extent).reduce(Rect::union) {
+            let at = self.spot(scene, place, (room.width, room.height));
+            shift(&mut pieces, at.0 - room.x, at.1 - room.y);
+        }
+        pieces
+    }
+
+    /// Where the top left of a new diagram goes.
+    fn spot(&self, scene: &Scene, place: Option<&Place>, need: (f64, f64)) -> (f64, f64) {
+        let taken: Vec<Rect> = scene
+            .things()
+            .into_iter()
+            .map(|t| t.rect)
+            .chain(self.diagrams.iter().filter_map(Diagram::room))
+            .collect();
+        let all = taken.iter().copied().reduce(Rect::union);
+        let anchor = place.and_then(|place| {
+            let rect = self
+                .get(&place.of)
+                .and_then(|d| self.diagrams.get(d))
+                .and_then(Diagram::room)
+                .or_else(|| {
+                    let at = self.find(&place.of, None, scene)?;
+                    let diagram = self.diagrams.get(at.diagram)?;
+                    diagram.place(&diagram.pieces.get(at.piece)?.key, scene)
+                })
+                .or_else(|| scene.find(&place.of).map(|t| t.rect))?;
+            Some((place.side, rect))
+        });
+        let free = |x: f64, y: f64| {
+            let room = Rect::new(x, y, need.0, need.1);
+            !taken.iter().any(|t| t.touches(room, APART / 2.0))
+        };
+        match (anchor, all) {
+            (Some((side, rect)), Some(all)) => {
+                let (x, y) = if side == Side::Below {
+                    (rect.x, rect.bottom() + APART)
+                } else {
+                    (rect.right() + APART, rect.y)
+                };
+                if free(x, y) {
+                    (x, y)
+                } else if side == Side::Below {
+                    (x, all.bottom() + APART)
+                } else {
+                    (all.right() + APART, y)
+                }
+            }
+            (None, Some(all)) => {
+                // Keeps the whole board roughly as wide as a screen.
+                if all.width + need.0 > (all.height.max(need.1)) * 1.8 {
+                    (all.x, all.bottom() + APART)
+                } else {
+                    (all.right() + APART, all.y)
+                }
+            }
+            (_, None) => FIRST,
+        }
+    }
+}
+
+/// A changed plan of a diagram that is there, laid out from where its parts are.
+fn again(old: &Diagram, doc: &Doc, was: &Was) -> Vec<Piece> {
+    let origin = old
+        .pieces
+        .iter()
+        .filter(|p| p.key != TITLE_KEY)
+        .map(Piece::extent)
+        .reduce(Rect::union)
+        .map_or(FIRST, |r| (r.x, r.y));
+    arranged(doc, origin, was)
+}
+
+/// Where each part of a diagram is now, and what else is on the board.
+fn was(diagram: &Diagram, scene: &Scene) -> Was {
+    let shapes: BTreeSet<&str> = diagram.shown.values().map(String::as_str).collect();
+    let rects = diagram
+        .pieces
+        .iter()
+        .filter(|p| p.ends.is_none() && diagram.status(&p.key, scene) != Status::Removed)
+        .filter_map(|p| Some((p.key.clone(), diagram.place(&p.key, scene)?)))
+        .collect();
+    let theirs = scene
+        .things()
+        .into_iter()
+        .filter(|t| !t.mine && !t.kind.joins() && !shapes.contains(t.id.as_str()))
+        .map(|t| t.rect)
+        .collect();
+    Was { rects, theirs }
+}
+
+/// What a changed plan did, by name.
+fn changes(old: Option<&Diagram>, new: &Diagram, scene: &Scene) -> Stock {
+    let mut stock = Stock::default();
+    let Some(old) = old else {
+        return stock;
+    };
+    for piece in new.pieces.iter().filter(|p| !p.framing) {
+        match old.piece(&piece.key) {
+            None => stock.new.push(piece.name.clone()),
+            Some(before) => {
+                let looks = before.mark.label != piece.mark.label
+                    || before.mark.rows != piece.mark.rows
+                    || before.mark.form != piece.mark.form
+                    || before.mark.colour != piece.mark.colour
+                    || before.mark.dashed != piece.mark.dashed;
+                let on_board = old.status(&piece.key, scene) != Status::Hidden;
+                if looks {
+                    stock.changed.push(piece.name.clone());
+                } else if on_board && !piece.tied && before.rect() != piece.rect() {
+                    stock.moved.push(piece.name.clone());
+                }
+            }
+        }
+    }
+    for piece in old.pieces.iter().filter(|p| !p.framing) {
+        if new.piece(&piece.key).is_none() && old.status(&piece.key, scene) != Status::Hidden {
+            stock.gone.push(piece.name.clone());
+        }
+    }
+    stock
+}
+
+#[cfg(test)]
+mod tests;
