@@ -83,7 +83,16 @@ pub(crate) enum Wanted {
         target: String,
         edit: Edit,
     },
-    /// Gives a thing of the agent's another colour.
+    /// Puts other words on a shape or a text.
+    Reword {
+        target: String,
+        to: String,
+    },
+    /// Lines these up, evens their sizes and spaces them.
+    Tidy {
+        targets: Vec<String>,
+    },
+    /// Gives a thing another colour.
     Recolour {
         target: String,
         colour: Colour,
@@ -103,6 +112,8 @@ pub(crate) enum Wanted {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Want {
     pub(crate) wanted: Wanted,
+    /// The person asked for this in so many words, so it may be done to what is theirs.
+    pub(crate) they_asked: bool,
     pub(crate) on_word: Option<String>,
 }
 

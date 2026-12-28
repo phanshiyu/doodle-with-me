@@ -223,7 +223,19 @@ impl Scene {
         if unit_of(element) != element.id {
             return None;
         }
-        let rect = bounds(element)?;
+        let mut rect = bounds(element)?;
+        // Where the pen is about to have put it.
+        let coming = self.coming(&element.id);
+        if coming.is_some_and(|change| change.erase) {
+            return None;
+        }
+        if let Some([x, y]) = coming.and_then(|change| change.at) {
+            rect.x += f64::from(x) - number_of(element, "x").unwrap_or(0.0);
+            rect.y += f64::from(y) - number_of(element, "y").unwrap_or(0.0);
+        }
+        if let Some([width, height]) = coming.and_then(|change| change.size) {
+            (rect.width, rect.height) = (f64::from(width), f64::from(height));
+        }
         let kind = kind_of(element);
         let text = if kind == ThingKind::Text {
             said(element)

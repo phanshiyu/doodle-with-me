@@ -293,12 +293,14 @@ fn draw_schema() -> Value {
                     "enum": ["box", "circle", "diamond", "text", "arrow", "line", "ring", "path",
                              "move", "erase", "show", "list",
                              "add", "strike", "reword",
-                             "recolour"],
+                             "recolour", "tidy"],
                     "description": "box, circle, diamond need label. text needs text. arrow and \
                         line need from and to. ring needs around. path needs points. show needs \
                         target, a part of a plan by its name, such as Feed service, API -> Queue \
                         or step 3. move needs target, and a place unless the plan has moved it. \
-                        erase needs target. move and erase work on your own things.",
+                        erase needs target. reword needs target and to; text too for one line \
+                        of a list. tidy needs around, the names to line up, even out and space, \
+                        or the name of a ring round them.",
                 },
                 "label": { "type": "string", "maxLength": MOST_LABEL },
                 "text": { "type": "string", "maxLength": MOST_WRITTEN },
@@ -353,6 +355,14 @@ fn draw_schema() -> Value {
                     "type": ["integer", "string"],
                     "description": "For a shape that stands for many: a number or N, drawn as a \
                         stack. With show, changes the count of a thing that is there.",
+                },
+                "they_asked": {
+                    "type": "boolean",
+                    "description": "move, erase, recolour, reword and tidy work on your own \
+                        things. Set this to change what the person drew, only when they asked \
+                        for exactly that in what you are answering now. Never to improve on \
+                        their drawing unasked. To redraw their sketch properly, plan it beside \
+                        theirs; erase theirs only if they say so.",
                 },
                 "on_word": {
                     "type": "string",
@@ -421,6 +431,7 @@ enum Asks {
     Strike,
     Reword,
     Recolour,
+    Tidy,
 }
 
 #[derive(Deserialize)]
@@ -449,6 +460,8 @@ struct Drawing {
     lines: Option<Vec<String>>,
     at: Option<String>,
     via: Option<Vec<String>>,
+    #[serde(default)]
+    they_asked: bool,
 }
 
 /// How many a thing stands for, written as a number or as `N`.
@@ -635,6 +648,18 @@ fn want(drawing: Drawing) -> Result<Want, Misuse> {
                 },
             }
         }
+        Asks::Tidy => {
+            let around = drawing.around.unwrap_or_default();
+            let targets: Vec<String> = drawing.target.into_iter().chain(around).collect();
+            if targets.is_empty() || targets.len() > MOST_AROUND {
+                return Err(Misuse::Needs("around: one to eight names"));
+            }
+            Wanted::Tidy { targets }
+        }
+        Asks::Reword if drawing.text.is_none() => Wanted::Reword {
+            target: needed(drawing.target.or(name), "target")?,
+            to: needed(drawing.to, "to, the new words")?,
+        },
         Asks::List | Asks::Add | Asks::Strike | Asks::Reword => listing(
             drawing.kind,
             label,
@@ -656,6 +681,7 @@ fn want(drawing: Drawing) -> Result<Want, Misuse> {
     };
     Ok(Want {
         wanted,
+        they_asked: drawing.they_asked,
         on_word: drawing.on_word,
     })
 }
@@ -687,7 +713,7 @@ pub(super) enum Misuse {
     #[error("text is one sentence of up to {MOST_TEXT} characters; leave it out only with draw")]
     Text,
     #[error(
-        "without text only move, erase, ring, recolour and changes to what is there; say a \
+        "without text only move, erase, ring, recolour, tidy and changes to what is there; say a \
          sentence to draw new things"
     )]
     Silent,

@@ -495,7 +495,12 @@ impl<O: Outside> Session<O> {
                 self.save_board();
                 self.want_picture();
             }
-            FromPage::Drawn { changed, removed } => {
+            FromPage::Drawn {
+                changed,
+                removed,
+                left,
+            } => {
+                self.scene.left_alone(&left);
                 self.scene.drawn(changed, &removed);
                 self.save_board();
             }

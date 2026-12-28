@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::domain::page::{Element, Json, Mark, Shape};
+use crate::domain::page::{Change, Element, Json, Mark, Shape};
 use crate::domain::talk::Picture;
 
 mod cells;
@@ -59,6 +59,13 @@ pub(crate) struct Item {
 pub(crate) enum Act {
     Draw(Mark),
     Move { mark: Mark, also: Vec<Mark> },
+    /// Changes to the person's shapes, and to the agent's that go with them. `what` names what
+    /// of theirs changes.
+    Adjust {
+        changes: Vec<Change>,
+        also: Vec<Mark>,
+        what: Vec<String>,
+    },
     Erase { targets: Vec<String> },
 }
 
@@ -297,6 +304,89 @@ impl Scene {
         });
     }
 
+    /// Changes things of the person's. All that one sentence asks goes in one stroke, so this
+    /// says whether it is a new one.
+    pub(crate) fn adjust(
+        &mut self,
+        id: String,
+        sentence: u64,
+        (changes, also): (Vec<Change>, Vec<Mark>),
+        name: &str,
+    ) -> bool {
+        let mut before = Vec::new();
+        for new in &also {
+            let parent = self.parents.get(&new.shape).cloned();
+            if let Some(item) = self.items.iter_mut().find(|i| i.mark.shape == new.shape) {
+                before.push((item.clone(), parent));
+                item.mark = new.clone();
+            }
+        }
+        let open = self.pending.iter_mut().find(|pending| {
+            pending.sentence == sentence && matches!(pending.act, Act::Adjust { .. })
+        });
+        if let Some(Pending {
+            act:
+                Act::Adjust {
+                    changes: had,
+                    also: with,
+                    what,
+                },
+            undo: Undo::Change(undo),
+            ..
+        }) = open
+        {
+            for change in changes {
+                merge(had, change);
+            }
+            for mark in also {
+                with.retain(|m| m.shape != mark.shape);
+                with.push(mark);
+            }
+            what.push(name.to_owned());
+            // What was there before the first change is what goes back.
+            before.retain(|(item, _)| !undo.iter().any(|(u, _)| u.mark.shape == item.mark.shape));
+            undo.append(&mut before);
+            return false;
+        }
+        let mut all = Vec::new();
+        for change in changes {
+            merge(&mut all, change);
+        }
+        self.pending.push(Pending {
+            id,
+            sentence,
+            act: Act::Adjust {
+                changes: all,
+                also,
+                what: vec![name.to_owned()],
+            },
+            undo: Undo::Change(before),
+        });
+        true
+    }
+
+    /// What the pen is still to do to this shape of the person's.
+    fn coming(&self, id: &str) -> Option<&Change> {
+        self.pending.iter().rev().find_map(|pending| match &pending.act {
+            Act::Adjust { changes, .. } => changes.iter().find(|change| change.id == id),
+            _ => None,
+        })
+    }
+
+    /// The page did not change these of the person's: they had hold of them.
+    pub(crate) fn left_alone(&mut self, ids: &[String]) {
+        let mut left = Vec::new();
+        for id in ids {
+            let words = self.words_of(id);
+            if let Some(name) = words.or_else(|| self.names.get(id).cloned()) {
+                left.push(format!("the change to \"{}\"", name.replace('"', "'")));
+            }
+        }
+        for what in left {
+            self.take_back(what);
+        }
+    }
+
     pub(crate) fn erase(&mut self, id: String, sentence: u64, targets: Vec<String>) {
         for target in &targets {
             self.erasing.insert(target.clone(), id.clone());
@@ -422,6 +512,7 @@ impl Scene {
                         std::iter::once(mark).chain(also).any(|m| m.shape == shape)
                     }
                     Act::Erase { targets } => targets.iter().any(|t| t == shape),
+                    Act::Adjust { also, .. } => also.iter().any(|m| m.shape == shape),
                 })
             };
             let settled = !busy(unit);
@@ -595,7 +686,11 @@ impl Scene {
                     self.seen.retain(|_, element| unit_of(element) != shape);
                 }
                 Undo::Change(before) => {
-                    if let Some(name) = before
+                    if let Act::Adjust { what, .. } = &pending.act {
+                        for name in what {
+                            self.take_back(format!("the change to \"{}\"", name.replace('"', "'")));
+                        }
+                    } else if let Some(name) = before
                         .first()
                         .and_then(|(i, _)| self.name_of(&i.mark.shape))
                     {
@@ -661,6 +756,21 @@ impl Scene {
         self.items.retain(|item| !lost.contains(&item.mark.shape));
         self.pending.retain(|pending| !lost.contains(&pending.id));
     }
+}
+
+/// Adds a change to the ones there are, on top of any to the same shape.
+fn merge(all: &mut Vec<Change>, new: Change) {
+    let Some(old) = all.iter_mut().find(|change| change.id == new.id) else {
+        all.push(new);
+        return;
+    };
+    old.at = new.at.or(old.at);
+    old.size = new.size.or(old.size);
+    old.colour = new.colour.or(old.colour);
+    old.text = new.text.or_else(|| old.text.take());
+    old.points = new.points.or_else(|| old.points.take());
+    old.ends = new.ends.or_else(|| old.ends.take());
+    old.erase |= new.erase;
 }
 
 /// Takes an arrow's new place from the element the page drew.

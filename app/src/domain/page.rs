@@ -239,6 +239,15 @@ pub(crate) enum Stroke {
         start_ms: u64,
         end_ms: u64,
     },
+    /// Changes things of the person's, which they asked for: one stroke for all that one sentence
+    /// asks, so that it is one step to undo. `also` is what of the agent's changes with them.
+    Adjust {
+        shape: String,
+        changes: Vec<Change>,
+        also: Vec<Mark>,
+        start_ms: u64,
+        end_ms: u64,
+    },
     /// Wipes things away.
     Erase {
         shape: String,
@@ -246,6 +255,32 @@ pub(crate) enum Stroke {
         start_ms: u64,
         end_ms: u64,
     },
+}
+
+/// What becomes of one of the person's shapes. What is left out stays as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Change {
+    pub(crate) id: String,
+    /// Its new `x` and `y`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) at: Option<[i32; 2]>,
+    /// Its new width and height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) size: Option<[i32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) colour: Option<Colour>,
+    /// New words, on it or in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) text: Option<String>,
+    /// The way an arrow goes now, from its new `x` and `y`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) points: Option<Vec<[i32; 2]>>,
+    /// What an arrow that was loose is now tied to at its start and end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) ends: Option<[String; 2]>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) erase: bool,
 }
 
 /// One thing on the board.
@@ -373,6 +408,9 @@ pub(crate) enum FromPage {
     Drawn {
         changed: Vec<Element>,
         removed: Vec<String>,
+        /// Shapes of the person's that a change left alone, because they had hold of them.
+        #[serde(default)]
+        left: Vec<String>,
     },
     /// The part of the board the person can see, in board coordinates.
     View {
@@ -417,7 +455,11 @@ impl FromPage {
             Self::Progress { finished, .. } | Self::Stopped { finished, .. } => {
                 finished.len() <= MOST_FINISHED && finished.iter().all(id)
             }
-            Self::Shapes { changed, removed } | Self::Drawn { changed, removed } => {
+            Self::Drawn { left, .. } if left.len() > MOST_CHANGED || !left.iter().all(id) => false,
+            Self::Shapes { changed, removed }
+            | Self::Drawn {
+                changed, removed, ..
+            } => {
                 changed.len() <= MOST_CHANGED
                     && removed.len() <= MOST_CHANGED
                     && changed.iter().all(|element| id(&element.id))

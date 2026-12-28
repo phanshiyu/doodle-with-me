@@ -1574,7 +1574,7 @@ fn takes(act: &Act) -> u64 {
             Kind::Path => 800,
         }),
         // Slow enough to follow with the eye.
-        Act::Move { .. } => 900,
+        Act::Move { .. } | Act::Adjust { .. } => 900,
         Act::Erase { .. } => 350,
     }
 }
@@ -1599,6 +1599,13 @@ pub(crate) fn strokes(scene: &Scene, planned: &[Planned], words: &[Word]) -> Vec
                 Act::Move { mark, also } => Stroke::Move {
                     shape: plan.shape.clone(),
                     mark: mark.clone(),
+                    also: also.clone(),
+                    start_ms,
+                    end_ms,
+                },
+                Act::Adjust { changes, also, .. } => Stroke::Adjust {
+                    shape: plan.shape.clone(),
+                    changes: changes.clone(),
                     also: also.clone(),
                     start_ms,
                     end_ms,
