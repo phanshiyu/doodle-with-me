@@ -318,7 +318,8 @@ onCall("the pen moves without a word when there is none", async (page, app) => {
 onCall("a box that becomes a stack keeps its words on top", async (page, app) => {
   const box: Mark = { shape: "k1", kind: "box", x: 300, y: 260, width: 180, height: 90, label: "API server", colour: "blue" };
   await drawn(app, [{ act: "draw", mark: box, start_ms: 0, end_ms: 80 }]);
-  await drawn(app, [{ act: "move", shape: "s902", mark: { ...box, count: "3" }, also: [], start_ms: 0, end_ms: 80 }]);
+  // Long enough to be drawn part way: that is where the copies first appear.
+  await drawn(app, [{ act: "move", shape: "s902", mark: { ...box, x: 600, count: "3" }, also: [], start_ms: 0, end_ms: 600 }]);
   await still(page);
   const found = elements(app);
   const order = (id: string): string => {

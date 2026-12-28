@@ -277,7 +277,10 @@ export class Board {
     const gone = replacing
       ? members.filter((element) => !element.isDeleted && !kept.has(element.id))
       : [];
-    const together = replacing && made.length > 1;
+    // A part the thing didn't have would land on top, over its words: order them all again.
+    const had = new Set(members.filter((element) => !element.isDeleted).map((element) => element.id));
+    const grown = had.size > 0 && made.some((element) => !had.has(element.id));
+    const together = made.length > 1 && (replacing || grown);
     this.#write([...made, ...gone.map((element) => newElementWith(element, { isDeleted: true }))], "agent", together);
   }
 
@@ -558,7 +561,8 @@ export class Board {
       let written = {
         ...element,
         version: by === "app" ? element.version : (mine?.version ?? 0) + 1,
-        index: mine?.index ?? element.index,
+        // Excalidraw numbers parts that are to be stacked afresh, in the order given.
+        index: together ? null : (mine?.index ?? element.index),
       };
       const ours = new Set((element.boundElements ?? []).map((bound) => bound.id));
       const tied = by === "agent" ? (mine?.boundElements ?? []).filter((b) => b.type !== "text" && !ours.has(b.id)) : [];

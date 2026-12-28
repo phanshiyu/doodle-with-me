@@ -178,12 +178,23 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         if !found.in_order() {
             return;
         }
+        // An area goes round where its parts are going, not where they are.
+        let going: Vec<&str> = found
+            .pieces
+            .iter()
+            .filter(|p| !p.key.starts_with("area:"))
+            .filter(|p| found.status(&p.key, self.scene) == Status::Stale)
+            .map(|p| p.key.as_str())
+            .collect();
         let stale: Vec<(Piece, String)> = found
             .pieces
             .iter()
-            .filter(|p| found.status(&p.key, self.scene) == Status::Stale)
+            .filter(|p| {
+                let area = p.key.starts_with("area:") && !found.waits(&p.key, self.scene, &[]);
+                area || found.status(&p.key, self.scene) == Status::Stale
+            })
             .filter_map(|p| {
-                let target = found.target(&p.key, self.scene, &[])?;
+                let target = found.target(&p.key, self.scene, &going)?;
                 Some((target, found.shape(&p.key)?.to_owned()))
             })
             .collect();
@@ -205,11 +216,27 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             new.name(shape);
             new.from.clone_from(&old.from);
             new.to.clone_from(&old.to);
+            if piece.key.starts_with("area:") && Rect::of(&new) == Rect::of(&old) {
+                continue;
+            }
             marks.push(new);
         }
         if marks.is_empty() && stale.is_empty() {
             return;
         }
+        let mut arrows = self.arrows_after(diagram, &tied, &marks);
+        marks.append(&mut arrows);
+        if marks.is_empty() {
+            return;
+        }
+        let first = marks.remove(0);
+        let id = (self.next)();
+        self.made.push(id.clone());
+        self.scene.change(id, self.sentence, first, marks);
+    }
+
+    /// The arrows as they have to go once everything in `marks` is where it goes.
+    fn arrows_after(&self, diagram: usize, tied: &[(Piece, String)], marks: &[Mark]) -> Vec<Mark> {
         // Where each thing will be, to tell whether an arrow's planned way still fits.
         let things = self.scene.things();
         let after = |id: &str| {
@@ -220,7 +247,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 .or_else(|| things.iter().find(|t| t.id == id).map(|t| t.rect))
         };
         let mut arrows = Vec::new();
-        for (piece, shape) in &tied {
+        for (piece, shape) in tied {
             let Some(old) = self.scene.item(shape).map(|i| i.mark.clone()) else {
                 continue;
             };
@@ -256,14 +283,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 arrows.push(new);
             }
         }
-        marks.append(&mut arrows);
-        if marks.is_empty() {
-            return;
-        }
-        let first = marks.remove(0);
-        let id = (self.next)();
-        self.made.push(id.clone());
-        self.scene.change(id, self.sentence, first, marks);
+        arrows
     }
 
     /// Whether moving a part to its place would put it on something the person drew.
@@ -301,7 +321,11 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         let mut wanted = Vec::new();
         self.needed(diagram, key, &mut wanted, 0);
         let room = MOST_SHOWN.saturating_sub(self.drawn);
-        let counted = |plan: &Self, key: &str| plan.piece(diagram, key).is_some_and(|p| !p.framing);
+        // An area's edge comes with its parts, and takes none of the sentence's room.
+        let counted = |plan: &Self, key: &str| {
+            plan.piece(diagram, key)
+                .is_some_and(|p| !p.framing && !p.key.starts_with("area:"))
+        };
         let all = wanted.iter().filter(|k| counted(self, k)).count();
         if all > room {
             self.notes.push(format!(
