@@ -561,8 +561,7 @@ export class Board {
       let written = {
         ...element,
         version: by === "app" ? element.version : (mine?.version ?? 0) + 1,
-        // Excalidraw numbers parts that are to be stacked afresh, in the order given.
-        index: together ? null : (mine?.index ?? element.index),
+        index: mine?.index ?? element.index,
       };
       const ours = new Set((element.boundElements ?? []).map((bound) => bound.id));
       const tied = by === "agent" ? (mine?.boundElements ?? []).filter((b) => b.type !== "text" && !ours.has(b.id)) : [];
@@ -596,6 +595,24 @@ export class Board {
     this.report();
   }
 
+  /** Hands the numbers these have out again, in the order given, so that they lie in that order:
+   * a number is what says which is on top, and an element keeps the one it first got. */
+  #stack(ids: readonly string[]): void {
+    const scene = this.#scene();
+    const byId = new Map(scene.map((element) => [element.id, element]));
+    const parts = ids.flatMap((id) => byId.get(id) ?? []);
+    const numbers = parts.map((element) => element.index).toSorted((a, b) => (a < b ? -1 : 1));
+    const renumbered = new Map(
+      parts.map((element, i) => [element.id, newElementWith(element, { index: numbers[i] ?? element.index })]),
+    );
+    this.#api.updateScene({
+      elements: scene
+        .map((element) => renumbered.get(element.id) ?? element)
+        .toSorted((a, b) => (a.index < b.index ? -1 : 1)),
+      captureUpdate: CaptureUpdateAction.NEVER,
+    });
+  }
+
   /** Swaps in `next` by id and keeps everything else, the person's half-drawn shape included.
    * `together`: these are the parts of one thing, to be stacked in the order given. A part added
    * to a thing that is there would otherwise land on top, over its words. */
@@ -618,6 +635,7 @@ export class Board {
       elements: all,
       captureUpdate: CaptureUpdateAction.NEVER,
     });
+    if (together) this.#stack([...next.keys()]);
     this.#changes.absorb(this.#scene(), clean);
   }
 }
