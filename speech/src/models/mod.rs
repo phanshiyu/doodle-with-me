@@ -529,8 +529,8 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
         let models = root.join("models");
         for file in [
-            "sensevoice/model.int8.onnx",
-            "sensevoice/tokens.txt",
+            "parakeet-tdt-0.6b-v2/encoder.int8.onnx",
+            "parakeet-tdt-0.6b-v2/tokens.txt",
             "kokoro/voices/af_heart.bin",
             "kokoro/voices/am_michael.bin",
             "somebody/else",
@@ -543,7 +543,7 @@ mod tests {
             assert!(std::fs::write(path, "x").is_ok());
         }
         assert!(leave(&models, &Picks::default()).is_ok());
-        assert!(!models.join("sensevoice").exists());
+        assert!(!models.join("parakeet-tdt-0.6b-v2").exists());
         assert!(!models.join("kokoro/voices/am_michael.bin").exists());
         assert!(models.join("kokoro/voices/af_heart.bin").exists());
         assert!(models.join("somebody/else").exists());
