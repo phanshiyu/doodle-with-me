@@ -19,6 +19,24 @@ export interface Word {
 
 export type Kind = "box" | "circle" | "diamond" | "text" | "arrow" | "line" | "ring" | "path";
 
+/** A shape the page builds out of several plain ones, which move as one. */
+export type Form =
+  | "database"
+  | "queue"
+  | "cache"
+  | "storage"
+  | "cloud"
+  | "person"
+  | "phone"
+  | "browser"
+  | "pill"
+  | "start"
+  | "end"
+  | "cell";
+
+/** What an end of an arrow looks like. */
+export type Head = "none" | "arrow" | "dot" | "bar" | "one" | "one_or_many" | "many";
+
 /** Something of the agent's on the board. */
 export interface Mark {
   shape: string;
@@ -37,6 +55,17 @@ export interface Mark {
   /** What an arrow or line is tied to at each end. */
   from?: string;
   to?: string;
+  form?: Form;
+  /** Lines under the title, as a table's columns. */
+  rows?: string[];
+  dashed?: boolean;
+  /** How an arrow starts and ends, when not the usual. */
+  tail?: Head;
+  head?: Head;
+  /** The size of its words, when not the usual. */
+  font?: number;
+  /** Marks drawn and moved with it, each named `shape~number`. */
+  with?: Mark[];
 }
 
 interface Timed {

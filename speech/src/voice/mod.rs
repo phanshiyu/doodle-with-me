@@ -6,11 +6,13 @@ pub(crate) mod fake;
 mod kokoro;
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub(crate) use cancel::Cancel;
 use doodle_speech_protocol::Word;
 use ort::environment::Environment;
+
+use crate::sound;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum VoiceError {
@@ -26,6 +28,8 @@ pub(crate) enum VoiceError {
     Run,
     #[error("the text is too long for the voice to say")]
     TooLong,
+    #[error("what was said cannot be written: {0}")]
+    Record(std::io::Error),
 }
 
 /// What a sentence becomes, in the order it is produced.
@@ -71,6 +75,17 @@ pub(crate) fn load(
         )?)),
         other => Err(VoiceError::UnknownAdapter(other.to_owned())),
     }
+}
+
+/// Says `text` into a WAV file, so that `doodle-with-me check` can play it.
+pub(crate) fn record(speaker: &mut dyn Speaker, text: &str, file: &Path) -> Result<(), VoiceError> {
+    let mut samples = Vec::new();
+    speaker.say(1, text, &Cancel::default(), &mut |part| {
+        if let Speech::Sound(sound) = part {
+            samples.extend(sound);
+        }
+    })?;
+    std::fs::write(file, sound::wav(speaker.rate(), &samples)).map_err(VoiceError::Record)
 }
 
 /// What every adapter has to do.

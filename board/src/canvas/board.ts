@@ -33,8 +33,22 @@ type Erase = Extract<Stroke, { act: "erase" }>;
 
 const isLinear = (element: Element): element is Linear => element.type === "arrow" || element.type === "line";
 
-/** The room a mark takes. */
+/** The room a mark takes, with what is drawn with it. */
 const areaOf = (mark: Mark): Area => {
+  const own = roomOf(mark);
+  return (mark.with ?? []).map(roomOf).reduce((all, other) => {
+    const x = Math.min(all.x, other.x);
+    const y = Math.min(all.y, other.y);
+    return {
+      x,
+      y,
+      width: Math.max(all.x + all.width, other.x + other.width) - x,
+      height: Math.max(all.y + all.height, other.y + other.height) - y,
+    };
+  }, own);
+};
+
+const roomOf = (mark: Mark): Area => {
   const points = mark.points ?? [];
   if (points.length === 0) return { x: mark.x, y: mark.y, width: mark.width, height: mark.height };
   const xs = points.map(([x]) => mark.x + x);
@@ -45,9 +59,18 @@ const areaOf = (mark: Mark): Area => {
 
 const mix = (from: number, to: number, k: number): number => from + (to - from) * k;
 
+/** What is drawn with a mark, shifted with it. */
+const shifted = (mark: Mark, dx: number, dy: number): Mark => ({ ...mark, x: mark.x + dx, y: mark.y + dy });
+
 /** A mark part of the way from where an element is now to where it is going. */
 function between(from: Element, to: Mark, k: number): Mark {
   if (k >= 1) return to;
+  if (to.with !== undefined) {
+    // What comes along keeps its place beside the thing while it glides.
+    const [dx, dy] = [mix(from.x, to.x, k) - to.x, mix(from.y, to.y, k) - to.y];
+    const { with: along, ...alone } = to;
+    return { ...between(from, alone, k), with: along.map((other) => shifted(other, dx, dy)) };
+  }
   if (isLinear(from) && to.points !== undefined) {
     const count = Math.max(from.points.length, to.points.length);
     const was = spread(pointsOf(from).map(([x, y]) => [from.x + x, from.y + y]), count);
@@ -239,14 +262,22 @@ export class Board {
   }
 
   #unit(shape: string): Element[] {
-    return this.#scene().filter((element) => unitOf(element) === shape);
+    return this.#scene().filter((element) => unitOf(element) === unitOf({ id: shape, isDeleted: false }));
   }
 
-  #mark(mark: Mark, shown: Omit<Pose, "visible">, whole: boolean): void {
+  /** `replacing`: the thing is being changed, so parts it no longer has go. */
+  #mark(mark: Mark, shown: Omit<Pose, "visible">, whole: boolean, replacing = false): void {
     // A thing the person has touched is theirs: the pen leaves all of it alone.
-    if (this.#changes.isTheirs(this.#unit(mark.shape))) return;
-    const size = this.#sizes.of({ shape: mark.shape, label: mark.label, room: roomFor(mark) });
-    this.#write(markElements(mark, shown, size, whole), "agent");
+    const members = this.#unit(mark.shape);
+    if (this.#changes.isTheirs(members)) return;
+    const full = mark.font === undefined ? {} : { full: mark.font };
+    const size = this.#sizes.of({ shape: mark.shape, label: mark.label, room: roomFor(mark), ...full });
+    const made = markElements(mark, shown, size, whole);
+    const kept = new Set(made.map((element) => element.id));
+    const gone = replacing
+      ? members.filter((element) => !element.isDeleted && !kept.has(element.id))
+      : [];
+    this.#write([...made, ...gone.map((element) => newElementWith(element, { isDeleted: true }))], "agent");
   }
 
   /** The cursor goes where the pen is. */
@@ -343,7 +374,7 @@ export class Board {
       if (share < 1) this.#drawing.add(mark.shape);
       else this.#drawing.delete(mark.shape);
       const now = between(from, mark, k);
-      this.#mark(now, { ...partly(now, 1), points: pathOf(now) }, share >= 1);
+      this.#mark(now, { ...partly(now, 1), points: pathOf(now) }, share >= 1, share >= 1);
     }
     this.#follow(before, shapes, this.#released(id, before));
     const lead = was.get(stroke.mark.shape);
@@ -388,7 +419,8 @@ export class Board {
     const next = new Map<string, Element>();
     for (const arrow of before) {
       const current = now.get(arrow.id);
-      if (!isLinear(arrow) || shapes.has(arrow.id) || current === undefined || !isLinear(current)) continue;
+      // The lines a moving thing is made of are its own, and move with it.
+      if (!isLinear(arrow) || shapes.has(unitOf(arrow)) || current === undefined || !isLinear(current)) continue;
       if (released.has(arrow.id) || current.isDeleted) continue;
       const [sx, sy] = shift(arrow.startBinding);
       const [ex, ey] = shift(arrow.endBinding);

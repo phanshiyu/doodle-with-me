@@ -545,15 +545,29 @@ onCall("the view stays put while the person types, and after they scroll", async
   expect(view(app)).toEqual(scrolled);
 });
 
-onCall("on a phone words stay readable, and the whole is shown for a moment", async (page, app) => {
+onCall("on a phone words stay readable, and the view doesn't jump about", async (page, app) => {
   await page.setViewportSize({ width: 390, height: 760 });
   await settle(page);
   const far = [mark("w1", "box", 300, 260, { label: "One" }), mark("w2", "box", 1200, 260, { label: "Two" }), mark("w3", "box", 2100, 260, { label: "Three" })];
   await drawn(app, draws(far));
   // 12 px words from 28 px ones: no smaller than 3 in 7, so no more than about 800 across.
-  await expect.poll(() => view(app).width).toBeLessThan(820);
-  await expect.poll(() => view(app).width, { timeout: 8000 }).toBeGreaterThan(1900);
-  await expect.poll(() => view(app).width, { timeout: 8000 }).toBeLessThan(820);
+  const [, , last] = far;
+  if (last === undefined) throw new Error("no last box");
+  await expect.poll(() => sees(app, last)).toBe(true);
+  expect(view(app).width).toBeLessThan(820);
+  await settle(page);
+
+  // With the pen still, so is the view: it used to jump out to the whole board and back.
+  const rested = view(app);
+  const before = received(app, "view").length;
+  await page.waitForTimeout(4500);
+  expect(received(app, "view").length).toBe(before);
+
+  // Going back and forth between far things moves the view and leaves the zoom alone.
+  await drawn(app, draws([mark("w4", "box", 300, 460, { label: "Four" })]));
+  await drawn(app, draws([mark("w5", "box", 2100, 460, { label: "Five" })]));
+  await settle(page);
+  expect(Math.abs(view(app).width - rested.width)).toBeLessThan(2);
 });
 
 onCall("the cursor comes to rest off the words, and its name fades", async (page, app) => {

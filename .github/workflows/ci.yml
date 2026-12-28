@@ -33,7 +33,7 @@ jobs:
           package-manager-cache: false
       - run: scripts/ci-tools "$RUNNER_TEMP/tools" cargo-deny gitleaks zizmor
       # Age, source, checksum and install scripts of every package, before anything is installed.
-      - run: node scripts/check-npm-rules.mjs --all board
+      - run: node scripts/check-npm-rules.mjs --all board npm/launcher npm/darwin-arm64
       - run: python3 -I scripts/check-cargo-rules.py --all
       - run: npm ci
         working-directory: board

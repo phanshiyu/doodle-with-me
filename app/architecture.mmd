@@ -13,12 +13,13 @@ flowchart TB
   end
   subgraph alone["2 Edge: commands that run by themselves"]
     hook["hook: the command the agent runs before each tool call; asks cut-in and exits"]
-    setup["setup: adds the skill, the MCP server and the hook, and has the models fetched"]
+    setup["setup: the commands the person runs; adds the skill, the MCP server and the hook, has the models fetched, checks, removes"]
   end
   subgraph app["3 App: the call"]
     session["session: one call from hello to plan; keeps voice, pen and board in step"]
     turns["turns: whose turn it is, and what the agent has already been told; a pure state machine"]
     pen["pen: turns 'a box called Queue, right of API' into strokes with places and times"]
+    layout["layout: where the parts of a diagram go; pure"]
     notes["notes: decided, rejected and open"]
   end
   subgraph state["4 Board"]
@@ -36,7 +37,7 @@ flowchart TB
   main --> cut-in
   main --> page
   main --> hook
-  main -.-> setup
+  main --> setup
   main --> session
   main --> speech
   main --> files
@@ -48,10 +49,14 @@ flowchart TB
   page --> session
   page --> domain
   hook --> domain
-  setup -.-> speech
-  setup -.-> domain
+  setup --> speech
+  setup --> domain
   session --> turns
   session --> pen
+  session --> layout
+  pen --> layout
+  layout --> scene
+  layout --> domain
   session -.-> notes
   session --> scene
   session --> domain
@@ -72,9 +77,11 @@ flowchart TB
   %% map cut-in: src/edge/cut_in/
   %% map page: src/edge/page/
   %% map hook: src/alone/hook/
+  %% map setup: src/alone/setup/
   %% map session: src/app/session/
   %% map turns: src/app/turns/
   %% map pen: src/app/pen/
+  %% map layout: src/app/layout/
   %% map scene: src/scene/
   %% map speech: src/infra/speech/
   %% map files: src/infra/files/
@@ -83,10 +90,12 @@ flowchart TB
   %% packages agent: tokio, serde, serde_json, thiserror, tracing
   %% packages cut-in: tokio, serde, serde_json, thiserror, tracing
   %% packages page: tokio, axum, include_dir, serde_json, getrandom, subtle, tracing
+  %% packages setup: serde, serde_json, thiserror
   %% packages hook: serde, serde_json
   %% packages session: tokio, tracing
   %% packages turns:
   %% packages pen:
+  %% packages layout:
   %% packages notes:
   %% packages scene:
   %% packages speech: tokio, doodle_speech_protocol, tracing

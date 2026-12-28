@@ -1,6 +1,7 @@
 //! Scores the check: tidy boards, where saying anything is a false alarm, and the same boards with
 //! one fault planted. Run by `scripts/eval checking`.
 
+use crate::app::layout::Book;
 use std::io::Write;
 use std::time::Instant;
 
@@ -28,7 +29,7 @@ fn thing(scene: &mut Scene, ids: &mut u32, label: &str, place: Option<(Side, &st
 }
 
 fn say(scene: &mut Scene, ids: &mut u32, want: Want) {
-    place(scene, 1, "", &[want], || {
+    place(scene, &mut Book::default(), 1, "", &[want], || {
         *ids = ids.saturating_add(1);
         format!("s{ids}")
     });
@@ -170,10 +171,11 @@ fn follow(scene: &mut Scene, ids: &mut u32, problem: &Problem) -> bool {
     let want = Want {
         wanted: Wanted::Move {
             target: (*target).to_owned(),
-            place: Place {
+            place: Some(Place {
                 side,
                 of: (*of).to_owned(),
-            },
+            }),
+            diagram: None,
         },
         on_word: None,
     };

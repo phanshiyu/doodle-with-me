@@ -200,7 +200,7 @@ impl Mcp {
             .flatten()
             .filter_map(|tool| tool.get("name")?.as_str())
             .collect();
-        assert_eq!(names, ["start", "listen", "say", "look", "end"]);
+        assert_eq!(names, ["start", "listen", "say", "plan", "look", "end"]);
     }
 
     /// Closes stdin and waits for the program to end.

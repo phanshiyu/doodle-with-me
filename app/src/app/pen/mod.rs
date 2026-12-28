@@ -1,17 +1,21 @@
 //! Turns "a box called Queue, right of API" into strokes with places and times.
 //!
 //! This file knows what belongs together: names, who is inside whom, what joins what. Where things
-//! go is `layout`, and the way arrows take is `route`.
+//! go is `spots` for one thing and `app::layout` for a diagram, which also knows the way arrows take.
 
 use crate::domain::page::{Colour, Kind, Mark, Stroke, Word};
 use crate::domain::talk::{Place, Side, Want, Wanted};
 use crate::scene::{Act, Item, Point, Rect, Scene, Thing, ThingKind, check, pixel};
 
-use layout::World;
-use route::End;
+use crate::app::layout::Book;
+use crate::app::layout::route::{self, End};
+use spots::World;
 
-mod layout;
-mod route;
+mod show;
+mod spots;
+
+/// The most things one sentence draws.
+pub(crate) const MOST_SHOWN: usize = 3;
 
 /// A stroke waiting for the voice to say when.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +53,9 @@ fn find(words: &[String], wanted: &str) -> Option<usize> {
 /// What is wanted of one sentence, being worked out.
 struct Plan<'a, N> {
     scene: &'a mut Scene,
+    book: &'a mut Book,
+    /// How many of the sentence's things have been drawn.
+    drawn: usize,
     sentence: u64,
     notes: Vec<String>,
     /// The strokes asked for by the want at hand.
@@ -63,17 +70,12 @@ struct Plan<'a, N> {
 fn mark(shape: String, kind: Kind, at: Rect, label: &str, colour: Colour) -> Mark {
     Mark {
         shape,
-        kind,
         x: pixel(at.x),
         y: pixel(at.y),
         width: pixel(at.width),
         height: pixel(at.height),
         label: label.to_owned(),
-        colour,
-        titled: false,
-        points: Vec::new(),
-        from: None,
-        to: None,
+        ..Mark::new(kind, colour)
     }
 }
 
@@ -198,8 +200,19 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         self.notes.push(format!("\"{what}\" was not done: {why}"));
     }
 
+    /// What a name means: a part of a diagram first, the one being talked about before the
+    /// others, then anything on the board.
+    fn resolve(&self, name: &str) -> Option<Thing> {
+        let planned = self.book.find(name, None, self.scene).and_then(|at| {
+            let diagram = self.book.diagrams.get(at.diagram)?;
+            let shape = diagram.shape(&diagram.pieces.get(at.piece)?.key)?;
+            self.scene.things().into_iter().find(|t| t.id == shape)
+        });
+        planned.or_else(|| self.scene.find(name))
+    }
+
     fn known(&mut self, name: &str, what: &str) -> Option<Thing> {
-        let found = self.scene.find(name);
+        let found = self.resolve(name);
         if found.is_none() {
             let why = format!("there is nothing called \"{name}\"; look shows the names");
             self.missed(what, &why);
@@ -218,12 +231,13 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             name,
             sentence: self.sentence,
             around,
+            diagram: None,
         });
     }
 
     /// The size of a new shape: larger when this sentence also puts things inside it.
     fn size(&self, kind: Kind, label: &str, name: &str) -> (f64, f64, bool) {
-        let (width, height) = layout::size(kind, label);
+        let (width, height) = spots::size(kind, label);
         let children: Vec<(f64, f64)> = self
             .later
             .iter()
@@ -234,7 +248,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                     place: Some(place),
                     ..
                 } if place.side == Side::Inside && place.of.eq_ignore_ascii_case(name) => {
-                    Some(layout::size(*kind, label))
+                    Some(spots::size(*kind, label))
                 }
                 _ => None,
             })
@@ -248,12 +262,12 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         let columns = if count > 3 { 2.0 } else { f64::from(count) };
         let rows = (f64::from(count) / columns).ceil();
         let wide = columns.mul_add(
-            widest + layout::BETWEEN,
-            2.0_f64.mul_add(layout::EDGE, -layout::BETWEEN),
+            widest + spots::BETWEEN,
+            2.0_f64.mul_add(spots::EDGE, -spots::BETWEEN),
         );
         let tall = rows.mul_add(
-            tallest + layout::BETWEEN,
-            layout::TITLE + layout::EDGE - layout::BETWEEN,
+            tallest + spots::BETWEEN,
+            spots::TITLE + spots::EDGE - spots::BETWEEN,
         );
         (width.max(wide), height.max(tall), true)
     }
@@ -262,7 +276,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
     fn spot(&mut self, size: (f64, f64), place: Option<&Place>, what: &str, gap: f64) -> Rect {
         self.into = None;
         let anchor = place.and_then(|place| {
-            let found = self.scene.find(&place.of);
+            let found = self.resolve(&place.of);
             if found.is_none() {
                 self.notes.push(format!(
                     "there is nothing called \"{}\" on the board, so \"{what}\" went after your last one",
@@ -284,7 +298,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                         && !self.scene.erasing(&item.mark.shape)
                 })
                 .map(|item| Rect::of(&item.mark));
-            return layout::after(size, last, &world(&things, &[]));
+            return spots::after(size, last, &world(&things, &[]));
         };
         match way {
             // Where they drew is where they mean.
@@ -299,22 +313,22 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                     anchor.name
                 ));
                 let things = self.scene.things();
-                layout::beside(size, Side::Below, anchor.rect, gap, &world(&things, &[]))
+                spots::beside(size, Side::Below, anchor.rect, gap, &world(&things, &[]))
             }
             Side::Over => anchor.rect,
             _ => {
                 // Next to something that is in a container means inside it as well.
                 let holder = holder(&things, &anchor).cloned();
                 let but: Vec<String> = holder.iter().map(|h| h.id.clone()).collect();
-                let spot = layout::beside(size, way, anchor.rect, gap, &world(&things, &but));
-                if spot != layout::beside(size, way, anchor.rect, gap, &World::default()) {
+                let spot = spots::beside(size, way, anchor.rect, gap, &world(&things, &but));
+                if spot != spots::beside(size, way, anchor.rect, gap, &World::default()) {
                     self.notes.push(format!(
                         "no room right there, so \"{what}\" went a little further from \"{}\"",
                         anchor.name
                     ));
                 }
                 if let Some(holder) = holder.filter(|h| h.titled || h.kind == ThingKind::Box) {
-                    let grown = holder.rect.union(spot.grown(layout::EDGE));
+                    let grown = holder.rect.union(spot.grown(spots::EDGE));
                     if !holder.rect.contains(spot) && !self.grow(&holder, grown) {
                         return self.inside(size, &holder, what);
                     }
@@ -344,7 +358,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         // Whatever holds it has to hold the larger one too.
         if let Some(parent) = holder(&things, container)
             && !parent.rect.contains(to)
-            && !self.grow(parent, parent.rect.union(to.grown(layout::EDGE)))
+            && !self.grow(parent, parent.rect.union(to.grown(spots::EDGE)))
         {
             return false;
         }
@@ -384,28 +398,28 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         self.into = Some(container.id.clone());
         // A container's own words move to the top to make room.
         let needs_title = container.mine && !container.titled;
-        if let Some(spot) = layout::inside(size, container.rect, &held)
+        if let Some(spot) = spots::inside(size, container.rect, &held)
             && (!needs_title || self.grow(container, container.rect))
         {
             return spot;
         }
         let old = container.rect;
-        let wide = old.width.max(2.0_f64.mul_add(layout::EDGE, size.0));
-        let tall = old.height.max(layout::TITLE + size.1 + layout::EDGE);
+        let wide = old.width.max(2.0_f64.mul_add(spots::EDGE, size.0));
+        let tall = old.height.max(spots::TITLE + size.1 + spots::EDGE);
         let roomier = [
             Rect::new(old.x, old.y, wide, tall),
             // One more to the right, or one more underneath.
-            Rect::new(old.x, old.y, old.width + size.0 + layout::BETWEEN, tall),
-            Rect::new(old.x, old.y, wide, old.height + size.1 + layout::BETWEEN),
+            Rect::new(old.x, old.y, old.width + size.0 + spots::BETWEEN, tall),
+            Rect::new(old.x, old.y, wide, old.height + size.1 + spots::BETWEEN),
             Rect::new(
                 old.x,
                 old.y,
-                old.width + size.0 + layout::BETWEEN,
-                old.height + size.1 + layout::BETWEEN,
+                old.width + size.0 + spots::BETWEEN,
+                old.height + size.1 + spots::BETWEEN,
             ),
         ];
         for bigger in roomier {
-            if let Some(spot) = layout::inside(size, bigger, &held)
+            if let Some(spot) = spots::inside(size, bigger, &held)
                 && self.grow(container, bigger)
             {
                 self.into = Some(container.id.clone());
@@ -417,11 +431,11 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             "\"{}\" has no room for \"{what}\", so it went next to it",
             container.name
         ));
-        layout::beside(
+        spots::beside(
             size,
             Side::Below,
             container.rect,
-            layout::GAP_Y,
+            spots::GAP_Y,
             &world(&things, &[]),
         )
     }
@@ -441,7 +455,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         let name = self.name(name.unwrap_or(label));
         let (width, height, titled) = self.size(kind, label, &name);
         // An arrow with words between the two needs room for them.
-        let gap = place.map_or(layout::GAP_X, |place| {
+        let gap = place.map_or(spots::GAP_X, |place| {
             self.later
                 .iter()
                 .filter_map(|want| match &want.wanted {
@@ -452,11 +466,11 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                             .iter()
                             .any(|end| end.eq_ignore_ascii_case(&place.of)) =>
                     {
-                        Some(layout::size(Kind::Text, label).0 + 40.0)
+                        Some(spots::size(Kind::Text, label).0 + 40.0)
                     }
                     _ => None,
                 })
-                .fold(layout::GAP_X, f64::max)
+                .fold(spots::GAP_X, f64::max)
         });
         let spot = self.spot((width, height), place, &name, gap);
         let shape = (self.next)();
@@ -526,7 +540,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         };
         let name = self.name(&called);
         let shape = (self.next)();
-        let mark = mark(shape, Kind::Ring, layout::ring(all), "", colour);
+        let mark = mark(shape, Kind::Ring, spots::ring(all), "", colour);
         self.add(mark, name, held.into_iter().map(|t| t.id).collect());
     }
 
@@ -554,7 +568,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         let name = self.name(name.unwrap_or("sketch"));
         let scale = f64::from(size) / 1_000.0;
         let room = (f64::from(size), f64::from(size));
-        let spot = self.spot(room, place, &name, layout::GAP_X);
+        let spot = self.spot(room, place, &name, spots::GAP_X);
         let path: Vec<Point> = points
             .iter()
             .map(|[x, y]| {
@@ -594,7 +608,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                     let path = route::route(end(a), end(b), &blockers(&things, a, b), false);
                     return Some(along(mark.clone(), &path));
                 }
-                if !item.around.iter().any(|id| ids.contains(&id)) {
+                if mark.kind != Kind::Ring || !item.around.iter().any(|id| ids.contains(&id)) {
                     return None;
                 }
                 let all = item
@@ -602,7 +616,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                     .iter()
                     .filter_map(|id| at(id).map(|t| t.rect))
                     .reduce(Rect::union)?;
-                let ring = layout::ring(all);
+                let ring = spots::ring(all);
                 let mut new = mark.clone();
                 new.x = pixel(ring.x);
                 new.y = pixel(ring.y);
@@ -616,7 +630,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
     /// The thing of the agent's to move or erase, or why it can't be.
     fn own(&mut self, target: &str, verb: &str) -> Option<Thing> {
         let what = format!("{verb} {target}");
-        let Some(thing) = self.scene.find(target) else {
+        let Some(thing) = self.resolve(target) else {
             let why = format!("there is nothing called \"{target}\"; look shows the names");
             self.refuse(&what, &why);
             return None;
@@ -644,7 +658,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             );
             return;
         }
-        let Some(anchor) = self.scene.find(&place.of) else {
+        let Some(anchor) = self.resolve(&place.of) else {
             let why = format!("there is nothing called \"{}\"", place.of);
             self.refuse(&what, &why);
             return;
@@ -698,7 +712,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             way => {
                 // Beside something in a container is in it too, if there is room there.
                 let spot =
-                    layout::beside(size, way, anchor.rect, layout::GAP_X, &world(&things, &but));
+                    spots::beside(size, way, anchor.rect, spots::GAP_X, &world(&things, &but));
                 self.into = holder(&things, &anchor)
                     .filter(|h| h.id != thing.id && h.rect.contains(spot))
                     .map(|h| h.id.clone());
@@ -707,12 +721,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         };
         self.notes.extend(left_behind(&things, &thing));
         let (dx, dy) = (pixel(spot.x - thing.rect.x), pixel(spot.y - thing.rect.y));
-        let slid = |mark: &Mark| {
-            let mut new = mark.clone();
-            new.x = new.x.saturating_add(dx);
-            new.y = new.y.saturating_add(dy);
-            new
-        };
+        let slid = |mark: &Mark| mark.shifted(dx, dy);
         let new = slid(&old);
         let mut moved = vec![new.clone()];
         moved.extend(
@@ -726,8 +735,9 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         also.splice(0..0, moved.into_iter().skip(1));
         let id = (self.next)();
         self.made.push(id.clone());
-        self.scene.change(id, self.sentence, new, also);
+        self.scene.change(id, self.sentence, new.clone(), also);
         self.scene.put_inside(&thing.id, self.into.as_deref());
+        self.book.moved_to(&thing.id, &new);
     }
 
     fn wipe(&mut self, target: &str) {
@@ -742,8 +752,13 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 continue;
             }
             let tied = mark.from.as_ref() == Some(&thing.id) || mark.to.as_ref() == Some(&thing.id);
-            // A ring round nothing else goes too.
-            let ringed = !item.around.is_empty() && item.around.iter().all(|id| *id == thing.id);
+            // A ring round nothing else goes too, and so does a message to or from it.
+            let ringed = !item.around.is_empty()
+                && if mark.kind.joins() {
+                    item.around.contains(&thing.id)
+                } else {
+                    item.around.iter().all(|id| *id == thing.id)
+                };
             if tied || ringed {
                 targets.push(mark.shape.clone());
                 with.push(format!("\"{}\"", item.name));
@@ -790,8 +805,18 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 colour,
                 place,
             } => self.path(points, *size, name.as_deref(), *colour, place.as_ref()),
-            Wanted::Move { target, place } => self.shift(target, place),
+            Wanted::Move {
+                target,
+                place: Some(place),
+                ..
+            } => self.shift(target, place),
+            Wanted::Move {
+                target,
+                place: None,
+                diagram,
+            } => self.settle(target, diagram.as_deref()),
             Wanted::Erase { target } => self.wipe(target),
+            Wanted::Show { target, diagram } => self.show(target, diagram.as_deref()),
         }
     }
 }
@@ -802,7 +827,9 @@ fn naming(wanted: &Wanted) -> Option<String> {
         Wanted::Thing { label, .. } => Some(label.clone()),
         Wanted::Link { label, to, .. } => Some(if label.is_empty() { to } else { label }.clone()),
         Wanted::Ring { around, .. } => around.first().cloned(),
-        Wanted::Move { target, .. } | Wanted::Erase { target } => Some(target.clone()),
+        Wanted::Move { target, .. } | Wanted::Erase { target } | Wanted::Show { target, .. } => {
+            Some(target.clone())
+        }
         Wanted::Path { name, .. } => name.clone(),
     }
 }
@@ -811,7 +838,10 @@ fn naming(wanted: &Wanted) -> Option<String> {
 /// arrow that ran into something drawn after it, a shape that landed on another.
 fn mend(scene: &mut Scene, planned: &[Planned], notes: &mut Vec<String>) {
     let new = |id: &String| {
-        planned.iter().any(|p| p.shape == *id) && matches!(scene.act(id), Some(Act::Draw(_)))
+        planned.iter().any(|p| p.shape == *id)
+            && matches!(scene.act(id), Some(Act::Draw(_)))
+            // A diagram's parts are where its plan has them.
+            && scene.item(id).is_some_and(|item| item.diagram.is_none())
     };
     let faults = check(&scene.things(), None, &[]);
     let mut moves = Vec::new();
@@ -836,11 +866,11 @@ fn mend(scene: &mut Scene, planned: &[Planned], notes: &mut Vec<String>) {
             continue;
         }
         let at = Rect::of(&mark);
-        let spot = layout::beside(
+        let spot = spots::beside(
             (at.width, at.height),
             Side::Below,
             under.rect,
-            layout::GAP_X,
+            spots::GAP_X,
             &world(&things, std::slice::from_ref(&top)),
         );
         mark.x = pixel(spot.x);
@@ -875,6 +905,7 @@ fn mend(scene: &mut Scene, planned: &[Planned], notes: &mut Vec<String>) {
 /// what could not be done as asked.
 pub(crate) fn place(
     scene: &mut Scene,
+    book: &mut Book,
     sentence: u64,
     text: &str,
     wants: &[Want],
@@ -887,9 +918,12 @@ pub(crate) fn place(
         .collect();
     let mut planned = Vec::new();
     let mut notes = Vec::new();
+    let mut drawn = 0;
     for (at, want) in wants.iter().enumerate() {
         let mut plan = Plan {
             scene,
+            book,
+            drawn,
             sentence,
             notes: Vec::new(),
             made: Vec::new(),
@@ -898,6 +932,12 @@ pub(crate) fn place(
             into: None,
         };
         plan.want(&want.wanted);
+        // A part of a plan counts what it shows; anything else is one thing. The tool already
+        // holds a sentence to three wants.
+        if !matches!(want.wanted, Wanted::Show { .. }) {
+            plan.drawn = plan.drawn.saturating_add(1);
+        }
+        drawn = plan.drawn;
         notes.append(&mut plan.notes);
         let made = plan.made;
         // Without a word of the agent's choosing, the one that names it.
@@ -943,14 +983,21 @@ fn takes(act: &Act) -> u64 {
         let letters = u64::try_from(label.chars().count()).unwrap_or(0);
         letters.saturating_mul(35).min(500)
     };
+    // What is drawn along with a thing takes the pen a little longer.
+    let along = |mark: &Mark| {
+        u64::try_from(mark.with.len())
+            .unwrap_or(0)
+            .saturating_mul(80)
+            .min(320)
+    };
     match act {
-        Act::Draw(mark) => match mark.kind {
+        Act::Draw(mark) => along(mark).saturating_add(match mark.kind {
             Kind::Box | Kind::Circle | Kind::Diamond => typing(&mark.label).saturating_add(450),
             Kind::Text => typing(&mark.label).saturating_add(150),
             Kind::Arrow | Kind::Line => typing(&mark.label).saturating_add(350),
             Kind::Ring => 550,
             Kind::Path => 800,
-        },
+        }),
         // Slow enough to follow with the eye.
         Act::Move { .. } => 900,
         Act::Erase { .. } => 350,
@@ -994,6 +1041,8 @@ pub(crate) fn strokes(scene: &Scene, planned: &[Planned], words: &[Word]) -> Vec
 
 #[cfg(test)]
 mod eval_checking;
+#[cfg(test)]
+mod eval_diagrams;
 #[cfg(test)]
 mod eval_drawing;
 #[cfg(test)]
