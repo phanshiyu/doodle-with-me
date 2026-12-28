@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      checks: read
+      checks: read # to see that ci-ok passed
       contents: read
     steps:
       - env:
@@ -63,8 +63,7 @@ jobs:
     timeout-minutes: 10
     environment: npm
     permissions:
-      # To prove to npm which workflow this is.
-      id-token: write
+      id-token: write # to prove to npm which workflow this is
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
