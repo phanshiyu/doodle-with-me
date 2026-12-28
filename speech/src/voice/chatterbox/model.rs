@@ -5,10 +5,12 @@ use std::path::Path;
 
 use ort::environment::Environment;
 use ort::memory::Allocator;
-use ort::session::builder::GraphOptimizationLevel;
+use ort::session::builder::{GraphOptimizationLevel, SessionBuilder};
 use ort::session::{RunOptions, Session, SessionInputValue};
 use ort::value::{DynTensor, DynValue, Tensor, TensorElementType};
 
+use super::graph::{self, Spread};
+use super::noise;
 use super::sample::{self, Random};
 use super::speaker::{CONDITION_WIDTH, EMBEDDING, FEATURE_WIDTH, Voice};
 use crate::voice::VoiceError;
@@ -35,9 +37,24 @@ pub(super) struct Writer {
     width: usize,
 }
 
+/// Which noise every decoding gets: of twenty tried, the one with the least spread in pitch that
+/// lost no words. See docs/evals.md.
+pub(super) const NOISE_SEED: u64 = 2;
+/// The noise inputs are cut down to what each decoding needs, so they only have to be big enough:
+/// rows for the widest of them, and this many frames a token and samples a frame.
+const NOISE_ROWS: [usize; 4] = [80, 80, 9, 9];
+const NOISE_A_TOKEN: [usize; 4] = [2, 2, 0, 960];
+const NOISE_SLACK: usize = 960;
+
 /// The part that turns speech tokens into sound.
 pub(super) struct Decoder {
     model: Session,
+    /// The model's random nodes, which are inputs as we load it.
+    noise: Vec<(String, Spread)>,
+    pub(super) seed: u64,
+    /// Fresh noise for every decoding, as the model draws it untouched: to measure against.
+    #[cfg(test)]
+    pub(super) drifting: bool,
 }
 
 fn run(_: ort::Error) -> VoiceError {
@@ -48,18 +65,21 @@ fn load(error: impl std::fmt::Display) -> VoiceError {
     VoiceError::Load(error.to_string())
 }
 
+fn builder(runtime: &Environment, threads: usize, spin: bool) -> ort::Result<SessionBuilder> {
+    Ok(Session::builder(runtime)?
+        .with_optimization_level(GraphOptimizationLevel::Level3)?
+        .with_intra_threads(threads)?
+        .with_intra_op_spinning(spin)?
+        .with_inter_threads(1)?)
+}
+
 fn session(
     runtime: &Environment,
     model: &Path,
     threads: usize,
     spin: bool,
 ) -> ort::Result<Session> {
-    Session::builder(runtime)?
-        .with_optimization_level(GraphOptimizationLevel::Level3)?
-        .with_intra_threads(threads)?
-        .with_intra_op_spinning(spin)?
-        .with_inter_threads(1)?
-        .commit_from_file(model)
+    builder(runtime, threads, spin)?.commit_from_file(model)
 }
 
 impl Writer {
@@ -208,8 +228,28 @@ impl Writer {
 
 impl Decoder {
     pub(super) fn load(runtime: &Environment, model: &Path) -> Result<Self, VoiceError> {
+        let broken = || load("the decoder does not match this adapter");
+        let rewritten = graph::rewrite(&std::fs::read(model).map_err(load)?).ok_or_else(broken)?;
+        if rewritten.inputs.len() != NOISE_ROWS.len() {
+            return Err(broken());
+        }
+        // Its weights are in a file beside it, which a model loaded from memory must be told.
+        let folder = model.parent().and_then(Path::to_str).ok_or_else(broken)?;
+        let session = builder(runtime, THREADS, false)
+            .and_then(|builder| {
+                Ok(builder.with_config_entry(
+                    "session.model_external_initializers_file_folder_path",
+                    folder,
+                )?)
+            })
+            .and_then(|mut builder| builder.commit_from_memory(&rewritten.model))
+            .map_err(load)?;
         Ok(Self {
-            model: session(runtime, model, THREADS, false).map_err(load)?,
+            model: session,
+            noise: rewritten.inputs,
+            seed: NOISE_SEED,
+            #[cfg(test)]
+            drifting: false,
         })
     }
 
@@ -220,25 +260,34 @@ impl Decoder {
         tokens: &[i64],
         options: &RunOptions,
     ) -> Result<Vec<f32>, VoiceError> {
+        #[cfg(test)]
+        if self.drifting {
+            self.seed = self.seed.wrapping_add(1);
+        }
         let mut all = voice.prompt.clone();
         all.extend_from_slice(tokens);
         all.extend([SILENCE; SILENCE_TOKENS]);
         let frames = voice.features.len() / FEATURE_WIDTH;
-        let tokens = Tensor::from_array(([1, all.len()], all)).map_err(run)?;
+        let length = all.len();
+        let tokens = Tensor::from_array(([1, length], all)).map_err(run)?;
         let speaker = Tensor::from_array(([1, EMBEDDING], voice.embedding.clone())).map_err(run)?;
         let features = Tensor::from_array(([1, frames, FEATURE_WIDTH], voice.features.clone()))
             .map_err(run)?;
-        let outputs = self
-            .model
-            .run_with_options(
-                ort::inputs![
-                    "speech_tokens" => tokens,
-                    "speaker_embeddings" => speaker,
-                    "speaker_features" => features
-                ],
-                options,
-            )
-            .map_err(run)?;
+        let mut inputs: Vec<(&str, SessionInputValue<'_>)> = vec![
+            ("speech_tokens", tokens.into()),
+            ("speaker_embeddings", speaker.into()),
+            ("speaker_features", features.into()),
+        ];
+        let sizes = NOISE_ROWS.into_iter().zip(NOISE_A_TOKEN);
+        for ((input, (name, spread)), (rows, a_token)) in self.noise.iter().enumerate().zip(sizes) {
+            let long = length.saturating_mul(a_token).saturating_add(NOISE_SLACK);
+            // The phase of each harmonic is one number, however long the sound.
+            let long = if a_token == 0 { 1 } else { long };
+            let drawn = noise::draw(self.seed, input, *spread, rows, long);
+            let tensor = Tensor::from_array(([1, rows, long], drawn)).map_err(run)?;
+            inputs.push((name.as_str(), tensor.into()));
+        }
+        let outputs = self.model.run_with_options(inputs, options).map_err(run)?;
         let (_, sound) = outputs
             .get("waveform")
             .ok_or(VoiceError::Run)?

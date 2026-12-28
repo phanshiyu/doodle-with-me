@@ -49,20 +49,36 @@ The conditioning needs the first 6 seconds of the voice's clip. With 4 seconds t
 
 40 sentences of one to four words and 20 longer ones, each said with three seeds. The voice's usual pitch is 203 Hz, the middle of the longer ones. A sentence strays when the middle pitch of its voiced parts is more than 3 semitones from that.
 
-| | Before the guard | With it |
-|---|---|---|
-| Short ones that stray (of 120) | 27 (22%) | 20 (17%) |
-| of those, deeper | 3, none by more than 4 | 0 |
-| More than 7 semitones higher | 8 | 0 |
-| Time until a short sentence's sound is ready (mean) | 1.48 s | 1.62 s |
-| Long ones that stray (of 60) | 1 | 1 |
+| | No guard, fresh noise | Guard, fresh noise | Guard, fixed noise |
+|---|---|---|---|
+| Short ones that stray (of 120) | 27 | 20 | 27 |
+| of those, deeper | 3 | 0 | 0 |
+| More than 7 semitones higher | 8 | 0 | 0 |
+| Time until a short sentence's sound is ready (mean) | 1.48 s | 1.62 s | 1.58 s |
+| Long ones that stray (of 60) | 1 | 1 | 1 |
 
 - **Short ones stray upwards.** A short sentence in this voice almost never comes out deeper.
-- **The guard** says a short sentence again, up to three tries, when it is more than 3 semitones deeper or more than 7 higher, and keeps the closest. It did so for 10 of the 120. Each new try costs more than a second, so trying again for everything past 3 semitones would add about 0.4 s on average. The limit set for it was 0.15 s; this adds 0.14 s.
-- **The decoder adds noise of its own.** The same tokens decoded six times ran from 228 to 295 Hz. So a sentence does not sound the same twice, and how it comes out is partly luck.
+- **The guard** says a short sentence again, up to three tries, when it is more than 3 semitones deeper or more than 7 higher, and keeps the closest. Each new try costs more than a second, so trying again for everything past 3 semitones would add about 0.4 s on average. The limit set for it was 0.15 s.
+- **Fixed noise doesn't replace the guard.** Which sentences stray comes mostly from the speech tokens: over twenty noise seeds, 9 of the 40 short sentences strayed with most of them and 24 with none.
 - **Brightness** (the middle of the spectrum, against the long ones' 1.4 kHz): nineteen in twenty long sentences are within 0.76 to 1.18 of it, short ones within 0.80 to 1.54. The guard does not look at it.
 
-To measure again: `DOODLE_CHATTERBOX=<the model's folder> DOODLE_PITCH=<a file> heavy cargo test --release -p doodle-speech -- --ignored the_pitch_of_many_sentences`.
+### The decoder's noise
+
+The decoder drew its own random numbers, so the same tokens came out differently every time: six decodings of one short sentence ran from 228 to 295 Hz. The model is now rewritten as it is loaded, and takes those numbers from us. The file on disk is not changed. The same tokens give the same sound, sample for sample. A seed on the model's random nodes would not have done it: their state moves on from one run to the next.
+
+The seed was picked from twenty, on the same 40 short and 20 long sentences. It has the least spread in pitch (2.4 semitones, against 2.5 to 3.0) and Parakeet heard 9 words of 305 wrong, where the twenty seeds ran from 8 to 14.
+
+A longer decoding still does not begin exactly as the shorter one did, because the decoder looks at the whole sentence at once. Over 30 long sentences, streamed:
+
+| Pitch moves by more than 2 semitones | Fresh noise | Fixed noise |
+|---|---|---|
+| Across a join, 400 ms either side | 54% of 37 | 59% of 41 |
+| Across a place inside one decoding | 55% of 162 | 53% of 163 |
+| The 400 ms before a join, in the two decodings that meet there | 11% of 55 (middle 0.85) | 11% of 56 (middle 0.52) |
+
+So the joins move no more than speech does on its own, with or without fixed noise. Brightness tells the same story. Fixed noise brings the two decodings at a join closer in the usual case.
+
+To measure again: `DOODLE_CHATTERBOX=<the model's folder> DOODLE_PITCH=<where to write> heavy cargo test --release -p doodle-speech -- --ignored <name>`, where the name is `the_pitch_of_many_sentences` (writes a file), `the_joins_of_long_sentences` or `the_noise_seeds` (both write into a folder).
 
 ## Which speech model
 

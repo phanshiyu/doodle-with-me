@@ -8,6 +8,8 @@ use std::time::Instant;
 use ort::session::RunOptions;
 
 use super::{Chatterbox, Files, RATE, Stop, pitch};
+use crate::sound::from_float;
+use crate::voice::Speech;
 use std::sync::Arc;
 
 /// Forty of four words or fewer, the kind said on calls.
@@ -184,5 +186,204 @@ fn the_pitch_of_many_sentences() {
             rows.push_str(&row);
             assert!(std::fs::write(into, &rows).is_ok());
         }
+    }
+}
+
+/// Ten more long ones, for the joins.
+const MORE: [&str; 10] = [
+    "First the request arrives, then it waits its turn in the queue.",
+    "I can draw both ways next to each other so you can compare them.",
+    "The trouble starts when two people change the same thing at once.",
+    "Think of it as a notebook that every machine is allowed to read.",
+    "When the list grows past a few thousand, this gets slow quickly.",
+    "That arrow should point the other way, because the worker asks first.",
+    "We could copy the data every night and keep a week of copies.",
+    "Most of the time nobody notices, until the busiest day of the year.",
+    "Before we go on, is there a part you want me to explain again?",
+    "Nothing is lost here, it only arrives a little later than usual.",
+];
+
+/// Four hundred milliseconds.
+const BESIDE: usize = 9_600;
+
+/// How far the pitch and the brightness move across this place: semitones, and a share.
+fn moved(sound: &[i16], at: usize) -> Option<(f32, f32)> {
+    let heard = crate::sound::to_float(sound);
+    let before = heard.get(at.checked_sub(BESIDE)?..at)?;
+    let after = heard.get(at..at.checked_add(BESIDE)?)?;
+    let pitched = pitch::semitones(pitch::median(before)?, pitch::median(after)?);
+    let bright = (brightness(after)? / brightness(before)?).ln().abs();
+    Some((pitched, bright))
+}
+
+/// A 16-bit mono WAV file.
+fn wav(samples: &[i16]) -> Vec<u8> {
+    let data = u32::try_from(samples.len().saturating_mul(2)).unwrap_or(0);
+    let mut file = b"RIFF".to_vec();
+    file.extend(data.saturating_add(36).to_le_bytes());
+    file.extend(b"WAVEfmt ");
+    file.extend(16_u32.to_le_bytes());
+    file.extend(1_u16.to_le_bytes());
+    file.extend(1_u16.to_le_bytes());
+    file.extend(RATE.to_le_bytes());
+    file.extend(RATE.saturating_mul(2).to_le_bytes());
+    file.extend(2_u16.to_le_bytes());
+    file.extend(16_u16.to_le_bytes());
+    file.extend(b"data");
+    file.extend(data.to_le_bytes());
+    file.extend(samples.iter().flat_map(|s| s.to_le_bytes()));
+    file
+}
+
+/// The model in `DOODLE_CHATTERBOX`, and options nothing stops.
+fn loaded() -> Option<(Chatterbox, Stop)> {
+    let folder = Path::new(option_env!("DOODLE_CHATTERBOX")?);
+    let runtime = ort::init().build().ok()?;
+    let speaker = Chatterbox::load(
+        &runtime,
+        &Files {
+            language: &folder.join("language_model_q4f16.onnx"),
+            embed: &folder.join("embed_tokens_q4f16.onnx"),
+            decoder: &folder.join("conditional_decoder_q4f16.onnx"),
+            tokenizer: &folder.join("tokenizer.json"),
+        },
+    );
+    assert!(speaker.is_ok(), "{:?}", speaker.as_ref().err());
+    let options = || RunOptions::new().map(Arc::new).ok();
+    let stop = Stop {
+        writer: options()?,
+        decoder: options()?,
+    };
+    Some((speaker.ok()?, stop))
+}
+
+/// Long sentences streamed, with fresh noise for every decoding and then with the same: how far the
+/// voice moves across each join, across places inside one decoding, and between two decodings of the
+/// stretch before a join. `DOODLE_PITCH` is a folder
+/// here, which also gets the sounds.
+#[test]
+#[ignore = "needs the model files; a measurement"]
+fn the_joins_of_long_sentences() {
+    let Some(into) = option_env!("DOODLE_PITCH").map(Path::new) else {
+        return;
+    };
+    let Some((mut speaker, stop)) = loaded() else {
+        return;
+    };
+    let mut rows = String::from("noise\twhere\tsentence\tat\tsemitones\tbright\n");
+    for (noise, drifting) in [("fresh", true), ("fixed", false)] {
+        speaker.decoder.drifting = drifting;
+        for (number, text) in LONG.iter().chain(&MORE).enumerate() {
+            if !drifting {
+                speaker.decoder.seed = super::model::NOISE_SEED;
+            }
+            let sentence = speaker.sentence(text);
+            let mut sound: Vec<i16> = Vec::new();
+            let mut joins = Vec::new();
+            let said = speaker.flowing(&sentence, text, &stop, &|| false, &mut |part| {
+                if let Speech::Sound(part) = part {
+                    if !sound.is_empty() && !part.is_empty() {
+                        joins.push(sound.len());
+                    }
+                    sound.extend(part);
+                }
+            });
+            assert!(said.is_ok(), "{text}");
+            let file = into.join(format!("{noise}-{number}.wav"));
+            assert!(std::fs::write(file, wav(&sound)).is_ok());
+            for &at in &joins {
+                if let Some((pitched, bright)) = moved(&sound, at) {
+                    let row = format!("{noise}\tjoin\t{number}\t{at}\t{pitched:.2}\t{bright:.3}\n");
+                    rows.push_str(&row);
+                }
+            }
+            // The same tokens in one piece, at places spread over it where there is no join.
+            let tokens = speaker.whole(&sentence, &stop, &|| false);
+            assert!(tokens.is_ok(), "{text}");
+            let Ok((tokens, whole)) = tokens else { return };
+            // The stretch before a join as two decodings have it: the one that was played, and the
+            // longer one that takes over from it.
+            let mut upto = 30;
+            while upto < tokens.len() {
+                let longer = upto.saturating_add(25).min(tokens.len());
+                let mut decoded = |count| {
+                    let part = tokens.get(..count).unwrap_or_default();
+                    speaker.decoder.sound(&speaker.voice, part, &stop.decoder)
+                };
+                let (Ok(short), Ok(long)) = (decoded(upto), decoded(longer)) else {
+                    return;
+                };
+                let join = short.len().saturating_sub(4_800);
+                let beside =
+                    |sound: &[f32]| pitch::median(sound.get(join.checked_sub(BESIDE)?..join)?);
+                if let (Some(one), Some(other)) = (beside(&short), beside(&long)) {
+                    let pitched = pitch::semitones(one, other);
+                    let row = format!("{noise}\tagain\t{number}\t{join}\t{pitched:.2}\t0\n");
+                    rows.push_str(&row);
+                }
+                upto = longer;
+            }
+            let whole = from_float(&whole);
+            let room = whole.len().saturating_sub(BESIDE.saturating_mul(2));
+            for place in 1..=6_usize {
+                let at = BESIDE.saturating_add(room.saturating_mul(place) / 7);
+                if let Some((pitched, bright)) = moved(&whole, at) {
+                    let row =
+                        format!("{noise}\tinside\t{number}\t{at}\t{pitched:.2}\t{bright:.3}\n");
+                    rows.push_str(&row);
+                }
+            }
+            assert!(std::fs::write(into.join("joins.tsv"), &rows).is_ok());
+        }
+    }
+}
+
+/// Noise seeds to choose from.
+const NOISES: u64 = 20;
+
+/// The same tokens of the forty short and twenty long sentences, decoded with each noise seed.
+/// `DOODLE_PITCH` is a folder here, which also gets the sounds.
+#[test]
+#[ignore = "needs the model files; a measurement"]
+fn the_noise_seeds() {
+    let Some(into) = option_env!("DOODLE_PITCH").map(Path::new) else {
+        return;
+    };
+    let Some((mut speaker, stop)) = loaded() else {
+        return;
+    };
+    let mut written = Vec::new();
+    for text in SHORT.iter().chain(&LONG) {
+        let sentence = speaker.sentence(text);
+        let mut tokens = Vec::new();
+        let said = speaker.writer.write(
+            &speaker.voice,
+            &sentence.ids,
+            sentence.seed,
+            sentence.limit,
+            &stop.writer,
+            &mut |token| {
+                tokens.push(token);
+                true
+            },
+        );
+        assert!(said.is_ok(), "{text}");
+        written.push((sentence.words, *text, tokens));
+    }
+    let mut rows = String::from("noise\tsentence\twords\thertz\tbright\ttext\n");
+    for noise in 0..NOISES {
+        speaker.decoder.seed = noise;
+        for (number, (words, text, tokens)) in written.iter().enumerate() {
+            let sound = speaker.decoder.sound(&speaker.voice, tokens, &stop.decoder);
+            assert!(sound.is_ok(), "{text}");
+            let Ok(sound) = sound else { return };
+            let hertz = pitch::median(&sound).unwrap_or(0.0);
+            let bright = brightness(&sound).unwrap_or(0.0);
+            let row = format!("{noise}\t{number}\t{words}\t{hertz:.1}\t{bright:.0}\t{text}\n");
+            rows.push_str(&row);
+            let file = into.join(format!("{noise}-{number}.wav"));
+            assert!(std::fs::write(file, wav(&from_float(&sound))).is_ok());
+        }
+        assert!(std::fs::write(into.join("seeds.tsv"), &rows).is_ok());
     }
 }
