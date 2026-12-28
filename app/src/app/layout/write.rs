@@ -61,7 +61,7 @@ const fn coloured(colour: Colour) -> &'static str {
 
 /// Words that can stand in quotes.
 fn quoted(words: &str) -> String {
-    format!("\"{}\"", words.replace('"', "'").replace('\n', " "))
+    format!("\"{}\"", words.replace('"', "'").replace('\n', "<br/>"))
 }
 
 fn flow_area(out: &mut Out<'_>, graph: &Graph, area: Option<usize>, deep: usize) {

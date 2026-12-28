@@ -3,7 +3,7 @@
 use crate::domain::page::{Colour, Head};
 
 use super::super::doc::{Area, Direction, Edge, Graph, Node, NodeShape};
-use super::{Line, MOST_LINKS, MOST_PARTS, Skipped, colour, label, word};
+use super::{Line, MOST_LINKS, MOST_PARTS, Skipped, colour, detailed, label, word};
 
 pub(super) fn direction(word: &str) -> Option<Direction> {
     match word {
@@ -33,6 +33,34 @@ fn shaped(word: &str) -> Option<NodeShape> {
         "decision" | "diam" | "diamond" => NodeShape::Decision,
         "text" => NodeShape::Text,
         _ => return None,
+    })
+}
+
+/// The shape a thing's name plainly says it has, for one written as a box. Only its first line
+/// counts, and a word such as queue only at its end: a "Queue worker" is a service.
+fn guessed(label: &str) -> Option<NodeShape> {
+    let first = label.lines().next().unwrap_or_default().to_lowercase();
+    let words: Vec<&str> = first
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let by_end = match *words.last()? {
+        "database" | "db" => Some(NodeShape::Database),
+        "queue" => Some(NodeShape::Queue),
+        "cache" => Some(NodeShape::Cache),
+        "storage" | "bucket" => Some(NodeShape::Storage),
+        "cdn" => Some(NodeShape::Cloud),
+        "phone" => Some(NodeShape::Phone),
+        "browser" => Some(NodeShape::Browser),
+        "user" | "person" | "viewer" | "creator" => Some(NodeShape::Person),
+        _ => None,
+    };
+    by_end.or_else(|| match (*words.first()?, words.len()) {
+        ("postgres" | "mysql" | "cassandra" | "dynamodb", 1 | 2) => Some(NodeShape::Database),
+        ("kafka" | "sqs" | "rabbitmq", 1) => Some(NodeShape::Queue),
+        ("redis" | "memcached", 1 | 2) => Some(NodeShape::Cache),
+        ("s3", 1 | 2) => Some(NodeShape::Storage),
+        _ => None,
     })
 }
 
@@ -96,7 +124,7 @@ fn properties(inside: &str, named: &mut Named) -> Result<(), &'static str> {
             "shape" => {
                 named.shape = Some(shaped(value.trim()).ok_or("there is no shape of that name")?);
             }
-            "label" => named.label = Some(label(value)),
+            "label" => named.label = Some(detailed(value)),
             _ => return Err("only shape and label are known"),
         }
         rest = next;
@@ -142,8 +170,9 @@ fn node(text: &str) -> Result<(Named, &str), &'static str> {
             ),
             None => after.split_once(close).ok_or("a bracket is not closed")?,
         };
-        named.label = Some(label(words.trim_end_matches('\\')));
-        named.shape = Some(*shape);
+        named.label = Some(detailed(words.trim_end_matches('\\')));
+        // A plain box says nothing of what it is, so its words may.
+        named.shape = (*shape != NodeShape::Service).then_some(*shape);
         rest = next;
     }
     if let Some(after) = rest.strip_prefix(":::") {
@@ -427,5 +456,11 @@ pub(super) fn read(
             },
         }
     }
-    reading.graph
+    let mut graph = reading.graph;
+    for node in &mut graph.nodes {
+        if node.shape == NodeShape::Service {
+            node.shape = guessed(&node.label).unwrap_or(node.shape);
+        }
+    }
+    graph
 }

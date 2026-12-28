@@ -33,6 +33,8 @@ enum Kind {
     Cough,
     Nod,
     Words,
+    /// Words speech is not sure of.
+    Doubt,
 }
 
 struct Person {
@@ -122,23 +124,18 @@ impl World {
             }
             Output::Stop { .. } => {
                 self.duck_open = false;
-                // A stop needs real words or a long silence about them, never a nod.
-                let patient = self
-                    .turns
-                    .stretch
-                    .as_ref()
-                    .is_some_and(|s| s.words == Words::None);
+                // A stop needs real words, never a nod or sound alone.
                 assert!(
-                    lost || self.may_stop || patient,
-                    "seed {seed}: a nod stopped the agent"
+                    lost || self.may_stop,
+                    "seed {seed}: something other than words stopped the agent"
                 );
                 self.to_page.push_back(output.clone());
             }
             Output::Queued { sentence, .. } => {
                 assert!(!self.turns.is_dead(*sentence), "seed {seed}");
-                let real = self.turns.stretch.as_ref().map(|s| s.words);
+                let real = self.turns.stretch.as_ref().map(|s| s.reading.words);
                 assert!(
-                    self.turns.stretch.is_none()
+                    !self.turns.talking_now()
                         || (self.turns.floor == Floor::Ducked && real != Some(Words::Real)),
                     "seed {seed}: queued over the person"
                 );
@@ -168,9 +165,10 @@ impl World {
         let Some(person) = &self.person else {
             if dice.one_in(25) {
                 self.tokens = self.tokens.saturating_add(1);
-                let kind = match dice.roll(5) {
+                let kind = match dice.roll(7) {
                     0 => Kind::Cough,
                     1 => Kind::Nod,
+                    2 => Kind::Doubt,
                     _ => Kind::Words,
                 };
                 let from = self.clock.mic_ms;
@@ -188,14 +186,16 @@ impl World {
         let text = match kind {
             Kind::Cough => String::new(),
             Kind::Nod => "yeah".to_owned(),
-            Kind::Words => format!("w{token}"),
+            Kind::Words | Kind::Doubt => format!("w{token}"),
         };
+        let sure = kind != Kind::Doubt;
         if dice.one_in(40) && self.turns.taken_ms > 0 {
             // A reading that reaches back over words already taken.
             self.speech.push_back(Input::Heard {
                 from_ms: 0,
                 until_ms: self.clock.mic_ms,
                 text: "w0".to_owned(),
+                sure: true,
                 settled: false,
             });
         }
@@ -206,6 +206,7 @@ impl World {
                 from_ms: from,
                 until_ms: at_ms,
                 text,
+                sure,
                 settled: true,
             });
             if kind == Kind::Words {
@@ -217,6 +218,7 @@ impl World {
                 from_ms: from,
                 until_ms: self.clock.mic_ms,
                 text,
+                sure,
                 settled: false,
             });
         }
@@ -367,12 +369,16 @@ impl World {
             // Speech dies: what it hadn't delivered is gone.
             self.speech.clear();
             self.person = None;
-            let kept = self.turns.stretch.as_ref().map(|s| tokens_in(&s.text));
+            let kept = self
+                .turns
+                .stretch
+                .as_ref()
+                .map(|s| tokens_in(&s.reading.text));
             let closing: Vec<u64> = self
                 .turns
                 .closing
                 .iter()
-                .flat_map(|c| tokens_in(&c.text))
+                .flat_map(|c| tokens_in(&c.reading.text))
                 .collect();
             let known: BTreeSet<u64> = kept
                 .into_iter()
@@ -385,7 +391,7 @@ impl World {
                         .iter()
                         .flat_map(|s| tokens_in(&s.text)),
                 )
-                .chain(self.turns.waiting.iter().flat_map(|t| tokens_in(t)))
+                .chain(self.turns.waiting.iter().flat_map(|t| tokens_in(&t.text)))
                 .collect();
             self.owed_nods = self.told_nods;
             let told = &self.told;
@@ -407,11 +413,13 @@ impl World {
             } else {
                 String::new()
             };
+            // Unsure words are owed nothing, and may or may not arrive.
             self.speech.push_back(Input::Quiet { at_ms });
             self.speech.push_back(Input::Heard {
                 from_ms: person.from,
                 until_ms: at_ms,
                 text,
+                sure: person.kind != Kind::Doubt,
                 settled: true,
             });
         }

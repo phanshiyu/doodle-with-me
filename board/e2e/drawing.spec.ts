@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { tone, type FakeApp } from "../dev/fake-app.mjs";
 import type { Mark, Stroke, WireElement } from "../src/protocol/messages";
 import { parseToApp } from "../src/protocol/parse";
-import { joinCall, open, received, SHOTS, waitFor } from "./support";
+import { inked, joinCall, open, received, SHOTS, waitFor } from "./support";
 
 type Body = (page: Page, app: FakeApp) => Promise<void>;
 
@@ -434,10 +434,16 @@ test("two fingers move the board and one draws", async ({ browser, browserName }
     expect(view(app).y).toBeLessThan(before.y - 60);
     expect(theirs(app)).toEqual([]);
 
-    await page.getByTitle(/Draw/).first().tap();
+    // Right after a finger has moved the board, Chrome can swallow a tap: it never becomes a click.
+    // A person taps again, and so does this.
+    await expect(async () => {
+      await page.getByTitle(/Draw/).first().tap();
+      await expect(page.getByRole("radio", { name: "Draw" })).toBeChecked({ timeout: 1000 });
+    }).toPass();
     await touch("start", [[100, 300]]);
     for (let x = 100; x <= 260; x += 20) await touch("move", [[x, 320]]);
     await touch("end", []);
+    await expect.poll(() => inked(page, 180, 320), { message: "the stroke is on the board" }).toBeGreaterThan(0);
     await expect.poll(() => received(app, "shapes").flatMap((m) => m.changed.map((e) => e.type))).toEqual(["freedraw"]);
     await page.screenshot({ path: join(SHOTS, "phone-touch.png") });
     expect(problems).toEqual([]);

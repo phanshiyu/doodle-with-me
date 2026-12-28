@@ -105,6 +105,8 @@ pub(crate) struct Stock {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Told {
     pub(crate) said: Option<String>,
+    /// `said` is only a few words speech wasn't sure of.
+    pub(crate) unsure: bool,
     /// The part of the agent's last sentences that was really played.
     pub(crate) heard_of_you: String,
 }

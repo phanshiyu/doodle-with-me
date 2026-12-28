@@ -45,6 +45,8 @@ pub(crate) enum SpeechEvent {
         from_ms: u64,
         until_ms: u64,
         text: String,
+        /// Speech was confident of the words.
+        sure: bool,
         settled: bool,
     },
     Voice {

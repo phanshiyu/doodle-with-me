@@ -48,6 +48,16 @@
       "automerge": false
     },
     {
+      "description": "Stays on the line axum's WebSocket uses, or the program would carry two of them",
+      "matchPackageNames": ["getrandom"],
+      "allowedVersions": "<0.4"
+    },
+    {
+      "description": "An override for Excalidraw, which is written for version 3",
+      "matchPackageNames": ["nanoid"],
+      "allowedVersions": "<4"
+    },
+    {
       "description": "Our own stand-in, not a package",
       "matchPackageNames": ["@excalidraw/mermaid-to-excalidraw"],
       "enabled": false

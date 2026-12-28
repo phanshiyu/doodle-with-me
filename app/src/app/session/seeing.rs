@@ -125,6 +125,10 @@ impl Seeing {
         Some(self.cut_looks.remove(at).1)
     }
 
+    pub(super) fn all_waiting_for_words(&mut self) -> Vec<(u64, oneshot::Sender<Looked>)> {
+        std::mem::take(&mut self.cut_looks)
+    }
+
     pub(super) fn end(&mut self) {
         for look in self.looks.drain(..) {
             look.reply.send(Looked::Ended).ok();

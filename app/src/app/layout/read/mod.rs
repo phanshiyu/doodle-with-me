@@ -74,6 +74,25 @@ pub(super) fn label(raw: &str) -> String {
         .replace('"', "'")
 }
 
+/// A node's words: `<br/>` starts a second line, for the detail of a thing inside it.
+pub(super) fn detailed(raw: &str) -> String {
+    let split = raw
+        .replace("<br/>", "\n")
+        .replace("<br>", "\n")
+        .replace("\\n", "\n");
+    let raw = split.trim();
+    let raw = raw
+        .strip_prefix('"')
+        .and_then(|r| r.strip_suffix('"'))
+        .unwrap_or(raw);
+    raw.lines()
+        .map(label)
+        .filter(|line| !line.is_empty())
+        .take(3)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub(super) fn colour(word: &str) -> Option<Colour> {
     match word.trim() {
         "blue" => Some(Colour::Blue),

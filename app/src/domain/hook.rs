@@ -33,6 +33,8 @@ pub(crate) enum FromHook {
 pub(crate) struct Answer {
     /// What the person said, or nothing.
     pub(crate) said: Option<String>,
+    /// `said` is only a few words speech wasn't sure of.
+    pub(crate) unsure: bool,
     /// The part of the agent's last sentences that was played.
     pub(crate) heard_of_you: String,
     /// What the person did on the board, and a note about it.

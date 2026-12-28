@@ -267,7 +267,8 @@ fn node_piece(graph: &Graph, node: &Node, rect: Rect, names: &mut Names) -> Piec
         NodeShape::Start => "start".to_owned(),
         NodeShape::End => "end".to_owned(),
         _ if node.label.is_empty() => node.id.clone(),
-        _ => node.label.clone(),
+        // What it is called is its first line; the rest is detail.
+        _ => node.label.lines().next().unwrap_or_default().to_owned(),
     };
     let colour = node.colour.unwrap_or_else(|| node.shape.colour());
     let mut mark = piece::boxed(kind_of(node.shape), rect, &words, colour);

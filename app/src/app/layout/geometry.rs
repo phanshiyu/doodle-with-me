@@ -23,13 +23,18 @@ pub(super) fn wide(text: &str, font: u16) -> f64 {
 /// The words on lines of about `most` letters, broken at spaces.
 pub(super) fn wrap(text: &str, most: usize) -> String {
     let mut lines: Vec<String> = Vec::new();
-    for word in text.split_whitespace() {
-        match lines.last_mut() {
-            Some(line) if letters(line).saturating_add(letters(word)) < most => {
-                line.push(' ');
-                line.push_str(word);
+    for written in text.lines() {
+        // A line that was written stays a line of its own.
+        let start = lines.len();
+        for word in written.split_whitespace() {
+            let room = lines.len() > start;
+            match lines.last_mut() {
+                Some(line) if room && letters(line).saturating_add(letters(word)) < most => {
+                    line.push(' ');
+                    line.push_str(word);
+                }
+                _ => lines.push(word.to_owned()),
             }
-            _ => lines.push(word.to_owned()),
         }
     }
     lines.join("\n")

@@ -420,3 +420,23 @@ fn a_diagram_keeps_off_the_persons_things() {
         }
     }
 }
+
+#[test]
+fn a_box_looks_like_what_its_name_says_and_keeps_its_detail_inside() {
+    use crate::domain::page::Form;
+    let (book, stock) = planned(
+        "flowchart LR\n  A[\"Photo storage<br/>S3\"] --> B[Feed cache]\n  C[Upload queue] --> D[Queue worker]\n  E[Postgres] --> F[CDN]",
+    );
+    assert!(stock.problems.is_empty(), "{:?}", stock.problems);
+    let form = |name: &str| piece(&book, name).map(|p| p.mark.form);
+    assert_eq!(form("Photo storage"), Some(Some(Form::Storage)));
+    assert_eq!(form("Feed cache"), Some(Some(Form::Cache)));
+    assert_eq!(form("Upload queue"), Some(Some(Form::Queue)));
+    assert_eq!(form("Queue worker"), Some(None));
+    assert_eq!(form("Postgres"), Some(Some(Form::Database)));
+    assert_eq!(form("CDN"), Some(Some(Form::Cloud)));
+    let label = piece(&book, "Photo storage").map(|p| p.mark.label.clone());
+    assert_eq!(label.as_deref(), Some("Photo storage\nS3"));
+    let text = book.diagrams.first().map(|d| d.text(&Scene::default()));
+    assert!(text.is_some_and(|t| t.contains("Photo storage<br/>S3")));
+}

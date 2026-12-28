@@ -26,6 +26,7 @@ const TESTS: &[Test] = &[
     ),
     ("two_agents_each_hear_their_own", scenes::two_agents),
     ("the_link_is_handed_over", scenes::the_link_is_handed_over),
+    ("a_stop_without_words", looking::a_stop_without_words),
     ("a_signal_leaves_nothing_behind", scenes::a_signal),
     ("what_is_not_built_or_given_is_said", scenes::refusals),
 ];

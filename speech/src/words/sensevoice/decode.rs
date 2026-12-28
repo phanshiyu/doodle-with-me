@@ -11,10 +11,11 @@ const BLANK: usize = 0;
 const WORD_START: char = '\u{2581}';
 /// Text of up to this many word tokens is short, and only short text is ever dropped.
 const SHORT_WORDS: u16 = 3;
-/// The least confidence short text needs.
-const KEEP: f32 = 0.5;
+/// The least confidence short text needs. At 0.5 one short answer in eight never arrived
+/// (`scripts/eval hearing`, practice half); what 0.3 lets through besides is marked as unsure.
+const KEEP: f32 = 0.3;
 /// From here on the words are reported as sure.
-const SURE: f32 = 0.7;
+const SURE: f32 = 0.6;
 
 /// The token strings, indexed by id.
 #[derive(Debug)]

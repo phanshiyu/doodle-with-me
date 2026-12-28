@@ -82,6 +82,8 @@ Before it draws a diagram, your agent hands the app the whole thing with `plan`,
 | `grid` (ours) | `columns: A \| B`, then a row a line, `heading: one \| two` |
 | `screen phone` or `screen browser` (ours) | a line each: `bar`, `heading`, `text`, `image`, `field`, `button`, `buttons a \| b`, `list a \| b`, `stories a \| b`, `tabs a \| b` |
 
+In a flowchart, `<br/>` in a label starts a second line for the detail of a thing, which is still called by its first line. A plain box whose name says what it is, such as `Feed cache`, `Upload queue`, `Postgres` or `CDN`, gets that shape and colour without being told.
+
 Every one takes `title` and `%%` comments. A line the app can't read is skipped and told with its number, and the rest still works. Styles (`classDef`, `style`, `click`) are not used.
 
 A plan holds at most 20,000 characters, 600 lines, 120 parts and 240 connections, and labels are cut at 60 characters. A call holds 12 diagrams.

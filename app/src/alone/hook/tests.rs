@@ -51,6 +51,7 @@ fn only_our_own_tools_are_let_past() {
 fn the_words_are_quoted() {
     let answer = Answer {
         said: None,
+        unsure: false,
         heard_of_you: String::new(),
         on_board: vec!["erased your \"API\"".to_owned()],
         note: None,

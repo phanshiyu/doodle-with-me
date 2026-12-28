@@ -16,6 +16,8 @@ pub(crate) const PHRASES: &[&str] = &[
     "Only for you.",
     "Only for them.",
 ];
+/// First heard as a word that stops the agent, and then as nothing at all.
+pub(crate) const FADES: usize = 98;
 /// Hearing this number, the process dies.
 pub(crate) const CRASH: usize = 99;
 /// The first sample of a frame of phrase 0.
@@ -46,7 +48,12 @@ fn heard(n: usize, from_ms: u64, until_ms: u64, settled: bool) -> ToApp {
     ToApp::Heard {
         from_ms,
         until_ms,
-        text: PHRASES.get(n).copied().unwrap_or("").to_owned(),
+        text: match n {
+            FADES if settled => "",
+            FADES => "Stop",
+            _ => PHRASES.get(n).copied().unwrap_or(""),
+        }
+        .to_owned(),
         sure: true,
         settled,
     }
