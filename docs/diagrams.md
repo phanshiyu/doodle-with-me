@@ -70,6 +70,7 @@ The whole board has a grid. Columns are letters and rows are numbers, so `C2` is
 - `draw` and `move` take `at`: a cell, where the thing sits in the middle, or a block such as `C2:E4`, which it fills. So `C2:D2` is a wide box and `C2:C4` a tall one. It is not used together with `right_of`, `below` and the rest.
 - Nothing is drawn over what is there. If a cell is taken the nearest free one is used, and the answer says which. If a block is too small for the words the thing is made larger, and the answer says so.
 - `look`, and the notes of `say`, give the cell of every thing, yours too. What you draw is never moved onto the grid. You are only told which cell it is in.
+- What a flowchart, states or tables plan lays out sits on the grid: every part in the middle of a cell of its own, or of a block of them when it is larger, so no two share one. Arrows with many words get an empty cell between their ends.
 - A plan's answer gives each part's cell, and `plan` takes `at` for its top left corner. In a flowchart, states or tables a part can be fixed with `A@{ at: "C2" }`, and the rest is laid out round it. A part moved or resized by cell stays so when the same diagram is planned again.
 - An arrow takes `via`, up to four cells its line goes through.
 

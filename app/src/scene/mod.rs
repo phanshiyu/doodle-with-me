@@ -20,9 +20,7 @@ mod news;
 mod parts;
 mod things;
 
-#[cfg(test)]
-pub(crate) use cells::Cell;
-pub(crate) use cells::{Cells, SPARE, cells_of};
+pub(crate) use cells::{CELL, Cell, Cells, SPARE, cells_of};
 pub(crate) use check::{check, crossings};
 pub(crate) use geometry::{Point, Rect, cross, length, path_of, pixel};
 pub(crate) use look::Snapshot;

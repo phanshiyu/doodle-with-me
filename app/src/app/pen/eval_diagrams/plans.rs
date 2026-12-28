@@ -446,7 +446,7 @@ pub(super) const CASES: &[Case] = &[
             ("Feed service", "Read replicas"),
             ("Load balancer", "Rate limiter"),
         ],
-        faults: 2,
+        faults: 0,
         silence_ms: 6_000,
     },
     Case {
