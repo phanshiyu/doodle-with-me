@@ -1040,3 +1040,17 @@ fn a_sentence_that_ended_before_the_stop_reached_the_page_is_not_said_twice() {
     out.extend(sim.pass(1_000));
     assert_eq!(again(&out), []);
 }
+
+#[test]
+fn a_silent_drawing_that_words_throw_away_is_not_named_as_unheard() {
+    let mut sim = Sim::default();
+    sim.say(1, "one two three");
+    sim.say(2, "");
+    sim.remark("No, the other one.");
+    let out = sim.give(Input::Say {
+        call: 3,
+        text: "and".to_owned(),
+    });
+    let told = cut_in(&out).map(|told| told.not_said);
+    assert_eq!(told, Some(vec!["one two three".to_owned()]));
+}

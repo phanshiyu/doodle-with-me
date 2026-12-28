@@ -18,6 +18,7 @@ fn thing(scene: &mut Scene, ids: &mut u32, label: &str, place: Option<(Side, &st
             label: label.to_owned(),
             name: None,
             colour: Colour::Plain,
+            count: None,
             place: place.map(|(side, of)| Place {
                 side,
                 of: of.to_owned(),
@@ -45,6 +46,7 @@ fn link(from: &str, to: &str) -> Want {
             label: String::new(),
             name: None,
             colour: Colour::Plain,
+            via: Vec::new(),
         },
         on_word: None,
     }

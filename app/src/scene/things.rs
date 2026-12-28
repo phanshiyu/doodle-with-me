@@ -96,6 +96,10 @@ pub(crate) struct Thing {
     pub(crate) label: Option<Label>,
     /// The diagram it is part of.
     pub(crate) diagram: Option<String>,
+    /// How many it stands for.
+    pub(crate) count: Option<String>,
+    /// The lines under its title.
+    pub(crate) rows: Vec<String>,
 }
 
 /// What an arrow or line joins: what it is tied to, or what it was said to go between.
@@ -240,6 +244,8 @@ impl Scene {
             inside: Vec::new(),
             label: None,
             diagram: None,
+            count: None,
+            rows: Vec::new(),
         })
     }
 
@@ -274,6 +280,8 @@ impl Scene {
                         planned(&mark.label, mark.kind.into(), at, mark.titled, mark.font)
                     }),
                     diagram: item.diagram.clone(),
+                    count: mark.count.clone(),
+                    rows: mark.rows.clone(),
                 }
             });
         let words = words_of(&self.elements);

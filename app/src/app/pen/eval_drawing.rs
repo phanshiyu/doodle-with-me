@@ -227,6 +227,7 @@ fn want(ask: Ask) -> Want {
             label: label.to_owned(),
             name: None,
             colour: Colour::Plain,
+            count: None,
             place: place.map(|(side, of)| Place {
                 side,
                 of: of.to_owned(),
@@ -239,6 +240,7 @@ fn want(ask: Ask) -> Want {
             label: label.to_owned(),
             name: None,
             colour: Colour::Plain,
+            via: Vec::new(),
         },
         Move(target, side, of) => Wanted::Move {
             target: target.to_owned(),

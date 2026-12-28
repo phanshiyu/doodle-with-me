@@ -114,8 +114,8 @@ fn a_good_drawing_has_no_problems() {
     assert_eq!(problems(&scene), Vec::<String>::new());
     let (things, _, _) = scene.look(None);
     assert_eq!(
-        things.iter().map(|t| (t.kind, t.at)).collect::<Vec<_>>(),
-        [("box", "left"), ("box", "right"), ("arrow", "middle")]
+        things.iter().map(|t| t.kind).collect::<Vec<_>>(),
+        ["box", "box", "arrow"]
     );
     assert_eq!(
         things.get(2).and_then(|t| t.connects.clone()),
@@ -645,7 +645,7 @@ fn what_is_being_wiped_is_still_the_persons_to_take_or_delete() {
 }
 
 #[test]
-fn a_stop_says_what_it_took_back_and_look_does_not_ask_for_it_again() {
+fn a_stop_says_what_it_took_back_and_look_lists_it_until_it_is_drawn() {
     let (mut scene, ..) = tidy();
     add(
         &mut scene,
@@ -653,7 +653,10 @@ fn a_stop_says_what_it_took_back_and_look_does_not_ask_for_it_again() {
         2,
     );
     scene.drop_unfinished(|sentence| sentence == 2);
-    assert_eq!(problems(&scene), Vec::<String>::new());
+    assert_eq!(
+        problems(&scene),
+        ["\"Store\" is not there: the person cut in before it was drawn"]
+    );
     let held = scene.taken_back();
     assert_eq!(held, ["\"Store\""]);
     assert_eq!(scene.taken_back(), Vec::<String>::new(), "told once");

@@ -1,4 +1,4 @@
-import { Excalidraw } from "@excalidraw/excalidraw";
+import { Excalidraw, MainMenu } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { useEffect, useRef, useState } from "react";
@@ -7,6 +7,7 @@ import type { Player } from "../player/player";
 import type { Store } from "../store/store";
 import { Board } from "./board";
 import "./canvas.css";
+import "./theme.css";
 import { agentCursor, type Cursor } from "./cursor";
 import { View } from "./view";
 
@@ -26,6 +27,9 @@ interface Props {
   /** Called once the board can take what the app sends. */
   onReady: () => void;
 }
+
+/** The colour of the empty board. In the dark theme Excalidraw turns it round. */
+const PAPER = "#fffdf7";
 
 export function Canvas({ link, player, store, onReady }: Props) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI>();
@@ -108,7 +112,7 @@ export function Canvas({ link, player, store, onReady }: Props) {
       <Excalidraw
         excalidrawAPI={setApi}
         aiEnabled={false}
-        initialData={{ appState: { theme } }}
+        initialData={{ appState: { theme, viewBackgroundColor: PAPER } }}
         onChange={(_elements, appState) => {
           store.set({ theme: appState.theme });
           if (!appState.isLoading) setLoaded(true);
@@ -116,7 +120,21 @@ export function Canvas({ link, player, store, onReady }: Props) {
           cursor.current?.show();
           view.current?.report();
         }}
-      />
+      >
+        <MainMenu>
+          <MainMenu.DefaultItems.SaveAsImage />
+          <MainMenu.DefaultItems.Export />
+          <MainMenu.DefaultItems.LoadScene />
+          <MainMenu.DefaultItems.Help />
+          <MainMenu.DefaultItems.ClearCanvas />
+          <MainMenu.Separator />
+          <MainMenu.DefaultItems.ToggleTheme />
+          <MainMenu.DefaultItems.ChangeCanvasBackground />
+          <MainMenu.Separator />
+          <MainMenu.ItemLink href="https://github.com/phanshiyu/doodle-with-me">doodle-with-me</MainMenu.ItemLink>
+          <MainMenu.ItemLink href="https://github.com/excalidraw/excalidraw">The board is Excalidraw</MainMenu.ItemLink>
+        </MainMenu>
+      </Excalidraw>
       <div className="agent-cursor" ref={pointer} hidden aria-hidden="true">
         <svg viewBox="0 0 15 21" width="15" height="21">
           <path d="M1 1v16l4.2-3.6 3 6.6 3-1.4-3-6.4 5.6-.4z" />

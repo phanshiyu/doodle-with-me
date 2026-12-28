@@ -2,7 +2,9 @@
 
 use crate::domain::page::{Colour, Head};
 
-use super::doc::{Body, Device, Direction, Doc, Event, Graph, NodeShape, NoteSide, Sequence};
+use super::doc::{
+    Body, Device, Direction, Doc, Event, Graph, List, NodeShape, NoteSide, Sequence, Timeline,
+};
 use super::nodes::{area_key, node_key};
 
 /// What has become of one part since it was planned.
@@ -73,6 +75,18 @@ fn flow_area(out: &mut Out<'_>, graph: &Graph, area: Option<usize>, deep: usize)
         let _ = n;
         out.line(deep, &node_key(&node.id), |words| {
             let label = words.unwrap_or_else(|| node.label.clone());
+            if node.count.is_some() || node.at.is_some() {
+                let count = node.count.as_ref().map(|c| format!(", count: {c}"));
+                let at = node.at.as_ref().map(|at| format!(", at: \"{at}\""));
+                return format!(
+                    "{}@{{ shape: {}, label: {}{}{} }}{colour}",
+                    node.id,
+                    node.shape.word(),
+                    quoted(&label),
+                    count.unwrap_or_default(),
+                    at.unwrap_or_default()
+                );
+            }
             match node.shape {
                 NodeShape::Service if label == node.id => format!("{}{colour}", node.id),
                 NodeShape::Service => format!("{}[{}]{colour}", node.id, quoted(&label)),
@@ -326,6 +340,40 @@ fn sequence(out: &mut Out<'_>, sequence: &Sequence) {
     }
 }
 
+fn lists(out: &mut Out<'_>, lists: &[List]) {
+    for list in lists {
+        out.line(1, &format!("list:{}", list.heading), |words| {
+            format!("list {}", words.unwrap_or_else(|| list.heading.clone()))
+        });
+        for line in &list.lines {
+            match line.strip_prefix('~') {
+                Some(struck) => out.plain(2, &format!("- ~~{struck}~~")),
+                None => out.plain(2, &format!("- {line}")),
+            }
+        }
+    }
+}
+
+fn timeline(out: &mut Out<'_>, t: &Timeline) {
+    let mut section = None;
+    for period in &t.periods {
+        if period.section != section {
+            section = period.section;
+            if let Some(name) = section.and_then(|s| t.sections.get(s)) {
+                out.plain(1, &format!("section {name}"));
+            }
+        }
+        out.line(1, &format!("period:{}", period.label), |words| {
+            let mut line = words.unwrap_or_else(|| period.label.clone());
+            for event in &period.events {
+                line.push_str(" : ");
+                line.push_str(event);
+            }
+            line
+        });
+    }
+}
+
 /// The diagram as text that reads back as the same diagram.
 pub(crate) fn write(doc: &Doc, now: &dyn Fn(&str) -> Now) -> String {
     let mut out = Out {
@@ -339,6 +387,7 @@ pub(crate) fn write(doc: &Doc, now: &dyn Fn(&str) -> Now) -> String {
         Body::Sequence(_) => "sequenceDiagram".to_owned(),
         Body::Timeline(_) => "timeline".to_owned(),
         Body::Grid(_) => "grid".to_owned(),
+        Body::Lists(_) => "lists".to_owned(),
         Body::Quadrants(_) => "quadrantChart".to_owned(),
         Body::Screen(s) => match s.device {
             Device::Phone => "screen phone".to_owned(),
@@ -359,25 +408,7 @@ pub(crate) fn write(doc: &Doc, now: &dyn Fn(&str) -> Now) -> String {
         }
         Body::Tables(graph) => tables(&mut out, graph),
         Body::Sequence(s) => sequence(&mut out, s),
-        Body::Timeline(t) => {
-            let mut section = None;
-            for period in &t.periods {
-                if period.section != section {
-                    section = period.section;
-                    if let Some(name) = section.and_then(|s| t.sections.get(s)) {
-                        out.plain(1, &format!("section {name}"));
-                    }
-                }
-                out.line(1, &format!("period:{}", period.label), |words| {
-                    let mut line = words.unwrap_or_else(|| period.label.clone());
-                    for event in &period.events {
-                        line.push_str(" : ");
-                        line.push_str(event);
-                    }
-                    line
-                });
-            }
-        }
+        Body::Timeline(t) => timeline(&mut out, t),
         Body::Grid(g) => {
             if !g.columns.is_empty() {
                 out.plain(1, &format!("columns: {}", g.columns.join(" | ")));
@@ -413,6 +444,7 @@ pub(crate) fn write(doc: &Doc, now: &dyn Fn(&str) -> Now) -> String {
                 });
             }
         }
+        Body::Lists(all) => lists(&mut out, all),
         Body::Screen(s) => {
             for element in &s.elements {
                 out.plain(

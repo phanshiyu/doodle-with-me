@@ -38,6 +38,47 @@ Your agent explains while it draws, like a person at a whiteboard. The board nev
 - Changes go the same way: one move, one removal, one new thing at a time, said aloud. When something has to shift to make room, only its neighbours move, slowly enough to follow.
 - If a change would turn most of the board around, the agent asks first, or starts a new drawing beside the old one.
 
+## Many of one thing
+
+Copies of the same thing, such as three API servers, are one stack with a count on it: "×3", or "×N" when the number isn't said. It is one thing, with one name, and arrows go to it as one. Changing the count changes only the number. In a plan that is `A@{ shape: procs, label: "API server" }`, or `count: 3` on any shape, and `draw` takes `count` too.
+
+They are drawn apart, inside an area, only to show how work or data is split between them: a load balancer with API 1, 2 and 3, a primary and its replicas, shards A to H, I to P and Q to Z. Then they are the same size, in one even row or column, and the arrows to them don't cross.
+
+## Lists
+
+Requirements, pros and cons and the like are lists: a heading with its lines close under it, left-aligned, in one box that is one thing. Several stand side by side as equal columns. While talking, your agent can add a line, strike one out or reword it, one at a time. In a plan:
+
+```
+lists
+  list Functional
+  - post photos
+  - ~~video~~
+  list Non-functional
+  - 500 million people a day
+```
+
+With `draw` it is `{ kind: "list", label, lines }`, then `add`, `strike` or `reword` with `target` and `text` (`reword` also takes `to`).
+
+## Lines that cross
+
+When a new part would make two arrows cross, the answer to `plan` or `say` says so, so your agent can tidy up before you ask. In a flowchart, an arrow with no words and a box joined to nothing are told too.
+
+## The grid
+
+The whole board has a grid. Columns are letters and rows are numbers, so `C2` is a place. A cell is 280 by 180: an ordinary box with room for an arrow and its words. `A1` is where the first thing of a board goes. Left of `A` come `-A`, `-B` and so on, and above row 1 come `0`, `-1` and so on.
+
+- `draw` and `move` take `at`: a cell, where the thing sits in the middle, or a block such as `C2:E4`, which it fills. So `C2:D2` is a wide box and `C2:C4` a tall one. It is not used together with `right_of`, `below` and the rest.
+- Nothing is drawn over what is there. If a cell is taken the nearest free one is used, and the answer says which. If a block is too small for the words the thing is made larger, and the answer says so.
+- `look`, and the notes of `say`, give the cell of every thing, yours too. What you draw is never moved onto the grid. You are only told which cell it is in.
+- A plan's answer gives each part's cell, and `plan` takes `at` for its top left corner. In a flowchart, states or tables a part can be fixed with `A@{ at: "C2" }`, and the rest is laid out round it. A part moved or resized by cell stays so when the same diagram is planned again.
+- An arrow takes `via`, up to four cells its line goes through.
+
+The page shows no letters or numbers.
+
+## Tidying without a word
+
+You don't want to hear what your agent does to the board. `say` can come with `draw` and no `text`: the pen does it in silence, at its turn and at its usual speed, with no caption and nothing written down. Only what is already there can be changed this way: move, erase, ring, recolour and edits. New things are drawn while they are explained. If you cut in, what wasn't finished is taken back.
+
 ## Changing it
 
 "Split that in two", "swap these", "put a cache in front", "delete everything about payments", "make this async": the agent changes what's there and doesn't start over. An arrow whose end is deleted goes too. Undo for you stays yours.

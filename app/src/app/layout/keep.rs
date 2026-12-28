@@ -306,6 +306,10 @@ pub(super) fn arrange(input: &Input, kept: &Kept) -> Placed {
         .enumerate()
         .map(|(n, part)| {
             kept.parts.get(n).copied().flatten().map(|old| {
+                // One with room enough stays exactly as it is.
+                if old.width >= part.width && old.height >= part.height {
+                    return old;
+                }
                 // Larger words grow a thing about its middle.
                 Rect::new(
                     (old.x + (old.width - part.width) / 2.0).round(),

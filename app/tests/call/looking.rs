@@ -107,16 +107,13 @@ pub(crate) fn the_board_is_seen() -> Option<()> {
             { "kind": "arrow", "from": "API", "to": "Queue" },
         ] }),
     );
-    assert_eq!(mcp.result(drawn), json!({ "queued": true }));
+    assert_eq!(mcp.result(drawn).get("queued"), Some(&json!(true)));
     let say = page.message("say");
     let looked = mcp.tool("look", &json!({}));
     draw(&page, &say);
     let seen = mcp.result(looked);
     assert_eq!(seen.get("clean"), Some(&json!(true)), "{seen}");
-    assert_eq!(
-        seen.pointer("/things/0"),
-        Some(&json!("\"API\": box, left"))
-    );
+    assert_eq!(seen.pointer("/things/0"), Some(&json!("\"API\" A1: box")));
     assert_eq!(
         seen.pointer("/things/2"),
         Some(&json!("\"API to Queue\": arrow \"API\" > \"Queue\""))
@@ -237,7 +234,7 @@ fn seen_without_words(mcp: &mut Mcp, page: &mut Page) {
         "say",
         &json!({ "text": "And a store goes here now.", "draw": [{ "kind": "box", "label": "Store" }] }),
     );
-    assert_eq!(mcp.result(drawn), json!({ "queued": true }));
+    assert_eq!(mcp.result(drawn).get("queued"), Some(&json!(true)));
     page.message("say");
     let looked = mcp.tool("look", &json!({}));
     page.say(STOP_THAT, 600);
@@ -250,11 +247,17 @@ fn seen_without_words(mcp: &mut Mcp, page: &mut Page) {
     let cut = mcp.result(looked);
     assert_eq!(cut.get("cut_in"), Some(&json!(true)), "{cut}");
     assert_eq!(cut.get("said"), Some(&json!("Stop that.")), "{cut}");
-    // The box it had not drawn is gone, said once, and `look` does not ask for it again.
+    // The box it had not drawn is gone and said once. `look` lists it as missing until it is
+    // drawn, so that it is not forgotten.
     assert_eq!(cut.get("not_drawn"), Some(&json!(["\"Store\""])), "{cut}");
     let looked = mcp.tool("look", &json!({}));
     let seen = mcp.result(looked);
-    assert!(!seen.to_string().contains("Store"), "{seen}");
+    let rules: Vec<&str> = seen
+        .pointer("/problems/0/rule")
+        .and_then(Value::as_str)
+        .into_iter()
+        .collect();
+    assert_eq!(rules, ["missing"], "{seen}");
 }
 
 /// The agent's memory is compacted: the hook tells the app, and the next thing handed over
@@ -278,7 +281,7 @@ fn after_forgetting(mcp: &mut Mcp, scratch: &Scratch, page: &Page) {
         .get("board_now")
         .map(Value::to_string)
         .unwrap_or_default();
-    assert!(board.contains(r#"\"API\": box"#), "{heard}");
+    assert!(board.contains(r#"\"API\" A1: box"#), "{heard}");
     let listen = mcp.tool("listen", &json!({}));
     page.say(QUEUE, 600);
     let heard = mcp.result(listen);
@@ -292,7 +295,7 @@ fn drawing(mcp: &mut Mcp, page: &mut Page, label: &str) {
         &json!({ "text": "And this one goes right about here now.",
                  "draw": [{ "kind": "box", "label": label }] }),
     );
-    assert_eq!(mcp.result(said), json!({ "queued": true }));
+    assert_eq!(mcp.result(said).get("queued"), Some(&json!(true)));
     let sentence = number(&page.message("say"), "sentence");
     page.send(
         &json!({ "type": "progress", "sentence": sentence, "played_ms": 100, "finished": [] }),
@@ -401,4 +404,60 @@ fn scribble(page: &mut Page) {
     }] }));
     let id = page.message("look").get("id").cloned().unwrap_or_default();
     page.send(&json!({ "type": "picture", "id": id, "pngs": [OTHER] }));
+}
+
+/// A drawing with no words goes to the page at its turn, between the sentences round it, with no
+/// sound and no caption. A stop takes back what it had not finished, and nothing new is drawn
+/// without words.
+pub(crate) fn tidying_without_words() -> Option<()> {
+    let scratch = Scratch::new("silent");
+    let mut mcp = Mcp::start(scratch.app(&app(), "a"))?;
+    mcp.hello();
+    let (mut page, _, _) = call(&mut mcp, &scratch, 0)?;
+
+    let refused = mcp.tool(
+        "say",
+        &json!({ "draw": [{ "kind": "box", "label": "New" }] }),
+    );
+    assert!(
+        mcp.response(refused)
+            .to_string()
+            .contains("without text only"),
+        "a new thing needs words"
+    );
+
+    drawing(&mut mcp, &mut page, "Queue");
+    let silent = mcp.tool(
+        "say",
+        &json!({ "draw": [{ "kind": "erase", "target": "Queue" }] }),
+    );
+    assert_eq!(mcp.result(silent).get("queued"), Some(&json!(true)));
+    let after = mcp.tool("say", &json!({ "text": "So that is that." }));
+    assert_eq!(mcp.result(after).get("queued"), Some(&json!(true)));
+
+    let second = page.message("say");
+    assert_eq!(second.get("length_ms"), Some(&json!(0)), "{second}");
+    assert_eq!(second.get("words"), Some(&json!([])), "{second}");
+    assert_eq!(second.pointer("/strokes/0/act"), Some(&json!("erase")));
+    let third = page.message("say");
+    assert!(number(&third, "sentence") > number(&second, "sentence"));
+    assert_ne!(third.get("length_ms"), Some(&json!(0)), "{third}");
+
+    // The person cuts in before any of it was drawn: the erasing is taken back.
+    stop(&mut page, NOT_THERE);
+    let listen = mcp.tool("listen", &json!({}));
+    let heard = mcp.result(listen);
+    assert!(
+        heard
+            .get("not_drawn")
+            .map(Value::to_string)
+            .is_some_and(|n| n.contains("erasing")),
+        "{heard}"
+    );
+    let written =
+        std::fs::read_to_string(scratch.0.join("project/.doodle-with-me/call-1/words.jsonl"))
+            .unwrap_or_default();
+    assert!(!written.contains(r#""text":"""#), "{written}");
+    mcp.finish();
+    Some(())
 }

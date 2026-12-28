@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::app::session::{Handle, Listened, Looked, Sayed, Started, Took};
 use crate::domain::page::{Colour, Kind};
 use crate::domain::talk::{
-    Looking, News, Picture, Place, Planning, Problem, Side, Stock, Told, Want, Wanted,
+    Edit, Looking, News, Picture, Place, Planning, Problem, Side, Stock, Told, Want, Wanted, many,
 };
 
 /// The longest sentence, in characters.
@@ -22,6 +22,10 @@ const MOST_LABEL: usize = 40;
 const MOST_WRITTEN: usize = 80;
 const MOST_AROUND: usize = 8;
 const MOST_POINTS: usize = 200;
+/// The most cells an arrow is told to go through.
+const MOST_VIA: usize = 4;
+/// The most lines of one list.
+const MOST_LINES: usize = 16;
 /// The longest plan.
 const MOST_PLAN: usize = 20_000;
 /// The most lines one `look` lists.
@@ -41,23 +45,45 @@ such as \"Good question.\" or \"Sure, look.\", as its own sentence, so that they
 
 Call start once. Then call listen, and answer with say. Each call carries one sentence, and an \
 answer is as many as it needs, one call straight after another. Call listen again only when the \
-answer is complete, not after each sentence. When they ask you to design or explain something, \
-carry it through: every part drawn, joined up and explained, without asking whether to go on. \
-They cut in when they want something else. Then ask what to go into next. A small question gets \
+answer is complete, not after each sentence. Never say what you do to the board, such as \"I'm moving\", \"let me erase\" or \"I'll line \
+up\". Say what it means, or leave text out and only draw: tidying up is always without text. \
+When they ask you to design or explain something, \
+take it a part at a time: about four to eight sentences for a part, every piece of it drawn and \
+joined, then one short question. Don't start a new diagram for an example without asking first. \
+Never say something is on the board before it is: after cut_in, that sentence's drawing did not \
+happen. When they doubt a choice that is right in some set-ups, say when each is right, don't \
+just agree. A small question gets \
 a short answer. Keep going until listen returns ended or the person says goodbye.
 
-Don't leave the person waiting in silence. Hand slow work, such as reading many files or running \
-a long command, to a background agent and keep talking. If you must do it yourself, say so first.
+Never leave the person waiting in silence. Before anything that takes a moment, such as reading \
+files, searching, running a command or planning a large diagram, first say in a few words what you \
+are going to do, such as \"Let me check how the login works.\" Hand slow work to a background \
+agent and keep talking.
+
+Never narrate what you do to the board, such as \"I'm moving this\", \"let me erase that\" or \
+\"I'll line these up\". They can see it. When you must tidy up, do it with a sentence about the \
+subject, and tidy as little as you can.
 
 For anything with more than a few parts, such as an architecture, a sequence, tables, states, a \
 timeline, a comparison or a screen, call plan first with the whole diagram, then show its parts \
 one at a time as you talk about them: draw with kind show and the part's name. plan draws \
 nothing and the person doesn't see it. Give each thing its shape, put its detail inside it as a \
 second line, such as A[\"Photo storage<br/>S3\"], never as loose text, and give each arrow a few \
-words saying what flows. Data and its fields are an erDiagram, with the columns. To change a \
+words saying what flows, pointing from who asks to who is asked. Data and its fields are an erDiagram, with the columns. To change a \
 diagram, plan it again under the same name, \
 then show what is new, move what moved and erase what is gone, one thing to a sentence. Keep \
 talking between the calls: don't plan in silence for long.
+
+Requirements, pros and the like are lists: draw kind list with a heading and lines, beside each \
+other with right_of, then add, strike or reword one line as you talk. Never loose texts.
+
+Many copies of the same thing are one stack with a count, in a plan \
+A@{ shape: procs, label: \"API server\", count: 3 }; draw them apart, inside an area, only to \
+show how work or data is split between them, such as shards or a primary and its replicas.
+
+The board has a grid: columns are letters, rows are numbers, and look gives each thing's cell. \
+Neighbouring cells already leave room between things, so put them side by side. Use cells (at, move with at) for a few things and for lining them up, and plan for a whole \
+diagram. A part of a plan can be moved or resized by cell afterwards.
 
 Draw while you talk, and only what you are saying: one or two things in a sentence, three at \
 most. Don't draw ahead of the explanation, and don't explain a drawing once it is finished. \
@@ -66,7 +92,8 @@ can draw boxes, circles, diamonds, text, arrows, lines, rings and freehand paths
 erase your own things, and plan whole diagrams, so never say you can't draw one of these.
 
 Show, don't only tell: when you explain how something works or why it is a problem, draw a small \
-example with real names and numbers as you say it, without being asked.
+example with real names and numbers as you say it, without being asked, in the diagram you are \
+on.
 
 Draw only what helps with what is being talked about: no decorations, and nothing before the \
 person has said what they want.
@@ -145,11 +172,12 @@ pub(super) fn list() -> Value {
                     "text": {
                         "type": "string",
                         "maxLength": MOST_TEXT,
-                        "description": "One sentence, as you would say it out loud.",
+                        "description": "One sentence, as you would say it out loud. Leave it out to \
+                            move, erase, ring, recolour or change what is there without a word.",
                     },
                     "draw": draw_schema(),
                 },
-                "required": ["text"],
+
                 "additionalProperties": false,
             },
         },
@@ -208,8 +236,8 @@ fn plan_tool() -> Value {
             TB (subgraph id [Title] ... end; A[Service] A[(Database)] A{Decision} A((Circle)) \
             A([Start or end]) A[[Queue]] A{{Cache}} A@{ shape: person, label: \"User\" } with \
             shapes person, phone, browser, service, database, queue, cache, storage, cloud; \
-            A -->|words| B, A -.-> B dashed, A <--> B, A:::red), sequenceDiagram, erDiagram, \
-            stateDiagram-v2, timeline (2020 : event : event), quadrantChart, grid (columns: \
+            A@{ shape: database, count: 3, label: \"Posts\" } for a stack, A -->|words| B, A -.-> B dashed, A <--> B, A:::red), sequenceDiagram, erDiagram, \
+            stateDiagram-v2, lists (list Heading, then - words lines), timeline (2020 : event : event), quadrantChart, grid (columns: \
             A | B, then a row a line: heading: one | two), and screen phone or screen browser \
             (a line each: bar, stories a | b, image, heading, text, field, button, buttons a \
             | b, list a | b, tabs a | b).",
@@ -226,6 +254,10 @@ fn plan_tool() -> Value {
                     "type": "string",
                     "maxLength": MOST_WRITTEN,
                     "description": "Written above it; the name, when there is none.",
+                },
+                "at": {
+                    "type": "string",
+                    "description": "The cell of the board's grid for its top left corner.",
                 },
                 "below": {
                     "type": "string",
@@ -255,7 +287,9 @@ fn draw_schema() -> Value {
                 "kind": {
                     "type": "string",
                     "enum": ["box", "circle", "diamond", "text", "arrow", "line", "ring", "path",
-                             "move", "erase", "show"],
+                             "move", "erase", "show", "list",
+                             "add", "strike", "reword",
+                             "recolour"],
                     "description": "box, circle, diamond need label. text needs text. arrow and \
                         line need from and to. ring needs around. path needs points. show needs \
                         target, a part of a plan by its name, such as Feed service, API -> Queue \
@@ -297,6 +331,25 @@ fn draw_schema() -> Value {
                         y downwards. Use it for anything the other kinds can't draw.",
                 },
                 "size": { "type": "integer", "description": "How many pixels wide a path's square is." },
+                "at": name_of("A cell of the board's grid, such as C2, or a block, such as \
+                    C2:E4, which it fills. Not with right_of, below and the rest."),
+                "via": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "maxItems": MOST_VIA,
+                    "description": "For an arrow or line: cells it goes through.",
+                },
+                "lines": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "maxItems": MOST_LINES,
+                    "description": "For list: the lines under its heading, which is label.",
+                },
+                "count": {
+                    "type": ["integer", "string"],
+                    "description": "For a shape that stands for many: a number or N, drawn as a \
+                        stack. With show, changes the count of a thing that is there.",
+                },
                 "on_word": {
                     "type": "string",
                     "description": "A word of text to draw it on, when its label is not in the text.",
@@ -311,6 +364,7 @@ fn draw_schema() -> Value {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Say {
+    #[serde(default)]
     text: String,
     #[serde(default)]
     draw: Vec<Drawing>,
@@ -319,6 +373,7 @@ struct Say {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PlanArguments {
+    at: Option<String>,
     name: String,
     text: String,
     title: Option<String>,
@@ -357,6 +412,11 @@ enum Asks {
     Move,
     Erase,
     Show,
+    List,
+    Add,
+    Strike,
+    Reword,
+    Recolour,
 }
 
 #[derive(Deserialize)]
@@ -381,6 +441,18 @@ struct Drawing {
     points: Option<Vec<[u16; 2]>>,
     size: Option<u16>,
     on_word: Option<String>,
+    count: Option<Count>,
+    lines: Option<Vec<String>>,
+    at: Option<String>,
+    via: Option<Vec<String>>,
+}
+
+/// How many a thing stands for, written as a number or as `N`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Count {
+    Number(u32),
+    Word(String),
 }
 
 /// A name or label, trimmed, if it is there and short enough.
@@ -397,6 +469,97 @@ fn needed(value: Option<String>, what: &'static str) -> Result<String, Misuse> {
     words(value, MOST_WRITTEN)?.ok_or(Misuse::Needs(what))
 }
 
+/// The cells an arrow goes through.
+fn through(given: Option<Vec<String>>) -> Result<Vec<String>, Misuse> {
+    let given = given.unwrap_or_default();
+    if given.len() > MOST_VIA {
+        return Err(Misuse::Needs("via: four cells at most"));
+    }
+    Ok(given)
+}
+
+/// The lines of a new list.
+fn lines(given: Option<Vec<String>>) -> Result<Vec<String>, Misuse> {
+    let given = given.unwrap_or_default();
+    if given.len() > MOST_LINES {
+        return Err(Misuse::Needs("lines: sixteen at most"));
+    }
+    given
+        .into_iter()
+        .map(|line| needed(Some(line), "words on every line"))
+        .collect()
+}
+
+/// The count of a stack, as it is written on it.
+fn counted(count: Option<Count>) -> Result<Option<String>, Misuse> {
+    count
+        .map(|count| match count {
+            Count::Number(n) => many(&n.to_string()),
+            Count::Word(word) => many(&word),
+        })
+        .map(|count| count.ok_or(Misuse::Needs("a count from 2 to 9999, or N")))
+        .transpose()
+}
+
+/// A freehand stroke.
+fn stroke(
+    (points, size): (Option<Vec<[u16; 2]>>, Option<u16>),
+    (name, colour, place): (Option<String>, Colour, Option<Place>),
+) -> Result<Wanted, Misuse> {
+    let points = points.unwrap_or_default();
+    if !(2..=MOST_POINTS).contains(&points.len()) || points.iter().flatten().any(|n| *n > 1_000) {
+        return Err(Misuse::Needs("points: 2 to 200 pairs from 0 to 1000"));
+    }
+    Ok(Wanted::Path {
+        points,
+        size: size.unwrap_or(SIZE).clamp(*SIZES.start(), *SIZES.end()),
+        name,
+        colour,
+        place,
+    })
+}
+
+/// A new list, or a change to one line of one.
+fn listing(
+    kind: Asks,
+    label: Option<String>,
+    (target, text, to): (Option<String>, Option<String>, Option<String>),
+    given: Option<Vec<String>>,
+    (name, colour, place): (Option<String>, Colour, Option<Place>),
+) -> Result<Wanted, Misuse> {
+    if kind == Asks::List {
+        return Ok(Wanted::List {
+            heading: label.ok_or(Misuse::Needs("a label, the heading"))?,
+            lines: lines(given)?,
+            name,
+            colour,
+            place,
+        });
+    }
+    let target = needed(target, "target")?;
+    let text = needed(text, "text, the line")?;
+    let edit = match kind {
+        Asks::Add => Edit::Add(text),
+        Asks::Strike => Edit::Strike(text),
+        _ => Edit::Reword {
+            from: text,
+            to: needed(to, "to, the new words")?,
+        },
+    };
+    Ok(Wanted::Line { target, edit })
+}
+
+fn ring(around: Vec<String>, name: Option<String>, colour: Colour) -> Result<Wanted, Misuse> {
+    if around.is_empty() || around.len() > MOST_AROUND {
+        return Err(Misuse::Needs("around: one to eight names"));
+    }
+    Ok(Wanted::Ring {
+        around,
+        name,
+        colour,
+    })
+}
+
 fn want(drawing: Drawing) -> Result<Want, Misuse> {
     let mut places = [
         (Side::RightOf, drawing.right_of),
@@ -405,6 +568,7 @@ fn want(drawing: Drawing) -> Result<Want, Misuse> {
         (Side::Below, drawing.below),
         (Side::Inside, drawing.inside),
         (Side::Over, drawing.over),
+        (Side::At, drawing.at),
     ]
     .into_iter()
     .filter_map(|(side, of)| of.map(|of| Place { side, of }));
@@ -417,12 +581,14 @@ fn want(drawing: Drawing) -> Result<Want, Misuse> {
     }
     let name = words(drawing.name, MOST_LABEL)?;
     let colour = drawing.colour.unwrap_or(Colour::Plain);
+    let count = counted(drawing.count)?;
     let shape = |kind: Kind, label: String| Wanted::Thing {
         kind,
         label,
         name: name.clone(),
         colour,
         place: place.clone(),
+        count: count.clone(),
     };
     let label = words(drawing.label, MOST_LABEL)?;
     let wanted = match drawing.kind {
@@ -446,44 +612,39 @@ fn want(drawing: Drawing) -> Result<Want, Misuse> {
             label: label.unwrap_or_default(),
             name,
             colour,
+            via: through(drawing.via)?,
         },
-        Asks::Ring => {
-            let around = drawing.around.unwrap_or_default();
-            if around.is_empty() || around.len() > MOST_AROUND {
-                return Err(Misuse::Needs("around: one to eight names"));
-            }
-            Wanted::Ring {
-                around,
-                name,
-                colour,
-            }
-        }
-        Asks::Path => {
-            let points = drawing.points.unwrap_or_default();
-            if !(2..=MOST_POINTS).contains(&points.len())
-                || points.iter().flatten().any(|n| *n > 1_000)
-            {
-                return Err(Misuse::Needs("points: 2 to 200 pairs from 0 to 1000"));
-            }
-            Wanted::Path {
-                points,
-                size: drawing
-                    .size
-                    .unwrap_or(SIZE)
-                    .clamp(*SIZES.start(), *SIZES.end()),
-                name,
-                colour,
-                place,
-            }
-        }
+        Asks::Ring => ring(drawing.around.unwrap_or_default(), name, colour)?,
+        Asks::Path => stroke((drawing.points, drawing.size), (name, colour, place))?,
         Asks::Move => Wanted::Move {
             target: needed(drawing.target.or(name), "target")?,
             place,
             diagram: words(drawing.diagram, MOST_LABEL)?,
         },
-        Asks::Show => Wanted::Show {
-            target: needed(drawing.target.or(name).or(label), "target")?,
-            diagram: words(drawing.diagram, MOST_LABEL)?,
+        Asks::Show => {
+            let target = needed(drawing.target.or(name).or(label), "target")?;
+            match count {
+                Some(count) => Wanted::Count { target, count },
+                None => Wanted::Show {
+                    target,
+                    diagram: words(drawing.diagram, MOST_LABEL)?,
+                },
+            }
+        }
+        Asks::List | Asks::Add | Asks::Strike | Asks::Reword => listing(
+            drawing.kind,
+            label,
+            (
+                drawing.target.or_else(|| name.clone()),
+                drawing.text,
+                drawing.to,
+            ),
+            drawing.lines,
+            (name, colour, place),
+        )?,
+        Asks::Recolour => Wanted::Recolour {
+            target: needed(drawing.target.or(name), "target")?,
+            colour: drawing.colour.ok_or(Misuse::Needs("a colour"))?,
         },
         Asks::Erase => Wanted::Erase {
             target: needed(drawing.target.or(name), "target")?,
@@ -519,8 +680,13 @@ pub(super) enum Misuse {
     NoArguments,
     #[error("{0}")]
     Arguments(serde_json::Error),
-    #[error("text is one sentence of 1 to {MOST_TEXT} characters")]
+    #[error("text is one sentence of up to {MOST_TEXT} characters; leave it out only with draw")]
     Text,
+    #[error(
+        "without text only move, erase, ring, recolour and changes to what is there; say a \
+         sentence to draw new things"
+    )]
+    Silent,
     #[error("a label, name or text is at most {0} characters")]
     Long(usize),
     #[error("this kind needs {0}")]
@@ -546,7 +712,7 @@ pub(super) fn parse(name: &str, arguments: &Value) -> Result<Asked, Misuse> {
         "say" => {
             let say = Say::deserialize(arguments).map_err(Misuse::Arguments)?;
             let text = say.text.trim().to_owned();
-            if text.is_empty() || text.chars().count() > MOST_TEXT {
+            if text.chars().count() > MOST_TEXT || (text.is_empty() && say.draw.is_empty()) {
                 return Err(Misuse::Text);
             }
             let extra = say.draw.len().saturating_sub(MOST_DRAWN);
@@ -555,7 +721,19 @@ pub(super) fn parse(name: &str, arguments: &Value) -> Result<Asked, Misuse> {
                 .into_iter()
                 .take(MOST_DRAWN)
                 .map(want)
-                .collect::<Result<_, _>>()?;
+                .collect::<Result<Vec<Want>, _>>()?;
+            let new = |want: &Want| {
+                matches!(
+                    want.wanted,
+                    Wanted::Thing { .. }
+                        | Wanted::Link { .. }
+                        | Wanted::Path { .. }
+                        | Wanted::List { .. }
+                )
+            };
+            if text.is_empty() && draw.iter().any(new) {
+                return Err(Misuse::Silent);
+            }
             Ok(Asked::Say { text, draw, extra })
         }
         "plan" => {
@@ -571,14 +749,19 @@ pub(super) fn parse(name: &str, arguments: &Value) -> Result<Asked, Misuse> {
                 side: Side::Below,
                 of,
             });
-            if beside.is_some() && under.is_some() {
+            let cell = words(plan.at, MOST_LABEL)?.map(|of| Place { side: Side::At, of });
+            let given = [&beside, &under, &cell]
+                .iter()
+                .filter(|p| p.is_some())
+                .count();
+            if given > 1 {
                 return Err(Misuse::TwoPlaces);
             }
             Ok(Asked::Plan(Planning {
                 name: words(Some(plan.name), MOST_LABEL)?.ok_or(Misuse::Needs("a name"))?,
                 text: plan.text,
                 title: words(plan.title, MOST_WRITTEN)?,
-                place: beside.or(under),
+                place: beside.or(under).or(cell),
             }))
         }
         "look" => {
@@ -729,7 +912,21 @@ fn planned(answer: Took) -> Value {
             value.insert(key.to_owned(), json!(list));
         }
     }
-    value.insert("show_in_this_order".to_owned(), json!(stock.order));
+    // Each name once, with its cell where it has one.
+    let order: Vec<String> = stock
+        .order
+        .iter()
+        .map(|name| {
+            stock
+                .cells
+                .iter()
+                .find(|(part, _)| part == name)
+                .map_or_else(|| name.clone(), |(_, cell)| format!("{name} ({cell})"))
+        })
+        .collect();
+    if !order.is_empty() {
+        value.insert("show_in_this_order".to_owned(), json!(order));
+    }
     text(&Value::Object(value), false)
 }
 
@@ -844,11 +1041,12 @@ mod tests {
             name: "a".to_owned(),
             kind: "box",
             by_them: false,
-            at: "middle",
+            at: "C2".to_owned(),
             board_text: None,
             connects: None,
             around: Vec::new(),
             diagram: None,
+            count: None,
         };
         let look = Look {
             things: vec![thing; MOST_LISTED + 3],
@@ -873,5 +1071,35 @@ mod tests {
             told.contains("the other 2 in your next sentences"),
             "{told}"
         );
+    }
+
+    /// A plan's answer says each name once, so that it stays short.
+    #[test]
+    fn a_plan_answers_shortly() {
+        let names: Vec<String> = (1..=20).map(|n| format!("Service number {n}")).collect();
+        let stock = Stock {
+            name: "Twenty".to_owned(),
+            order: names.clone(),
+            cells: names
+                .iter()
+                .map(|n| (n.clone(), "C12".to_owned()))
+                .collect(),
+            ..Stock::default()
+        };
+        let answer = planned(Took::Planned(stock)).to_string();
+        assert_eq!(answer.matches("Service number 7").count(), 1, "{answer}");
+        assert!(answer.len() < 700, "{} characters: {answer}", answer.len());
+    }
+
+    #[test]
+    fn the_agent_is_told_how_to_pace_itself() {
+        for said in [
+            "after cut_in, that sentence's drawing did not happen",
+            "about four to eight sentences for a part",
+            "without asking first",
+            "say when each is right",
+        ] {
+            assert!(INSTRUCTIONS.replace('\n', " ").contains(said), "{said}");
+        }
     }
 }

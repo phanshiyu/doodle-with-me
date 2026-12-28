@@ -9,7 +9,7 @@
 }
 
 .agent-cursor {
-  --cursor: #4c8a0b;
+  --cursor: #13805a;
   --cursor-ink: #fff;
   --cursor-edge: #fff;
 
@@ -22,8 +22,8 @@
 }
 
 :root[data-theme="dark"] .agent-cursor {
-  --cursor: #a9e34b;
-  --cursor-ink: #14210a;
+  --cursor: #5fdfab;
+  --cursor-ink: #0a2118;
   --cursor-edge: #121212;
 }
 
