@@ -885,17 +885,17 @@ fn an_arrow_is_pointed_out_by_a_line_over_it_not_a_circle() {
     say(
         &mut scene,
         &mut ids,
-        &[thing("User", None), at("Photo storage", "E4")],
+        &[thing("Shopper", None), at("Till", "E4")],
     );
-    say(&mut scene, &mut ids, &[arrow("User", "Photo storage", "")]);
-    say(&mut scene, &mut ids, &[ring(&["User to Photo storage"])]);
-    let over = mark_of(&scene, "ring around User to Photo storage");
-    let under = mark_of(&scene, "User to Photo storage");
+    say(&mut scene, &mut ids, &[arrow("Shopper", "Till", "")]);
+    say(&mut scene, &mut ids, &[ring(&["Shopper to Till"])]);
+    let over = mark_of(&scene, "ring around Shopper to Till");
+    let under = mark_of(&scene, "Shopper to Till");
     assert_eq!(over.points, under.points, "the arrow's own way");
     say(
         &mut scene,
         &mut ids,
-        &[erasing("ring around User to Photo storage")],
+        &[erasing("ring around Shopper to Till")],
     );
     assert_eq!(problems(&scene), []);
 }
@@ -931,7 +931,7 @@ fn things_a_ring_would_crowd_in_get_a_ring_each() {
 fn near_means_near() {
     let mut scene = Scene::default();
     let mut ids = numbered();
-    say(&mut scene, &mut ids, &[at("Main database", "C2")]);
+    say(&mut scene, &mut ids, &[at("Ledger", "C2")]);
     // Everything under it is theirs, a long way down.
     theirs(
         &mut scene,
@@ -940,15 +940,11 @@ fn near_means_near() {
         Rect::new(300.0, 500.0, 900.0, 900.0),
         "red",
     );
-    let note = shaped(
-        Kind::Text,
-        "58,000 a second",
-        Some((Side::Below, "Main database")),
-    );
+    let note = shaped(Kind::Text, "40 an hour", Some((Side::Below, "Ledger")));
     let (_, notes) = say(&mut scene, &mut ids, &[note]);
     let (near, base) = (
-        Rect::of(&mark_of(&scene, "58,000 a second")),
-        Rect::of(&mark_of(&scene, "Main database")),
+        Rect::of(&mark_of(&scene, "40 an hour")),
+        Rect::of(&mark_of(&scene, "Ledger")),
     );
     let apart = (near.centre().0 - base.centre().0).hypot(near.centre().1 - base.centre().1);
     assert!(apart < 450.0, "{apart}");
