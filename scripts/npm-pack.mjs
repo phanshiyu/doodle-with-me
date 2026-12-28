@@ -3,6 +3,7 @@
 // package.json files must say the same.
 import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -33,6 +34,10 @@ try {
   const platform = join(staging, "darwin-arm64");
   mkdirSync(join(platform, "bin"), { recursive: true });
   for (const name of ["doodle-with-me", "doodle-speech"]) {
+    // The compiler writes the paths of the computer it ran on into a program. Those stay private.
+    if (readFileSync(join(programs, name)).includes(`${homedir()}/`)) {
+      throw new Error(`${name} has this computer's home folder in it. Build it with scripts/build-release.`);
+    }
     copyFileSync(join(programs, name), join(platform, "bin", name));
     chmodSync(join(platform, "bin", name), 0o755);
   }
