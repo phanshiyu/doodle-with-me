@@ -237,8 +237,7 @@ export async function spoken(/** @type {string} */ words, rate = 22_050) {
 async function speak(app, sentence, words, strokes) {
   const { samples, rate } = await spoken(words);
   const length_ms = Math.round((samples.length * 1000) / rate);
-  app.send({ type: "caption", who: "agent", text: words });
-  app.send({ type: "say", sentence, rate, words: [], length_ms, strokes });
+  app.send({ type: "say", sentence, text: words, rate, words: [], length_ms, strokes });
   app.voice(sentence, samples);
   app.send({ type: "say_done", sentence });
   return { samples, length_ms };

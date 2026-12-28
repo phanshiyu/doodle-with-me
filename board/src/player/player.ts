@@ -176,6 +176,7 @@ export class Player {
         break;
       case "speaking":
         this.#store.set({ agentTalking: effect.on });
+        if (effect.on && effect.text !== "") this.#store.caption("agent", effect.text);
         break;
       case "draw":
       case "finish":

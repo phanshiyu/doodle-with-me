@@ -301,6 +301,8 @@ pub(crate) enum ToPage {
     },
     Say {
         sentence: u64,
+        /// What is said, shown while it plays. Empty when only the pen moves.
+        text: String,
         rate: u32,
         words: Vec<Word>,
         length_ms: u64,

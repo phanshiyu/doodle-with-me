@@ -166,8 +166,9 @@ export const say = (
   ms: number,
   stroke: Timed & Record<string, unknown>,
   rate = 24_000,
+  text = "One sentence.",
 ): void => {
-  app.send({ type: "say", sentence, rate, words: [], length_ms: ms, strokes: [drawing(stroke)] });
+  app.send({ type: "say", sentence, text, rate, words: [], length_ms: ms, strokes: [drawing(stroke)] });
   app.voice(sentence, tone(ms, rate));
   app.send({ type: "say_done", sentence });
 };

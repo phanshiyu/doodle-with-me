@@ -40,7 +40,7 @@ const say = (app: FakeApp, strokes: Stroke[], slow = false): number => {
   const number = ++sentence;
   const quick = slow ? strokes : strokes.map((s, i) => ({ ...s, start_ms: i * 80, end_ms: (i + 1) * 80 }));
   const ms = Math.max(400, ...quick.map((s) => s.end_ms));
-  app.send({ type: "say", sentence: number, rate: 24_000, words: [], length_ms: ms, strokes: quick });
+  app.send({ type: "say", sentence: number, text: "One sentence.", rate: 24_000, words: [], length_ms: ms, strokes: quick });
   app.voice(number, tone(ms));
   app.send({ type: "say_done", sentence: number });
   return number;
@@ -315,7 +315,7 @@ onCall("the pen moves without a word when there is none", async (page, app) => {
   const moved = { ...database, y: database.y + 160 };
   const number = ++sentence;
   const before = received(app, "played").length;
-  app.send({ type: "say", sentence: number, rate: 24_000, words: [], length_ms: 0, strokes: [{ act: "move", shape: "s901", mark: moved, also: [], start_ms: 0, end_ms: 400 }] });
+  app.send({ type: "say", sentence: number, text: "One sentence.", rate: 24_000, words: [], length_ms: 0, strokes: [{ act: "move", shape: "s901", mark: moved, also: [], start_ms: 0, end_ms: 400 }] });
   app.send({ type: "say_done", sentence: number });
   await waitFor(app, "played", before + 1);
   expect(await loudestOver(page, 200)).toBeLessThan(0.01);

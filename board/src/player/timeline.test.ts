@@ -26,6 +26,7 @@ const say = (
 ): Say => ({
   type: "say",
   sentence,
+  text: `Sentence ${String(sentence)}.`,
   rate,
   words: [],
   length_ms: 1000,
@@ -61,6 +62,14 @@ describe("playing", () => {
     const first = timeline.sound(1, pcm(200), at(0));
     const second = timeline.sound(1, pcm(200), at(10));
     expect([...first, ...second].flatMap((e) => (e.type === "play" ? [e.at] : []))).toEqual([30, 230]);
+  });
+
+  test("the words show when their own sentence starts, not when it arrives", () => {
+    const timeline = new Timeline();
+    const shown = (effects: Effect[]) => effects.flatMap((e) => (e.type === "speaking" && e.on ? [e.text] : []));
+    expect(shown([...speaking(timeline, 1), ...speaking(timeline, 2)])).toEqual(["Sentence 1."]);
+    expect(shown(run(timeline, 25, 900))).toEqual([]);
+    expect(shown(run(timeline, 925, 2000))).toEqual(["Sentence 2."]);
   });
 
   test("each sentence plays at its own rate", () => {

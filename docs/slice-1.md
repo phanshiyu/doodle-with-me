@@ -76,7 +76,7 @@ App to page:
 - `board { shapes }`: what is on the board. Sent on connecting. The person's shapes are Excalidraw elements. The agent's boxes are strokes without the times, until the person changes one; from then on it's an element like any other.
 - `call { state }`: `waiting`, `open` or `ended`.
 - `doing { what }`: `reading`, `searching`, `running` or `thinking`. The page shows it until the next `say`.
-- `say { sentence, rate, words, length_ms, strokes }`: a sentence is about to play. Its sound follows.
+- `say { sentence, text, rate, words, length_ms, strokes }`: a sentence is about to play. Its sound follows. The page shows `text` as the caption while it plays; it is empty when only the pen moves.
 - `say_done { sentence }`: all its sound has been sent.
 
   Sentences line up in the page. It never holds back a later message, such as `resume` or `stop`, because one is still playing.

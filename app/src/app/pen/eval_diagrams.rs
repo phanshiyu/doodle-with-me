@@ -106,6 +106,7 @@ impl Call {
         let last = drawn.iter().map(end_of).max().unwrap_or(0);
         let message = ToPage::Say {
             sentence: self.sentence,
+            text: String::new(),
             rate: 24_000,
             words,
             length_ms: spoken.max(last),

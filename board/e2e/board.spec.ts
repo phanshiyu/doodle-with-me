@@ -35,8 +35,7 @@ test("a call: draw, duck, resume, stop, late sound, and the person's own box", a
     expect(heard.length).toBeLessThan(110);
 
     // A box is drawn while the sentence plays, and the person draws their own at the same time.
-    app.send({ type: "caption", who: "agent", text: "A queue goes <b>between</b> the two." });
-    say(app, 1, 2400, { ...BOX, shape: "s1", x: 300, y: 260, label: "Queue", colour: "yellow", start_ms: 200, end_ms: 2200 });
+    say(app, 1, 2400, { ...BOX, shape: "s1", x: 300, y: 260, label: "Queue", colour: "yellow", start_ms: 200, end_ms: 2200 }, 24_000, "A queue goes <b>between</b> the two.");
     await page.waitForTimeout(1300);
     await page.screenshot({ path: join(SHOTS, "mid-draw-light.png") });
     await expect(page.getByRole("log")).toContainText("<b>between</b>");
@@ -165,7 +164,6 @@ test("dark, mid-draw and after a stop", async ({ browser }) => {
   const { app, problems } = await open(page);
   try {
     await joinCall(page, app);
-    app.send({ type: "caption", who: "agent", text: "The API hands each job to a queue." });
     say(app, 1, 800, { ...BOX, shape: "s1", x: 300, y: 260, label: "API", colour: "blue", start_ms: 0, end_ms: 700 });
     await waitFor(app, "played");
     const empty = await colourAt(page, 630, 270);

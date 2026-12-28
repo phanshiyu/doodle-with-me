@@ -70,7 +70,7 @@ let sentence = 0;
 /** A sentence of `ms` of sound that does these strokes. */
 const say = (app: FakeApp, strokes: Stroke[], ms = Math.max(400, strokes.at(-1)?.end_ms ?? 0)): number => {
   const number = ++sentence;
-  app.send({ type: "say", sentence: number, rate: 24_000, words: [], length_ms: ms, strokes });
+  app.send({ type: "say", sentence: number, text: "One sentence.", rate: 24_000, words: [], length_ms: ms, strokes });
   app.voice(number, tone(ms));
   app.send({ type: "say_done", sentence: number });
   return number;

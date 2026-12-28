@@ -15,12 +15,14 @@ export type Effect =
   | { type: "draw"; stroke: Stroke; pen: number }
   | { type: "finish"; stroke: Stroke }
   | { type: "drop"; stroke: Stroke }
-  | { type: "speaking"; on: boolean };
+  | { type: "speaking"; on: true; text: string }
+  | { type: "speaking"; on: false };
 
 export type Say = Extract<ToPage, { type: "say" }>;
 
 interface Sentence {
   readonly number: number;
+  readonly text: string;
   /** Samples per second of its sound. */
   readonly rate: number;
   /** It has no sound: the pen works alone. */
@@ -96,6 +98,7 @@ export class Timeline {
     this.#lastSaid = message.sentence;
     this.#queue.push({
       number: message.sentence,
+      text: message.text,
       rate: message.rate,
       silent: message.length_ms === 0,
       strokes: message.strokes,
@@ -268,7 +271,7 @@ export class Timeline {
     this.#current = sentence;
     sentence.startedAt = Math.max(clock.now, this.#tail);
     sentence.reportedAt = clock.now;
-    if (!sentence.silent) out.push({ type: "speaking", on: true });
+    if (!sentence.silent) out.push({ type: "speaking", on: true, text: sentence.text });
     for (const samples of sentence.waiting) this.#place(sentence, samples, clock, out);
     sentence.waiting = [];
     for (const stroke of sentence.strokes) out.push({ type: "draw", stroke, pen: 0 });

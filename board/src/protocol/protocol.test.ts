@@ -29,11 +29,11 @@ describe("what gets refused", () => {
     { type: "caption", who: "them", text: "" },
     { type: "call", state: "busy" },
     { type: "board", shapes: "all of them" },
-    { type: "say", sentence: 1, rate: 24_000, words: [], length_ms: Number.NaN, strokes: [] },
-    { type: "say", sentence: 1, words: [], length_ms: 1, strokes: [] },
-    { type: "say", sentence: 1, rate: 7_999, words: [], length_ms: 1, strokes: [] },
-    { type: "say", sentence: 1, rate: 48_001, words: [], length_ms: 1, strokes: [] },
-    { type: "say", sentence: 1, rate: 24_000, words: [], length_ms: 1, strokes: [{ kind: "box" }] },
+    { type: "say", sentence: 1, text: "", rate: 24_000, words: [], length_ms: Number.NaN, strokes: [] },
+    { type: "say", sentence: 1, text: "", words: [], length_ms: 1, strokes: [] },
+    { type: "say", sentence: 1, text: "", rate: 7_999, words: [], length_ms: 1, strokes: [] },
+    { type: "say", sentence: 1, text: "", rate: 48_001, words: [], length_ms: 1, strokes: [] },
+    { type: "say", sentence: 1, text: "", rate: 24_000, words: [], length_ms: 1, strokes: [{ kind: "box" }] },
   ])("%j", (message) => {
     expect(parseToPage(message)).toBeUndefined();
   });

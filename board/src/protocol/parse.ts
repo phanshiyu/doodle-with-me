@@ -156,6 +156,7 @@ const toPage: Read<ToPage> = (value) => {
       return {
         type,
         sentence: count(f["sentence"]),
+        text: text(f["text"]),
         rate: rate(f["rate"]),
         words: list(word)(f["words"]),
         length_ms: size(f["length_ms"]),

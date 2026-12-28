@@ -216,6 +216,25 @@ pub(crate) fn many(text: &str) -> Option<String> {
         .then(|| text.to_uppercase())
 }
 
+/// A sentence as it is shown: without the sounds the voice may act out.
+pub(crate) fn caption(text: &str) -> String {
+    ["[chuckle]", "[laugh]", "[sigh]"]
+        .iter()
+        .fold(text.to_owned(), |text, sound| text.replace(sound, ""))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn a_caption_leaves_out_the_sounds() {
+    assert_eq!(
+        caption("Mostly at two a.m. [chuckle]"),
+        "Mostly at two a.m."
+    );
+    assert_eq!(caption("[sigh] A list [a] stays."), "A list [a] stays.");
+}
+
 /// What `look` is asked for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Looking {

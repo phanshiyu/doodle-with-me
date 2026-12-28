@@ -101,7 +101,7 @@ export type ToPage =
   // `skipped` counts shapes that could not be read. It is not part of what the app sends.
   | { type: "board"; shapes: (WireElement | Mark)[]; skipped?: number }
   | { type: "call"; state: CallState }
-  | { type: "say"; sentence: number; rate: number; words: Word[]; length_ms: number; strokes: Stroke[] }
+  | { type: "say"; sentence: number; text: string; rate: number; words: Word[]; length_ms: number; strokes: Stroke[] }
   | { type: "say_done"; sentence: number }
   | { type: "duck"; sentence: number }
   | { type: "resume"; sentence: number }

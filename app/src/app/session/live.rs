@@ -10,7 +10,7 @@ use crate::app::turns::{Input, Output};
 use crate::domain::page::{Activity, CallState, FromPage, ToPage, Who, Word};
 use crate::domain::ports::{SpeechEvent, SpeechLost};
 
-use crate::domain::talk::{Planning, Told, Want, Wanted};
+use crate::domain::talk::{Planning, Told, Want, Wanted, caption};
 
 use super::seeing::{Asker, Seeing};
 use super::{
@@ -603,13 +603,11 @@ impl<O: Outside> Session<O> {
         live.call.journal.words(Who::Agent, &text);
         let taken = live.send(PageOut::Message(ToPage::Say {
             sentence,
+            text: caption(&text),
             rate,
             words,
             length_ms,
             strokes,
-        })) && live.send(PageOut::Message(ToPage::Caption {
-            who: Who::Agent,
-            text,
         }));
         self.save_board();
         if !taken {
@@ -867,6 +865,7 @@ impl<O: Outside> Session<O> {
             let strokes = pen::strokes(&self.scene, &voicing.strokes, &[]);
             let taken = live.send(PageOut::Message(ToPage::Say {
                 sentence,
+                text: String::new(),
                 rate: SILENT_RATE,
                 words: Vec::new(),
                 length_ms: 0,
