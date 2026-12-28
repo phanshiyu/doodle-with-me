@@ -23,6 +23,8 @@ interface Sentence {
   readonly number: number;
   /** Samples per second of its sound. */
   readonly rate: number;
+  /** It has no sound: the pen works alone. */
+  readonly silent: boolean;
   readonly strokes: readonly Stroke[];
   readonly finished: Set<string>;
   /** Sound that arrived while an earlier sentence was still playing. */
@@ -95,6 +97,7 @@ export class Timeline {
     this.#queue.push({
       number: message.sentence,
       rate: message.rate,
+      silent: message.length_ms === 0,
       strokes: message.strokes,
       finished: new Set(),
       waiting: [],
@@ -265,7 +268,7 @@ export class Timeline {
     this.#current = sentence;
     sentence.startedAt = Math.max(clock.now, this.#tail);
     sentence.reportedAt = clock.now;
-    out.push({ type: "speaking", on: true });
+    if (!sentence.silent) out.push({ type: "speaking", on: true });
     for (const samples of sentence.waiting) this.#place(sentence, samples, clock, out);
     sentence.waiting = [];
     for (const stroke of sentence.strokes) out.push({ type: "draw", stroke, pen: 0 });

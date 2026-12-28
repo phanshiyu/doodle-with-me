@@ -75,6 +75,10 @@ The whole board has a grid. Columns are letters and rows are numbers, so `C2` is
 
 The page shows no letters or numbers.
 
+## Tidying without a word
+
+You don't want to hear what your agent does to the board. `say` can come with `draw` and no `text`: the pen does it in silence, at its turn and at its usual speed, with no caption and nothing written down. Only what is already there can be changed this way: move, erase, ring, recolour and edits. New things are drawn while they are explained. If you cut in, what wasn't finished is taken back.
+
 ## Changing it
 
 "Split that in two", "swap these", "put a cache in front", "delete everything about payments", "make this async": the agent changes what's there and doesn't start over. An arrow whose end is deleted goes too. Undo for you stays yours.

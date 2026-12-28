@@ -401,3 +401,59 @@ fn scribble(page: &mut Page) {
     let id = page.message("look").get("id").cloned().unwrap_or_default();
     page.send(&json!({ "type": "picture", "id": id, "pngs": [OTHER] }));
 }
+
+/// A drawing with no words goes to the page at its turn, between the sentences round it, with no
+/// sound and no caption. A stop takes back what it had not finished, and nothing new is drawn
+/// without words.
+pub(crate) fn tidying_without_words() -> Option<()> {
+    let scratch = Scratch::new("silent");
+    let mut mcp = Mcp::start(scratch.app(&app(), "a"))?;
+    mcp.hello();
+    let (mut page, _, _) = call(&mut mcp, &scratch, 0)?;
+
+    let refused = mcp.tool(
+        "say",
+        &json!({ "draw": [{ "kind": "box", "label": "New" }] }),
+    );
+    assert!(
+        mcp.response(refused)
+            .to_string()
+            .contains("without text only"),
+        "a new thing needs words"
+    );
+
+    drawing(&mut mcp, &mut page, "Queue");
+    let silent = mcp.tool(
+        "say",
+        &json!({ "draw": [{ "kind": "erase", "target": "Queue" }] }),
+    );
+    assert_eq!(mcp.result(silent).get("queued"), Some(&json!(true)));
+    let after = mcp.tool("say", &json!({ "text": "So that is that." }));
+    assert_eq!(mcp.result(after).get("queued"), Some(&json!(true)));
+
+    let second = page.message("say");
+    assert_eq!(second.get("length_ms"), Some(&json!(0)), "{second}");
+    assert_eq!(second.get("words"), Some(&json!([])), "{second}");
+    assert_eq!(second.pointer("/strokes/0/act"), Some(&json!("erase")));
+    let third = page.message("say");
+    assert!(number(&third, "sentence") > number(&second, "sentence"));
+    assert_ne!(third.get("length_ms"), Some(&json!(0)), "{third}");
+
+    // The person cuts in before any of it was drawn: the erasing is taken back.
+    stop(&mut page, NOT_THERE);
+    let listen = mcp.tool("listen", &json!({}));
+    let heard = mcp.result(listen);
+    assert!(
+        heard
+            .get("not_drawn")
+            .map(Value::to_string)
+            .is_some_and(|n| n.contains("erasing")),
+        "{heard}"
+    );
+    let written =
+        std::fs::read_to_string(scratch.0.join("project/.doodle-with-me/call-1/words.jsonl"))
+            .unwrap_or_default();
+    assert!(!written.contains(r#""text":"""#), "{written}");
+    mcp.finish();
+    Some(())
+}

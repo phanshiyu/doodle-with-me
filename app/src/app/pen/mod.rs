@@ -72,6 +72,8 @@ struct Plan<'a, N> {
     book: &'a mut Book,
     /// How many of the sentence's things have been drawn.
     drawn: usize,
+    /// There are no words with this drawing.
+    silent: bool,
     sentence: u64,
     notes: Vec<String>,
     /// The strokes asked for by the want at hand.
@@ -1119,6 +1121,21 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         self.book.moved_to(&thing.id, &new);
     }
 
+    fn recolour(&mut self, target: &str, colour: Colour) {
+        let Some(thing) = self.own(target, "colour") else {
+            return;
+        };
+        let Some(mut new) = self.scene.item(&thing.id).map(|item| item.mark.clone()) else {
+            return;
+        };
+        new.colour = colour;
+        let id = (self.next)();
+        self.made.push(id.clone());
+        self.scene
+            .change(id, self.sentence, new.clone(), Vec::new());
+        self.book.moved_to(&thing.id, &new);
+    }
+
     /// Changes how many a thing stands for, and nothing else about it.
     fn count(&mut self, target: &str, count: &str) {
         let what = format!("count {target}");
@@ -1158,6 +1175,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 count.as_deref(),
             ),
             Wanted::Count { target, count } => self.count(target, count),
+            Wanted::Recolour { target, colour } => self.recolour(target, *colour),
             Wanted::List {
                 heading,
                 lines,
@@ -1212,6 +1230,7 @@ fn naming(wanted: &Wanted) -> Option<String> {
         Wanted::Move { target, .. }
         | Wanted::Line { target, .. }
         | Wanted::Count { target, .. }
+        | Wanted::Recolour { target, .. }
         | Wanted::Erase { target }
         | Wanted::Show { target, .. } => Some(target.clone()),
         Wanted::Path { name, .. } => name.clone(),
@@ -1309,6 +1328,7 @@ pub(crate) fn place(
             scene,
             book,
             drawn,
+            silent: words.is_empty(),
             sentence,
             notes: Vec::new(),
             made: Vec::new(),

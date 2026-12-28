@@ -83,6 +83,11 @@ pub(crate) enum Wanted {
         target: String,
         edit: Edit,
     },
+    /// Gives a thing of the agent's another colour.
+    Recolour {
+        target: String,
+        colour: Colour,
+    },
     /// Changes how many a thing stands for.
     Count {
         target: String,

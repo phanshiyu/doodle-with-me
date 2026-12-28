@@ -63,6 +63,10 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             return;
         };
         match self.status(diagram, &key) {
+            Status::Hidden if self.silent => self.refuse(
+                &format!("show {target}"),
+                "new things are drawn while you explain them, so say a sentence with it",
+            ),
             Status::Hidden => self.reveal(diagram, &key, target),
             Status::Stale => self.update(diagram, &key),
             Status::Shown => self

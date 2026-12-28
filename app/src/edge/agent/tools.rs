@@ -45,7 +45,9 @@ such as \"Good question.\" or \"Sure, look.\", as its own sentence, so that they
 
 Call start once. Then call listen, and answer with say. Each call carries one sentence, and an \
 answer is as many as it needs, one call straight after another. Call listen again only when the \
-answer is complete, not after each sentence. When they ask you to design or explain something, \
+answer is complete, not after each sentence. Never say what you do to the board, such as \"I'm moving\", \"let me erase\" or \"I'll line \
+up\". Say what it means, or leave text out and only draw: tidying up is always without text. \
+When they ask you to design or explain something, \
 take it a part at a time: about four to eight sentences for a part, every piece of it drawn and \
 joined, then one short question. Don't start a new diagram for an example without asking first. \
 Never say something is on the board before it is: after cut_in, that sentence's drawing did not \
@@ -80,7 +82,7 @@ A@{ shape: procs, label: \"API server\", count: 3 }; draw them apart, inside an 
 show how work or data is split between them, such as shards or a primary and its replicas.
 
 The board has a grid: columns are letters, rows are numbers, and look gives each thing's cell. \
-Use cells (at, move with at) for a few things and for lining them up, and plan for a whole \
+Neighbouring cells already leave room between things, so put them side by side. Use cells (at, move with at) for a few things and for lining them up, and plan for a whole \
 diagram. A part of a plan can be moved or resized by cell afterwards.
 
 Draw while you talk, and only what you are saying: one or two things in a sentence, three at \
@@ -170,11 +172,12 @@ pub(super) fn list() -> Value {
                     "text": {
                         "type": "string",
                         "maxLength": MOST_TEXT,
-                        "description": "One sentence, as you would say it out loud.",
+                        "description": "One sentence, as you would say it out loud. Leave it out to \
+                            move, erase, ring, recolour or change what is there without a word.",
                     },
                     "draw": draw_schema(),
                 },
-                "required": ["text"],
+
                 "additionalProperties": false,
             },
         },
@@ -285,7 +288,8 @@ fn draw_schema() -> Value {
                     "type": "string",
                     "enum": ["box", "circle", "diamond", "text", "arrow", "line", "ring", "path",
                              "move", "erase", "show", "list",
-                             "add", "strike", "reword"],
+                             "add", "strike", "reword",
+                             "recolour"],
                     "description": "box, circle, diamond need label. text needs text. arrow and \
                         line need from and to. ring needs around. path needs points. show needs \
                         target, a part of a plan by its name, such as Feed service, API -> Queue \
@@ -360,6 +364,7 @@ fn draw_schema() -> Value {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Say {
+    #[serde(default)]
     text: String,
     #[serde(default)]
     draw: Vec<Drawing>,
@@ -411,6 +416,7 @@ enum Asks {
     Add,
     Strike,
     Reword,
+    Recolour,
 }
 
 #[derive(Deserialize)]
@@ -635,6 +641,10 @@ fn want(drawing: Drawing) -> Result<Want, Misuse> {
             drawing.lines,
             (name, colour, place),
         )?,
+        Asks::Recolour => Wanted::Recolour {
+            target: needed(drawing.target.or(name), "target")?,
+            colour: drawing.colour.ok_or(Misuse::Needs("a colour"))?,
+        },
         Asks::Erase => Wanted::Erase {
             target: needed(drawing.target.or(name), "target")?,
         },
@@ -669,8 +679,13 @@ pub(super) enum Misuse {
     NoArguments,
     #[error("{0}")]
     Arguments(serde_json::Error),
-    #[error("text is one sentence of 1 to {MOST_TEXT} characters")]
+    #[error("text is one sentence of up to {MOST_TEXT} characters; leave it out only with draw")]
     Text,
+    #[error(
+        "without text only move, erase, ring, recolour and changes to what is there; say a \
+         sentence to draw new things"
+    )]
+    Silent,
     #[error("a label, name or text is at most {0} characters")]
     Long(usize),
     #[error("this kind needs {0}")]
@@ -696,7 +711,7 @@ pub(super) fn parse(name: &str, arguments: &Value) -> Result<Asked, Misuse> {
         "say" => {
             let say = Say::deserialize(arguments).map_err(Misuse::Arguments)?;
             let text = say.text.trim().to_owned();
-            if text.is_empty() || text.chars().count() > MOST_TEXT {
+            if text.chars().count() > MOST_TEXT || (text.is_empty() && say.draw.is_empty()) {
                 return Err(Misuse::Text);
             }
             let extra = say.draw.len().saturating_sub(MOST_DRAWN);
@@ -705,7 +720,19 @@ pub(super) fn parse(name: &str, arguments: &Value) -> Result<Asked, Misuse> {
                 .into_iter()
                 .take(MOST_DRAWN)
                 .map(want)
-                .collect::<Result<_, _>>()?;
+                .collect::<Result<Vec<Want>, _>>()?;
+            let new = |want: &Want| {
+                matches!(
+                    want.wanted,
+                    Wanted::Thing { .. }
+                        | Wanted::Link { .. }
+                        | Wanted::Path { .. }
+                        | Wanted::List { .. }
+                )
+            };
+            if text.is_empty() && draw.iter().any(new) {
+                return Err(Misuse::Silent);
+            }
             Ok(Asked::Say { text, draw, extra })
         }
         "plan" => {
