@@ -1,0 +1,6 @@
+#!/bin/sh
+# Builds the two programs as they are published: without the paths of this computer in them.
+set -eu
+cd "$(dirname "$0")/.."
+# The debug map names every object file by its full path, and is of use only where it was built.
+CARGO_PROFILE_RELEASE_STRIP=debuginfo RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build" exec cargo build --release --locked

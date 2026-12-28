@@ -12,10 +12,11 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::{mpsc, oneshot};
 
+use crate::app::layout::Book;
 use crate::app::turns::{Clock, Turns};
 use crate::domain::page::{FromPage, ToPage};
 use crate::domain::ports::{Journal, Running, Speech, SpeechEvent};
-use crate::domain::talk::{Look, Looking, News, Told, Want};
+use crate::domain::talk::{Look, Looking, News, Planning, Stock, Told, Want};
 use crate::scene::Scene;
 
 pub(crate) use handle::Handle;
@@ -103,6 +104,14 @@ pub(crate) enum Looked {
     Ended,
 }
 
+/// The answer to `plan`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Took {
+    Planned(Stock),
+    Refused(String),
+    Ended,
+}
+
 /// One thing for the session to deal with.
 #[derive(Debug)]
 pub(crate) enum Msg {
@@ -118,6 +127,10 @@ pub(crate) enum Msg {
         text: String,
         boxes: Vec<Want>,
         reply: oneshot::Sender<Sayed>,
+    },
+    Plan {
+        planning: Planning,
+        reply: oneshot::Sender<Took>,
     },
     Look {
         call: u64,
@@ -167,6 +180,8 @@ struct Session<O> {
     handle: Handle,
     turns: Turns,
     scene: Scene,
+    /// The diagrams planned in this call.
+    book: Book,
     live: Option<Live>,
     /// Whether a call has been and gone.
     ended: bool,
@@ -185,6 +200,7 @@ pub(crate) fn run<O: Outside>(outside: O) -> (Handle, tokio::task::JoinHandle<()
         handle: handle.clone(),
         turns: Turns::default(),
         scene: Scene::default(),
+        book: Book::default(),
         live: None,
         ended: false,
         began: Instant::now(),

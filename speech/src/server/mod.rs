@@ -297,6 +297,7 @@ fn speak(
                     VoiceError::Phonemes => "phonemes",
                     VoiceError::TooLong => "too_long",
                     VoiceError::UnknownAdapter(_)
+                    | VoiceError::Record(_)
                     | VoiceError::Missing(_)
                     | VoiceError::Load(_)
                     | VoiceError::Run => "synthesis",

@@ -16,7 +16,7 @@ The app logs when each step happens, never what was said.
 
 ## App and speech process
 
-The app listens on a Unix socket in a new folder only the user can open, starts `doodle-speech <socket path> --models <folder>`, and the child connects. If there is a `<folder>-extra` beside it, the app passes that as a second `--models`, so models we fetch ourselves need not go into a folder somebody else owns. Messages never go over stdout, because the speech libraries like to print there.
+The app listens on a Unix socket in a new folder only the user can open, starts `doodle-speech <socket path> --models <folder>`, and the child connects. Speech also looks in a `<folder>-extra` beside it, if there is one, so models fetched by hand need not go into a folder somebody else owns. Messages never go over stdout, because the speech libraries like to print there.
 
 Each frame is `kind: u8`, `length: u32` little endian, then the payload. A payload over 1 MiB ends the connection.
 

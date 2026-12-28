@@ -68,6 +68,13 @@ fn listing(things: &[Thing]) -> Vec<Seen> {
             .and_then(|id| things.iter().find(|thing| thing.id == *id))
             .map_or_else(|| "nothing".to_owned(), |thing| thing.name.clone())
     };
+    // With more than one diagram on the board, a name says which it is in.
+    let several = things
+        .iter()
+        .filter_map(|t| t.diagram.as_ref())
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        > 1;
     let shapes = things
         .iter()
         .filter(|thing| thing.kind != ThingKind::Drawing)
@@ -76,7 +83,8 @@ fn listing(things: &[Thing]) -> Vec<Seen> {
             kind: thing.kind.word(),
             by_them: !thing.mine,
             at: region(all, thing.rect),
-            board_text: thing.text.clone(),
+            board_text: thing.text.as_ref().map(|t| t.replace('\n', " ")),
+            diagram: thing.diagram.clone().filter(|_| several),
             connects: thing.kind.joins().then(|| {
                 let [from, to] = &thing.ends;
                 [name_of(from), name_of(to)]
@@ -99,6 +107,7 @@ fn listing(things: &[Thing]) -> Vec<Seen> {
                 by_them: true,
                 at: region(all, gesture.rect),
                 board_text: None,
+                diagram: None,
                 connects: None,
                 around: around(things, gesture.rect, &first.id),
             })
@@ -138,6 +147,33 @@ impl Scene {
     /// The board as it really is: what is on it, and what is wrong. With `at`, the list is of that
     /// thing and its neighbours, and their ids come too.
     pub(crate) fn look(&self, at: Option<&str>) -> (Vec<Seen>, Vec<Problem>, Vec<String>) {
+        let (things, problems) = self.checked();
+        let middle = at
+            .and_then(|name| self.find(name))
+            .and_then(|found| things.iter().find(|t| t.id == found.id));
+        match middle {
+            Some(middle) => {
+                let near = close(&things, middle);
+                let ids = near.iter().map(|t| t.id.clone()).collect();
+                (listing(&near), problems, ids)
+            }
+            None => (listing(&things), problems, Vec::new()),
+        }
+    }
+
+    /// As `look`, listing only these, as for one diagram of several.
+    pub(crate) fn look_of(&self, shapes: &[String]) -> (Vec<Seen>, Vec<Problem>, Vec<String>) {
+        let (things, problems) = self.checked();
+        let own: Vec<Thing> = things
+            .into_iter()
+            .filter(|t| shapes.contains(&t.id))
+            .collect();
+        let ids = own.iter().map(|t| t.id.clone()).collect();
+        (listing(&own), problems, ids)
+    }
+
+    /// Everything as it is drawn, and what is wrong with it.
+    fn checked(&self) -> (Vec<Thing>, Vec<Problem>) {
         let things = self.real();
         let mut absent = self.missed.clone();
         for item in &self.items {
@@ -153,17 +189,7 @@ impl Scene {
             .into_iter()
             .map(|fault| fault.problem)
             .collect();
-        let middle = at
-            .and_then(|name| self.find(name))
-            .and_then(|found| things.iter().find(|t| t.id == found.id));
-        match middle {
-            Some(middle) => {
-                let near = close(&things, middle);
-                let ids = near.iter().map(|t| t.id.clone()).collect();
-                (listing(&near), problems, ids)
-            }
-            None => (listing(&things), problems, Vec::new()),
-        }
+        (things, problems)
     }
 
     /// What the pen has still to do, by name.

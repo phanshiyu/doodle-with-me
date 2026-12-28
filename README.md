@@ -9,9 +9,9 @@
 
 <p align="center"><strong>Give your agent a pen. It takes two to come up with more crap.</strong></p>
 
-You talk. Your coding agent talks back. You both scribble on the same whiteboard until the bad idea turns into a slightly better one, and then it writes the plan down before anyone forgets.
+You talk. Your coding agent talks back. You both scribble on the same whiteboard until the bad idea turns into a slightly better one.
 
-> **Status:** there's a logo and [a video](docs/concept/concept.mp4). It talks, it listens and it can draw a box. One kind of box. There's no installer yet. We have our priorities.
+> **Status:** beta. It talks, it listens and it draws proper diagrams, with arrows that go somewhere. It still mishears you, and the notes and the plan at the end aren't built yet. We have our priorities.
 
 ## What happens
 
@@ -20,18 +20,19 @@ You talk. Your coding agent talks back. You both scribble on the same whiteboard
 - You circle something and say "put it here". It knows where "here" is.
 - You can cut it off mid-sentence. It shuts up and stops drawing, which is more than most meetings manage.
 - You say "mm-hm" and it keeps going, like a person.
-- It keeps notes on what you decided, what you binned and what you're both avoiding.
-- At the end you get a proper plan. That part isn't stupid.
+- Soon: it keeps notes on what you decided, what you binned and what you're both avoiding, and hands you a proper plan at the end. That part won't be stupid.
 
 ## Getting it
 
-You can't yet. When you can, it will be:
+It's a beta, so things will break. Bring a helmet:
 
 ```sh
-npx doodle-with-me
+npx doodle-with-me@beta
 ```
 
-It will use the agent you already have, starting with Claude Code, so there's no extra API key. Your voice will stay on your computer. Your words will go to your agent, the same as if you had typed them.
+It shows you what it's about to add to Claude Code and asks before touching anything. Then it downloads about 760 MB of ears and voice. `npx doodle-with-me@beta check` tells you what's broken, `remove` makes it all go away. Macs with Apple chips only, for now.
+
+It uses the agent you already have, starting with Claude Code, so there's no extra API key. Your voice stays on your computer. Your words go to your agent, the same as if you had typed them.
 
 ## The serious bits
 

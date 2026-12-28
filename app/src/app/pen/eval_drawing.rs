@@ -1,6 +1,7 @@
 //! Scores drawing: fixed plans, as an agent would send them, against what should be on the board.
 //! Run by `scripts/eval drawing`. The held-out cases are never tuned on.
 
+use crate::app::layout::Book;
 use std::io::Write;
 use std::time::Instant;
 
@@ -241,10 +242,11 @@ fn want(ask: Ask) -> Want {
         },
         Move(target, side, of) => Wanted::Move {
             target: target.to_owned(),
-            place: Place {
+            place: Some(Place {
                 side,
                 of: of.to_owned(),
-            },
+            }),
+            diagram: None,
         },
         Erase(target) => Wanted::Erase {
             target: target.to_owned(),
@@ -289,10 +291,17 @@ fn run(case: &Case) -> Score {
     for (sentence, (text, asks)) in (1_u64..).zip(case.sentences) {
         let wants: Vec<Want> = asks.iter().copied().map(want).collect();
         let before = places(&scene);
-        let (planned, _) = place(&mut scene, sentence, text, &wants, || {
-            shapes = shapes.saturating_add(1);
-            format!("s{shapes}")
-        });
+        let (planned, _) = place(
+            &mut scene,
+            &mut Book::default(),
+            sentence,
+            text,
+            &wants,
+            || {
+                shapes = shapes.saturating_add(1);
+                format!("s{shapes}")
+            },
+        );
         // A voice at about three words a second.
         let words: Vec<Word> = text
             .split_whitespace()

@@ -140,7 +140,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("--libri", type=pathlib.Path)
     parser.add_argument("--count", type=int, default=100)
-    parser.add_argument("--models", default="sensevoice,parakeet-unified,parakeet-v2,parakeet-110m")
+    parser.add_argument("--models", default="sensevoice,parakeet-unified,parakeet-v2")
     parser.add_argument("--keep", type=pathlib.Path, help="leave the clips and results in this folder")
     args = parser.parse_args()
     if not os.environ.get("DOODLE_MODELS"):

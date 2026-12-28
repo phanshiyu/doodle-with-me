@@ -63,7 +63,7 @@ fn a_mark_and_an_element_are_told_apart() {
 fn what_is_not_a_message_is_refused() {
     let many = format!(
         r#"{{"type":"progress","sentence":1,"played_ms":0,"finished":[{}]}}"#,
-        ["\"s\""; 65].join(",")
+        ["\"s\""; 257].join(",")
     );
     let long = format!(
         r#"{{"type":"shapes","changed":[],"removed":["{}"]}}"#,

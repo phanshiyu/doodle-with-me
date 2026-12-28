@@ -10,10 +10,10 @@ use crate::app::turns::{Input, Output};
 use crate::domain::page::{CallState, FromPage, ToPage, Who, Word};
 use crate::domain::ports::{SpeechEvent, SpeechLost};
 
-use crate::domain::talk::{News, Told, Want};
+use crate::domain::talk::{News, Planning, Told, Want};
 
 use super::seeing::{Asker, Seeing};
-use super::{Call, Listened, Looked, Msg, Outside, PageOut, Sayed, Session, Started};
+use super::{Call, Listened, Looked, Msg, Outside, PageOut, Sayed, Session, Started, Took};
 
 /// How long `start` waits for the person to join.
 const JOIN_MS: u64 = 60_000;
@@ -126,6 +126,9 @@ impl<O: Outside> Session<O> {
                 reply,
             } => self.say(call, text, boxes, reply),
             Msg::Look { call, asked, reply } => self.look(call, asked, reply),
+            Msg::Plan { planning, reply } => {
+                reply.send(self.plan(&planning)).ok();
+            }
             Msg::End { done } => {
                 self.end().await;
                 done.send(()).ok();
@@ -210,6 +213,7 @@ impl<O: Outside> Session<O> {
                 Ok(call) => {
                     self.turns.new_call();
                     self.scene = crate::scene::Scene::default();
+                    self.book = crate::app::layout::Book::default();
                     let link = (!call.opened).then(|| call.link.clone());
                     let note = call.journal.trouble();
                     self.live = Some(Live::new(call));
@@ -296,6 +300,21 @@ impl<O: Outside> Session<O> {
             },
         );
         self.turn(Input::Say { call, text });
+    }
+
+    /// Lays a diagram out. Nothing is drawn: the pen does that, a part at a time.
+    fn plan(&mut self, planning: &Planning) -> Took {
+        if self.live.is_none() {
+            return if self.ended {
+                Took::Ended
+            } else {
+                Took::Refused("no call is open; call start first".to_owned())
+            };
+        }
+        match self.book.plan(&self.scene, planning) {
+            Ok(stock) => Took::Planned(stock),
+            Err(why) => Took::Refused(why),
+        }
     }
 
     fn page_connected(&mut self, page: u64, sender: mpsc::Sender<PageOut>) {
@@ -653,11 +672,17 @@ impl<O: Outside> Session<O> {
             return;
         };
         let shapes = &mut self.shapes;
-        let (strokes, notes) =
-            pen::place(&mut self.scene, sentence, &asked.text, &asked.boxes, || {
+        let (strokes, notes) = pen::place(
+            &mut self.scene,
+            &mut self.book,
+            sentence,
+            &asked.text,
+            &asked.boxes,
+            || {
                 *shapes = shapes.saturating_add(1);
                 format!("s{shapes}")
-            });
+            },
+        );
         live.seeing.changed(strokes.len());
         live.call.speech.speak(sentence, &asked.text);
         step("say_received", asked.at_ms, Some(sentence));

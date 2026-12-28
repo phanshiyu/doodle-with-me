@@ -789,11 +789,7 @@ fn a_later_reading_of_the_whole_remark_replaces_the_earlier_one() {
     sim.pass(100);
     sim.talk();
     sim.pass(1_000);
-    out.extend(settled_from(
-        &mut sim,
-        0,
-        "Draw a box that holds images.",
-    ));
+    out.extend(settled_from(&mut sim, 0, "Draw a box that holds images."));
     assert_eq!(taken(&out), Vec::<u64>::new(), "the sound is still needed");
     let out = sim.pass(1_000);
     assert_eq!(

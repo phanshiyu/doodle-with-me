@@ -4,8 +4,8 @@
 mod socket;
 mod translate;
 
-use std::ffi::OsString;
-use std::path::PathBuf;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -19,6 +19,23 @@ const MOST_COMMANDS: usize = 512;
 const KEPT_FOR_COMMANDS: usize = 128;
 /// How long the process is given to go.
 const GOING: Duration = Duration::from_secs(3);
+
+/// Runs the speech program by itself, to look after the model files: `job` is `--list`, `--fetch`,
+/// `--check` with what goes with it, or `--remove`. What it says goes to the terminal. Says whether
+/// it managed.
+///
+/// # Errors
+///
+/// When it cannot be run at all.
+pub(crate) fn tend(program: &Path, models: &Path, job: &[&OsStr]) -> std::io::Result<bool> {
+    let status = std::process::Command::new(program)
+        .args(job)
+        .arg("--models")
+        .arg(models)
+        .stdin(std::process::Stdio::null())
+        .status()?;
+    Ok(status.success())
+}
 
 /// Which speech program to run, and with what.
 #[derive(Debug, Clone)]

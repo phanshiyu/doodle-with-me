@@ -1,5 +1,8 @@
 //! `doodle-speech <socket path> --models <dir>... [--ears NAME] [--words NAME] [--voice NAME]`: holds the speech models and talks to the app
 //! over its socket. It ends when the app closes the connection.
+//!
+//! With `--list`, `--fetch`, `--check` or `--remove` in place of the socket it looks after the
+//! model files instead, for `doodle-with-me setup`, `check` and `remove`.
 
 mod ears;
 #[cfg(test)]
@@ -11,8 +14,9 @@ mod voice;
 mod words;
 
 use std::ffi::OsString;
+use std::io::Write;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -20,20 +24,34 @@ use models::Picks;
 
 #[derive(Debug, thiserror::Error)]
 #[error(
-    "usage: doodle-speech <socket path> --models <dir>... [--ears NAME] [--words NAME] [--voice NAME]"
+    "usage: doodle-speech <socket path> | --list | --fetch | --check [--say FILE] | --remove, then \
+     --models <dir>... [--ears NAME] [--words NAME] [--voice NAME]"
 )]
 struct Usage;
 
 #[derive(Debug, PartialEq, Eq)]
+enum Job {
+    /// Serve the app behind this socket.
+    Serve(PathBuf),
+    List,
+    Fetch,
+    /// Load the models, and say a sentence into a file if one is named.
+    Check {
+        say: Option<PathBuf>,
+    },
+    Remove,
+}
+
+#[derive(Debug, PartialEq, Eq)]
 struct Arguments {
-    socket: PathBuf,
-    /// Searched in order for each model file.
+    job: Job,
+    /// Searched in order for each model file. Downloading and removing are for the first.
     models: Vec<PathBuf>,
     picks: Picks,
 }
 
 fn arguments(mut given: impl Iterator<Item = OsString>) -> Option<Arguments> {
-    let (mut socket, mut models) = (None, Vec::new());
+    let (mut job, mut models, mut say) = (None, Vec::new(), None);
     let mut picks = Picks::default();
     while let Some(argument) = given.next() {
         let name = |given: &mut dyn Iterator<Item = OsString>| given.next()?.into_string().ok();
@@ -45,14 +63,28 @@ fn arguments(mut given: impl Iterator<Item = OsString>) -> Option<Arguments> {
             picks.words = Some(name(&mut given)?);
         } else if argument == "--voice" {
             picks.voice = Some(name(&mut given)?);
-        } else if socket.is_none() {
-            socket = Some(PathBuf::from(argument));
+        } else if argument == "--say" {
+            say = Some(PathBuf::from(given.next()?));
+        } else if job.is_none() {
+            job = Some(match argument.to_str() {
+                Some("--list") => Job::List,
+                Some("--fetch") => Job::Fetch,
+                Some("--check") => Job::Check { say: None },
+                Some("--remove") => Job::Remove,
+                Some(flag) if flag.starts_with("--") => return None,
+                _ => Job::Serve(PathBuf::from(argument)),
+            });
         } else {
             return None;
         }
     }
+    let job = match (job?, say) {
+        (Job::Check { .. }, say) => Job::Check { say },
+        (job, None) => job,
+        (_, Some(_)) => return None,
+    };
     Some(Arguments {
-        socket: socket?,
+        job,
         models: (!models.is_empty()).then_some(models)?,
         picks,
     })
@@ -88,19 +120,57 @@ fn load(
     })
 }
 
-/// Loads the models and serves until the app goes away.
+fn tell(line: &str) {
+    // A terminal that has gone away is not a reason to stop.
+    writeln!(std::io::stdout(), "{line}").ok();
+}
+
+/// Loads everything, and says a sentence into `say` as a WAV file.
+fn check(dirs: &[PathBuf], picks: &Picks, say: Option<&Path>) -> Result<(), String> {
+    let runtime = words::runtime().map_err(|error| error.to_string())?;
+    let mut engines = load(&runtime, dirs, picks).map_err(|(_, line)| line)?;
+    say.map_or(Ok(()), |file| {
+        voice::record(engines.speaker.as_mut(), "Doodle with me.", file)
+            .map_err(|error| error.to_string())
+    })
+}
+
 fn run(arguments: &Arguments) -> Result<(), String> {
-    let socket = UnixStream::connect(&arguments.socket)
-        .map_err(|error| format!("cannot connect to the app: {error}"))?;
+    let Arguments { job, models, picks } = arguments;
+    let ours = models.first().ok_or_else(|| Usage.to_string())?;
+    let models = &models::with_extra(models);
+    match job {
+        Job::Serve(socket) => serve(socket, models, picks),
+        Job::List => {
+            for line in models::describe(models, picks).map_err(|error| error.to_string())? {
+                tell(&line);
+            }
+            Ok(())
+        }
+        Job::Fetch => models::download(models::fetch::CURL, models, picks, &mut tell)
+            .map_err(|error| error.to_string()),
+        Job::Check { say } => check(models, picks, say.as_deref()),
+        Job::Remove => {
+            if let Some(left) = models::remove(ours).map_err(|error| error.to_string())? {
+                tell(&left);
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Loads the models and serves until the app goes away.
+fn serve(path: &Path, models: &[PathBuf], picks: &Picks) -> Result<(), String> {
+    let socket =
+        UnixStream::connect(path).map_err(|error| format!("cannot connect to the app: {error}"))?;
     let report = socket
         .try_clone()
         .map_err(|error| format!("cannot use the socket: {error}"))?;
     let started = Instant::now();
     // Kept until the end: every model session runs in it.
     let runtime = words::runtime().map_err(|error| ("recognition", error.to_string()));
-    let loaded = runtime.and_then(|runtime| {
-        load(&runtime, &arguments.models, &arguments.picks).map(|engines| (runtime, engines))
-    });
+    let loaded =
+        runtime.and_then(|runtime| load(&runtime, models, picks).map(|engines| (runtime, engines)));
     let (_runtime, engines) = loaded.map_err(|(what, line)| {
         server::report_failure(report, what);
         line
@@ -139,7 +209,7 @@ mod tests {
     #[test]
     fn the_socket_and_the_models_folder_are_both_needed() {
         let both = Some(Arguments {
-            socket: "s".into(),
+            job: Job::Serve("s".into()),
             models: vec!["m".into()],
             picks: Picks::default(),
         });
@@ -156,6 +226,22 @@ mod tests {
         ] {
             assert_eq!(parse(bad), None);
         }
+    }
+
+    #[test]
+    fn looking_after_the_models_takes_no_socket() {
+        let job = |given: &[&str]| parse(given).map(|arguments| arguments.job);
+        assert_eq!(job(&["--list", "--models", "m"]), Some(Job::List));
+        assert_eq!(job(&["--fetch", "--models", "m"]), Some(Job::Fetch));
+        assert_eq!(job(&["--remove", "--models", "m"]), Some(Job::Remove));
+        assert_eq!(
+            job(&["--check", "--say", "f", "--models", "m"]),
+            Some(Job::Check {
+                say: Some("f".into())
+            })
+        );
+        assert_eq!(job(&["--list", "--say", "f", "--models", "m"]), None);
+        assert_eq!(job(&["--shout", "--models", "m"]), None);
     }
 
     #[test]

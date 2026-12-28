@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::page::{Element, Json, Kind};
 
-use super::{Point, Rect, Scene, bounds, deleted, number_of, path, path_of, text_of, unit_of};
+use super::{
+    Item, Point, Rect, Scene, bounds, deleted, number_of, path, path_of, text_of, unit_of,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ThingKind {
@@ -92,6 +94,18 @@ pub(crate) struct Thing {
     pub(crate) inside: Vec<String>,
     /// How large its words are written, where it has words in or on it.
     pub(crate) label: Option<Label>,
+    /// The diagram it is part of.
+    pub(crate) diagram: Option<String>,
+}
+
+/// What an arrow or line joins: what it is tied to, or what it was said to go between.
+fn ends_of(item: &Item) -> [Option<String>; 2] {
+    let mark = &item.mark;
+    let said = |n: usize| item.around.get(n).or_else(|| item.around.first()).cloned();
+    if mark.kind.joins() && !item.around.is_empty() {
+        return [said(0), said(1)];
+    }
+    [mark.from.clone(), mark.to.clone()]
 }
 
 /// The room words take.
@@ -107,10 +121,14 @@ const ON_ARROW: f64 = 20.0;
 /// How wide a letter is, as a part of the size.
 const LETTER: f64 = 0.5;
 
-/// Where the page will write `words` on a thing it has not drawn yet.
-fn planned(words: &str, kind: ThingKind, rect: Rect, titled: bool) -> Label {
-    let letters = f64::from(u16::try_from(words.chars().count()).unwrap_or(u16::MAX));
-    let full = if kind.joins() { ON_ARROW } else { IN_SHAPE };
+/// Where the page will write `words` on a thing it has not drawn yet, at `font` if the mark asks
+/// for a size.
+fn planned(words: &str, kind: ThingKind, rect: Rect, titled: bool, font: Option<u16>) -> Label {
+    let longest = words.lines().map(|l| l.chars().count()).max().unwrap_or(0);
+    let letters = f64::from(u16::try_from(longest).unwrap_or(u16::MAX));
+    let lines = f64::from(u16::try_from(words.lines().count().max(1)).unwrap_or(u16::MAX));
+    let usual = if kind.joins() { ON_ARROW } else { IN_SHAPE };
+    let full = font.map_or(usual, f64::from);
     let room = match kind {
         ThingKind::Circle => rect.width.mul_add(std::f64::consts::FRAC_1_SQRT_2, -10.0),
         ThingKind::Diamond => rect.width.mul_add(0.5, -10.0),
@@ -118,7 +136,7 @@ fn planned(words: &str, kind: ThingKind, rect: Rect, titled: bool) -> Label {
         _ => rect.width - 12.0,
     };
     let size = full.min(room.max(1.0) / (letters * LETTER).max(1.0));
-    let (width, height) = (letters * LETTER * size, size * 1.25);
+    let (width, height) = (letters * LETTER * size, size * 1.25 * lines);
     let (cx, cy) = rect.centre();
     let top = if titled {
         rect.y + 10.0
@@ -221,6 +239,7 @@ impl Scene {
             titled: false,
             inside: Vec::new(),
             label: None,
+            diagram: None,
         })
     }
 
@@ -240,19 +259,21 @@ impl Scene {
                 let mark = &item.mark;
                 Thing {
                     id: mark.shape.clone(),
-                    name: item.name.clone(),
+                    name: item.name.replace('\n', " "),
                     kind: mark.kind.into(),
                     rect: Rect::of(mark),
                     mine: true,
                     text: (!mark.label.is_empty()).then(|| mark.label.clone()),
                     path: path_of(mark),
-                    ends: [mark.from.clone(), mark.to.clone()],
+                    ends: ends_of(item),
                     hollow: mark.kind == Kind::Ring,
                     titled: mark.titled,
                     inside: self.around(&mark.shape),
                     label: (!mark.label.is_empty() && mark.kind != Kind::Text).then(|| {
-                        planned(&mark.label, mark.kind.into(), Rect::of(mark), mark.titled)
+                        let at = Rect::of(mark);
+                        planned(&mark.label, mark.kind.into(), at, mark.titled, mark.font)
                     }),
+                    diagram: item.diagram.clone(),
                 }
             });
         let words = words_of(&self.elements);
@@ -277,7 +298,9 @@ impl Scene {
                 thing.rect = bounds(element)?;
                 thing.path = path(element);
                 if thing.kind.joins() {
-                    thing.ends = [bound(element, "startBinding"), bound(element, "endBinding")];
+                    let [from, to] = [bound(element, "startBinding"), bound(element, "endBinding")];
+                    let [logical_from, logical_to] = thing.ends;
+                    thing.ends = [from.or(logical_from), to.or(logical_to)];
                 }
                 if thing.kind != ThingKind::Text {
                     let label = words.get(thing.id.as_str()).copied();
@@ -315,13 +338,16 @@ impl Scene {
     }
 }
 
-/// Gives the second of two equal names a number that no other has.
+/// Gives the second of two equal names a number that no other has. Each diagram has names of its
+/// own.
 fn unique(mut things: Vec<Thing>) -> Vec<Thing> {
-    let mut taken: BTreeSet<String> = things.iter().map(|t| t.name.to_lowercase()).collect();
-    let mut seen: BTreeSet<String> = BTreeSet::new();
-    let mut next: BTreeMap<String, u32> = BTreeMap::new();
+    let key = |t: &Thing, name: &str| (t.diagram.clone(), name.to_lowercase());
+    let mut taken: BTreeSet<(Option<String>, String)> =
+        things.iter().map(|t| key(t, &t.name)).collect();
+    let mut seen: BTreeSet<(Option<String>, String)> = BTreeSet::new();
+    let mut next: BTreeMap<(Option<String>, String), u32> = BTreeMap::new();
     for thing in &mut things {
-        let name = thing.name.to_lowercase();
+        let name = key(thing, &thing.name);
         if seen.insert(name.clone()) {
             continue;
         }
@@ -329,7 +355,7 @@ fn unique(mut things: Vec<Thing>) -> Vec<Thing> {
         loop {
             *count = count.saturating_add(1);
             let numbered = format!("{} {count}", thing.name);
-            if taken.insert(numbered.to_lowercase()) {
+            if taken.insert(key(thing, &numbered)) {
                 thing.name = numbered;
                 break;
             }

@@ -6,16 +6,16 @@ root=$(git rev-parse --show-toplevel)
 changed=$(git diff --cached --name-only)
 touches() { printf '%s\n' "$changed" | grep -q -E "$1"; }
 # New or changed packages: how old, from where, and whether they want to run something.
-if touches '((^|/)package(-lock)?\.json$|^board/(\.npmrc$|stubs/)|^scripts/check-npm-rules\.mjs$)'; then
-  node "$root/scripts/check-npm-rules.mjs" board
+if touches '((^|/)package(-lock)?\.json$|(^|/)\.npmrc$|^board/stubs/|^scripts/check-npm-rules\.mjs$)'; then
+  node "$root/scripts/check-npm-rules.mjs" board npm/launcher npm/darwin-arm64
 fi
 if touches '^(Cargo\.lock|deny\.toml|scripts/check-cargo-rules\.py)$'; then
   python3 -I "$root/scripts/check-cargo-rules.py"
 fi
 # The app's tests read the page's example messages.
-if touches '^(app/|speech/|board/src/protocol/examples\.json$|Cargo\.(toml|lock)$|(rust-toolchain|rustfmt|clippy|deny)\.toml$|scripts/(check\.sh|limit)$)'; then
+if touches '^(app/|speech/|skill/|board/src/protocol/examples\.json$|Cargo\.(toml|lock)$|(rust-toolchain|rustfmt|clippy|deny)\.toml$|scripts/(check\.sh|limit)$)'; then
   "$root/scripts/once" rust scripts/check.sh
 fi
-if touches '^board/'; then
+if touches '^(board|npm)/'; then
   "$root/scripts/once" board npm --prefix board run check
 fi

@@ -101,6 +101,25 @@ pub(crate) fn audible(samples: &[i16]) -> Option<(usize, usize)> {
     Some((first, last.saturating_add(1)))
 }
 
+/// Mono 16 bit sound as a WAV file.
+pub(crate) fn wav(rate: u32, samples: &[i16]) -> Vec<u8> {
+    let data = u32::try_from(samples.len().saturating_mul(2)).unwrap_or(u32::MAX);
+    let mut file = Vec::new();
+    file.extend_from_slice(b"RIFF");
+    file.extend_from_slice(&data.saturating_add(36).to_le_bytes());
+    file.extend_from_slice(b"WAVEfmt ");
+    // The chunk's length, plain PCM, one channel.
+    for field in [16_u32, 0x0001_0001, rate, rate.saturating_mul(2)] {
+        file.extend_from_slice(&field.to_le_bytes());
+    }
+    // Two bytes a frame, sixteen bits a sample.
+    file.extend_from_slice(&0x0010_0002_u32.to_le_bytes());
+    file.extend_from_slice(b"data");
+    file.extend_from_slice(&data.to_le_bytes());
+    file.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
+    file
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,6 +139,15 @@ mod tests {
             .map(|s| s.unsigned_abs())
             .max()
             .unwrap_or(0)
+    }
+
+    #[test]
+    fn a_wav_says_what_it_holds() {
+        let file = wav(24_000, &[1, -1]);
+        assert_eq!(file.len(), 48);
+        assert_eq!(file.get(..4), Some(&b"RIFF"[..]));
+        assert_eq!(file.get(24..28), Some(&24_000_u32.to_le_bytes()[..]));
+        assert_eq!(file.get(40..44), Some(&4_u32.to_le_bytes()[..]));
     }
 
     #[test]

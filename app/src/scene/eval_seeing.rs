@@ -204,14 +204,12 @@ fn board() -> Scene {
                 height: 90,
                 label: label.to_owned(),
                 colour: Colour::Blue,
-                titled: false,
-                points: Vec::new(),
-                from: None,
-                to: None,
+                ..Mark::new(Kind::Box, Colour::Blue)
             },
             name: label.to_owned(),
             sentence: 1,
             around: Vec::new(),
+            diagram: None,
         });
     }
     fake_page::draw(&mut scene);
