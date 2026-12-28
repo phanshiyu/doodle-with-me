@@ -31,10 +31,15 @@ pub(super) struct Voicing {
     strokes: Vec<Planned>,
     /// The page has its `say`.
     sent: bool,
-    /// Drawn without a word: no sound, no caption, nothing written down.
-    silent: bool,
     sounded: bool,
     played: bool,
+}
+
+impl Voicing {
+    /// Drawn without a word: no sound, no caption, nothing written down.
+    const fn silent(&self) -> bool {
+        self.text.is_empty()
+    }
 }
 
 struct Asked {
@@ -689,7 +694,10 @@ impl<O: Outside> Session<O> {
             .remove(&old)
             .map_or_else(Vec::new, |v| v.strokes);
         self.scene.renumber(old, sentence);
-        live.call.speech.speak(sentence, &text);
+        // What was drawn without a word is drawn again without one.
+        if !text.is_empty() {
+            live.call.speech.speak(sentence, &text);
+        }
         live.voicing.insert(
             sentence,
             Voicing {
@@ -698,6 +706,7 @@ impl<O: Outside> Session<O> {
                 ..Voicing::default()
             },
         );
+        self.send_silent();
     }
 
     fn thrown_away(&mut self, sentence: u64) {
@@ -743,7 +752,6 @@ impl<O: Outside> Session<O> {
             Voicing {
                 text: asked.text,
                 strokes,
-                silent,
                 ..Voicing::default()
             },
         );
@@ -764,7 +772,7 @@ impl<O: Outside> Session<O> {
                 voicing.sent = true;
                 continue;
             }
-            if !voicing.silent {
+            if !voicing.silent() {
                 return;
             }
             voicing.sent = true;

@@ -593,6 +593,7 @@ impl Turns {
         for number in std::mem::take(&mut self.held) {
             if let Some(sentence) = self.sentences.iter().find(|s| s.number == number)
                 && sentence.heard().is_empty()
+                && !sentence.text.is_empty()
             {
                 let mut words = sentence.text.split_whitespace();
                 let mut short: Vec<&str> = words.by_ref().take(MOST_NAMED_WORDS).collect();

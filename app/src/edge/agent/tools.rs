@@ -549,6 +549,17 @@ fn listing(
     Ok(Wanted::Line { target, edit })
 }
 
+fn ring(around: Vec<String>, name: Option<String>, colour: Colour) -> Result<Wanted, Misuse> {
+    if around.is_empty() || around.len() > MOST_AROUND {
+        return Err(Misuse::Needs("around: one to eight names"));
+    }
+    Ok(Wanted::Ring {
+        around,
+        name,
+        colour,
+    })
+}
+
 fn want(drawing: Drawing) -> Result<Want, Misuse> {
     let mut places = [
         (Side::RightOf, drawing.right_of),
@@ -603,17 +614,7 @@ fn want(drawing: Drawing) -> Result<Want, Misuse> {
             colour,
             via: through(drawing.via)?,
         },
-        Asks::Ring => {
-            let around = drawing.around.unwrap_or_default();
-            if around.is_empty() || around.len() > MOST_AROUND {
-                return Err(Misuse::Needs("around: one to eight names"));
-            }
-            Wanted::Ring {
-                around,
-                name,
-                colour,
-            }
-        }
+        Asks::Ring => ring(drawing.around.unwrap_or_default(), name, colour)?,
         Asks::Path => stroke((drawing.points, drawing.size), (name, colour, place))?,
         Asks::Move => Wanted::Move {
             target: needed(drawing.target.or(name), "target")?,
