@@ -48,6 +48,9 @@ pub(crate) struct Answer {
     /// What a stop took back before it was drawn.
     #[serde(default)]
     pub(crate) not_drawn: Vec<String>,
+    /// Sentences the words threw away before any of them was heard.
+    #[serde(default)]
+    pub(crate) not_said: Vec<String>,
 }
 
 /// The longest line either side accepts.

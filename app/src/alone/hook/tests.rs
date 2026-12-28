@@ -56,6 +56,7 @@ fn the_words_are_quoted() {
         on_board: vec!["erased your \"API\"".to_owned()],
         note: None,
         board: vec!["\"API\": box, left".to_owned()],
+        not_said: Vec::new(),
         not_drawn: Vec::new(),
     };
     let reason = reason("say \"hi\"\nnow", &answer).unwrap_or_default();

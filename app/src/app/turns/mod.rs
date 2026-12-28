@@ -42,6 +42,8 @@ const MOST_SAYS: usize = 16;
 const MOST_WAITING: usize = 500;
 /// How many hand-overs can be taken back.
 const MOST_GIVEN: usize = 4;
+/// How many words of a sentence that was never heard are enough to tell which it was.
+const MOST_NAMED_WORDS: usize = 8;
 
 /// The two clocks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -158,6 +160,17 @@ pub(crate) enum Output {
     /// A remark is finished.
     Remark {
         text: String,
+    },
+    /// The stop had no words after all, so this stopped sentence is said again under a new
+    /// number, with what the pen had not finished of it.
+    Again {
+        old: u64,
+        sentence: u64,
+        text: String,
+    },
+    /// Words threw this stopped sentence away: what the pen had not finished of it goes.
+    Dropped {
+        sentence: u64,
     },
     /// For the log: the person started or stopped talking this long ago.
     Talked {
@@ -331,6 +344,7 @@ struct Given {
     call: u64,
     remarks: Vec<Waiting>,
     cut: bool,
+    not_said: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -355,6 +369,10 @@ pub(crate) struct Turns {
     sentences: VecDeque<Sentence>,
     /// The agent was stopped and hasn't been told.
     cut: bool,
+    /// Sentences words stopped, in order, until it is known that there were words.
+    held: Vec<u64>,
+    /// Sentences thrown away that the agent hasn't been told of.
+    unsaid: Vec<String>,
     /// Speech was told it may forget the sound up to here.
     taken_ms: u64,
     /// The last words are in for the talking up to here.
@@ -365,6 +383,12 @@ impl Turns {
     /// Whether nothing of this sentence may be played or drawn any more.
     pub(crate) const fn is_dead(&self, sentence: u64) -> bool {
         sentence <= self.dead
+    }
+
+    /// Whether this sentence was stopped and may yet be said again, so that what the pen has
+    /// of it is kept.
+    pub(crate) fn is_held(&self, sentence: u64) -> bool {
+        self.held.contains(&sentence)
     }
 
     /// Forgets a call that ended. Sentence numbers go on from where they were.
@@ -440,10 +464,13 @@ impl Turns {
             Input::Played { sentence } => {
                 // The page plays in order, so the earlier ones ended too.
                 for found in &mut self.sentences {
-                    if found.number <= sentence && found.ended.is_none() {
+                    // One it played to its end before a stop reached it is not to be said again.
+                    let heard = found.number == sentence && self.held.contains(&found.number);
+                    if found.number <= sentence && (found.ended.is_none() || heard) {
                         found.ended = Some(Ended::Played);
                     }
                 }
+                self.held.retain(|number| *number != sentence);
             }
             Input::Voice { sentence, words } => {
                 if let Some(found) = self.find(sentence) {
@@ -455,6 +482,7 @@ impl Turns {
                     found.words.clear();
                     found.ended = Some(Ended::Stopped);
                 }
+                self.held.retain(|number| *number != sentence);
             }
             Input::PageLost => self.lose(out),
             Input::SpeechLost => {
@@ -552,15 +580,69 @@ impl Turns {
 
     /// The person stopped the agent.
     fn interrupt(&mut self, out: &mut Vec<Output>) {
+        // Kept until it is known that there were words: it may have been noise.
+        let live = self.sentences.iter().filter(|s| s.ended.is_none());
+        self.held.extend(live.map(|s| s.number));
         self.stop(out);
         self.remark.cut = true;
     }
 
+    /// The held sentences are gone. Those never heard at all are named to the agent; of the
+    /// others, `heard_of_you` says how far they got.
+    fn throw_away(&mut self, out: &mut Vec<Output>) {
+        for number in std::mem::take(&mut self.held) {
+            if let Some(sentence) = self.sentences.iter().find(|s| s.number == number)
+                && sentence.heard().is_empty()
+            {
+                let mut words = sentence.text.split_whitespace();
+                let mut short: Vec<&str> = words.by_ref().take(MOST_NAMED_WORDS).collect();
+                if words.next().is_some() {
+                    short.push("…");
+                }
+                if self.unsaid.len() >= MOST_SENTENCES {
+                    self.unsaid.remove(0);
+                }
+                self.unsaid.push(short.join(" "));
+            }
+            out.push(Output::Dropped { sentence: number });
+        }
+    }
+
+    /// There were no words after all: the held sentences are said again, in order, each from
+    /// its start.
+    fn say_again(&mut self, out: &mut Vec<Output>) {
+        for old in std::mem::take(&mut self.held) {
+            let Some(at) = self.sentences.iter().position(|s| s.number == old) else {
+                continue;
+            };
+            let Some(gone) = self.sentences.remove(at) else {
+                continue;
+            };
+            self.sentence = self.sentence.saturating_add(1);
+            self.sentences.push_back(Sentence {
+                number: self.sentence,
+                text: gone.text.clone(),
+                words: Vec::new(),
+                played_ms: 0,
+                ended: None,
+            });
+            out.push(Output::Again {
+                old,
+                sentence: self.sentence,
+                text: gone.text,
+            });
+        }
+    }
+
     /// Whatever was unfinished is gone.
     fn lose(&mut self, out: &mut Vec<Output>) {
+        let live = self.sentences.iter().filter(|s| s.ended.is_none());
+        self.held.extend(live.map(|s| s.number));
         if self.live() || self.floor == Floor::Ducked {
             self.stop(out);
         }
+        // Nothing will be said again, so the agent is told what was never heard.
+        self.throw_away(out);
     }
 
     fn talking(&mut self, at_ms: u64, out: &mut Vec<Output>) {
@@ -755,6 +837,7 @@ impl Turns {
                 self.waiting.insert(at.min(self.waiting.len()), remark);
             }
             self.cut = self.cut || given.cut;
+            self.unsaid.splice(0..0, given.not_said);
             // They will be handed over again, as new.
             self.owed = None;
         }
@@ -791,13 +874,22 @@ impl Turns {
         if self.given.len() >= MOST_GIVEN {
             self.given.pop_front();
         }
-        self.given.push_back(Given { call, remarks, cut });
+        self.given.push_back(Given {
+            call,
+            remarks,
+            cut,
+            not_said: Vec::new(),
+        });
         out.push(Output::HandedOver);
         Some(said)
     }
 
     /// What a `say` or `listen` is answered with.
-    fn told(&mut self, said: Option<(String, bool)>) -> Told {
+    fn told(&mut self, call: u64, said: Option<(String, bool)>) -> Told {
+        let not_said = std::mem::take(&mut self.unsaid);
+        if let Some(given) = self.given.back_mut().filter(|given| given.call == call) {
+            given.not_said.clone_from(&not_said);
+        }
         let heard_of_you = self.heard_of_you();
         let (said, unsure) = said.map_or((None, false), |(said, unsure)| (Some(said), unsure));
         Told {
@@ -805,12 +897,14 @@ impl Turns {
             unsure,
             heard_of_you,
             answer_first: None,
+            not_said,
         }
     }
 
     fn hook_asks(&mut self, clock: Clock, hook: u64, out: &mut Vec<Output>) {
         let (said, unsure) = Self::joined(&self.waiting);
-        if self.listening.is_some() || self.hook.is_some() || said.is_empty() {
+        let undecided = !self.held.is_empty();
+        if self.listening.is_some() || self.hook.is_some() || undecided || said.is_empty() {
             out.push(Output::Hooked { hook, told: None });
             return;
         }
@@ -832,6 +926,7 @@ impl Turns {
                 unsure,
                 heard_of_you: parts.join(" "),
                 answer_first: None,
+                not_said: self.unsaid.clone(),
             }),
         });
     }
@@ -845,6 +940,7 @@ impl Turns {
             .drain(..hold.count.min(self.waiting.len()))
             .collect();
         self.cut = false;
+        self.unsaid.clear();
         self.sentences.retain(|sentence| sentence.ended.is_none());
         out.push(Output::HandedOver);
         if !shown.is_empty() {
@@ -916,14 +1012,13 @@ impl Turns {
         if self.talking_now() || !self.closing.is_empty() || !self.remark.open() {
             return;
         }
+        let words = self
+            .remark
+            .segments
+            .iter()
+            .any(|s| classify(&s.text) == Words::Real);
         if self.remark.segments.is_empty() {
-            // They stopped the agent, and then there were no words after all. There is
-            // nothing to hand over, and the agent may carry on.
-            self.remark = Remark::default();
-            self.cut = self.cut && !self.waiting.is_empty();
-            if !self.cut {
-                out.push(Output::Wordless);
-            }
+            self.no_words(out);
             return;
         }
         let text = self.remark.text();
@@ -938,6 +1033,12 @@ impl Turns {
         if !stalled && self.mic_ms.saturating_sub(self.remark.quiet_ms) < wait {
             return;
         }
+        // Listening noises after a stop are no reason to lose what was queued.
+        if !words && !self.held.is_empty() {
+            self.no_words(out);
+            return;
+        }
+        self.throw_away(out);
         let doubtful = self.remark.doubtful();
         self.remark = Remark::default();
         self.take_sound(self.resolved_ms, out);
@@ -951,6 +1052,18 @@ impl Turns {
         self.waiting.push_back(Waiting { text, doubtful });
     }
 
+    /// They stopped the agent, and then there were no words after all. There is nothing to hand
+    /// over, and the agent carries on where it was.
+    fn no_words(&mut self, out: &mut Vec<Output>) {
+        self.remark = Remark::default();
+        self.cut = self.cut && !self.waiting.is_empty();
+        self.take_sound(self.resolved_ms, out);
+        self.say_again(out);
+        if !self.cut {
+            out.push(Output::Wordless);
+        }
+    }
+
     /// Somebody is talking, or their remark isn't finished.
     fn busy(&self) -> bool {
         self.talking_now() || !self.closing.is_empty() || self.remark.open()
@@ -960,7 +1073,8 @@ impl Turns {
     /// stays, and so do the ones behind it.
     fn answer_says(&mut self, clock: Clock, out: &mut Vec<Output>) {
         while let Some(say) = self.says.front() {
-            if self.hook.is_some() {
+            // Nor before it is known what becomes of the sentences already stopped.
+            if self.hook.is_some() || !self.held.is_empty() {
                 return;
             }
             let speaking = self.talking_now() || !self.closing.is_empty();
@@ -992,7 +1106,7 @@ impl Turns {
             };
             if cut_in {
                 let said = self.hand_over(call, out);
-                let told = self.told(said);
+                let told = self.told(call, said);
                 let words = told.said.clone();
                 out.push(Output::CutIn { call, told });
                 if let Some(words) = words {
@@ -1036,7 +1150,7 @@ impl Turns {
         } else {
             None
         };
-        let told = self.told(said);
+        let told = self.told(call, said);
         let words = told.said.clone();
         out.push(Output::Listened { call, told });
         if let Some(words) = words {

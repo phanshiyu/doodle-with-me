@@ -515,6 +515,17 @@ impl Scene {
         before != self.pending.len()
     }
 
+    /// What a sentence drew and has still to draw now belongs to another number: it is being
+    /// said again.
+    pub(crate) fn renumber(&mut self, from: u64, to: u64) {
+        for item in self.items.iter_mut().filter(|item| item.sentence == from) {
+            item.sentence = to;
+        }
+        for pending in self.pending.iter_mut().filter(|p| p.sentence == from) {
+            pending.sentence = to;
+        }
+    }
+
     /// What a stop took back since the agent was last told.
     pub(crate) fn taken_back(&mut self) -> Vec<String> {
         std::mem::take(&mut self.taken_back)

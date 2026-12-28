@@ -163,6 +163,7 @@ fn said(text: &str, heard: &str) -> Told {
         unsure: false,
         heard_of_you: heard.to_owned(),
         answer_first: None,
+        not_said: Vec::new(),
     }
 }
 
@@ -475,6 +476,8 @@ fn a_say_while_the_person_is_still_talking_returns_without_words() {
             unsure: false,
             heard_of_you: String::new(),
             answer_first: None,
+            not_said: Vec::new(),
+            not_said: Vec::new(),
         })
     );
 }
@@ -611,6 +614,8 @@ fn listen_gives_up_after_90_seconds() {
             unsure: false,
             heard_of_you: String::new(),
             answer_first: None,
+            not_said: Vec::new(),
+            not_said: Vec::new(),
         })
     );
 }
@@ -913,4 +918,115 @@ fn words_a_hook_or_a_look_took_are_owed_an_answer_too() {
         listened(&sim.give(listen(2))),
         Some(reminded("Add a cache."))
     );
+}
+
+/// Three sentences queued, the first half heard, and a sound that reads as a word while it lasts.
+fn stopped_by(sim: &mut Sim, settled: &str) -> Vec<Output> {
+    sim.say(1, "First of all the queue");
+    sim.say(2, "Second the worker reads from it");
+    sim.say(3, "Third the worker writes it down");
+    sim.give(Input::Progress {
+        sentence: 1,
+        played_ms: 250,
+    });
+    sim.talk();
+    sim.pass(300);
+    assert!(stopped(&sim.partial("Stop")));
+    let mut out = sim.quiet(settled);
+    out.extend(sim.pass(2_000));
+    out
+}
+
+fn again(out: &[Output]) -> Vec<(u64, u64)> {
+    out.iter()
+        .filter_map(|o| match o {
+            Output::Again { old, sentence, .. } => Some((*old, *sentence)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_stop_with_no_words_says_the_sentences_again() {
+    let mut sim = Sim::default();
+    let out = stopped_by(&mut sim, "");
+    assert_eq!(again(&out), [(1, 4), (2, 5), (3, 6)]);
+    assert!(!sim.turns.is_dead(4));
+    assert_eq!(cut_in(&out), None);
+}
+
+#[test]
+fn a_say_made_after_such_a_stop_waits_and_is_queued_behind() {
+    let mut sim = Sim::default();
+    sim.say(1, "First of all the queue");
+    sim.talk();
+    sim.pass(300);
+    sim.partial("Stop");
+    let mut out = sim.give(Input::Say {
+        call: 2,
+        text: "Then the database.".to_owned(),
+    });
+    out.extend(sim.give(Input::Say {
+        call: 3,
+        text: "And a cache.".to_owned(),
+    }));
+    assert_eq!(out, [], "nothing is decided yet");
+    out.extend(sim.quiet(""));
+    out.extend(sim.pass(200));
+    let queued: Vec<u64> = out
+        .iter()
+        .filter_map(|o| match o {
+            Output::Queued { sentence, .. } => Some(*sentence),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(again(&out), [(1, 2)]);
+    assert_eq!(queued, [3, 4]);
+    assert_eq!(cut_in(&out), None);
+}
+
+#[test]
+fn listening_noises_after_a_stop_throw_nothing_away() {
+    let mut sim = Sim::default();
+    let out = stopped_by(&mut sim, "Mm-hm.");
+    assert_eq!(again(&out).len(), 3);
+}
+
+#[test]
+fn words_throw_them_away_and_name_the_ones_never_heard() {
+    let mut sim = Sim::default();
+    let mut out = stopped_by(&mut sim, "Not a queue, a stream.");
+    assert_eq!(again(&out), []);
+    assert_eq!(
+        out.iter()
+            .filter(|o| matches!(o, Output::Dropped { .. }))
+            .count(),
+        3
+    );
+    out.extend(sim.give(listen(9)));
+    let told = listened(&out);
+    assert_eq!(
+        told.as_ref().map(|t| t.heard_of_you.as_str()),
+        Some("First of")
+    );
+    assert_eq!(
+        told.map(|t| t.not_said),
+        Some(vec![
+            "Second the worker reads from it".to_owned(),
+            "Third the worker writes it down".to_owned()
+        ])
+    );
+}
+
+#[test]
+fn a_sentence_that_ended_before_the_stop_reached_the_page_is_not_said_twice() {
+    let mut sim = Sim::default();
+    sim.say(1, "First of all the queue");
+    sim.talk();
+    sim.pass(300);
+    sim.partial("Stop");
+    sim.give(Input::Played { sentence: 1 });
+    let mut out = sim.quiet("");
+    out.extend(sim.pass(1_000));
+    assert_eq!(again(&out), []);
 }
