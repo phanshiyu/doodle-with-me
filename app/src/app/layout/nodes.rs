@@ -17,6 +17,9 @@ use super::snap;
 const ROW_FONT: u16 = 16;
 const ROW: f64 = 22.0;
 
+/// The most letters to a line of the words on an arrow, so that they fit between two cells.
+const ARROW_WORDS: usize = 12;
+
 /// Where things were when a diagram is changed, by key.
 #[derive(Debug, Default)]
 pub(crate) struct Was {
@@ -138,7 +141,7 @@ fn edge_room(edge: &Edge) -> (f64, f64) {
     if edge.label.is_empty() {
         return (0.0, 0.0);
     }
-    let (w, h) = room(&wrap(&edge.label, 18), FONT);
+    let (w, h) = room(&wrap(&edge.label, ARROW_WORDS), FONT);
     (w + 16.0, h + 8.0)
 }
 
@@ -459,7 +462,7 @@ fn edge_pieces(
             way
         };
         let mut mark = piece::path(Kind::Arrow, &way, Colour::Plain);
-        mark.label = wrap(&edge.label, 18);
+        mark.label = wrap(&edge.label, ARROW_WORDS);
         mark.dashed = edge.dashed;
         mark.tail = Some(edge.tail);
         mark.head = Some(edge.head);

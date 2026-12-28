@@ -61,13 +61,7 @@ impl Way {
                 let ends = [l.from, l.to];
                 ends.contains(&End::Node(before)) && ends.contains(&End::Node(after))
             })
-            .map(|l| {
-                if self.across {
-                    l.words.0 + 20.0
-                } else {
-                    l.words.1 + 20.0
-                }
-            })
+            .map(|l| if self.across { l.words.0 } else { l.words.1 })
             .fold(0.0, f64::max)
     }
 

@@ -277,7 +277,8 @@ export class Board {
     const gone = replacing
       ? members.filter((element) => !element.isDeleted && !kept.has(element.id))
       : [];
-    this.#write([...made, ...gone.map((element) => newElementWith(element, { isDeleted: true }))], "agent");
+    const together = replacing && made.length > 1;
+    this.#write([...made, ...gone.map((element) => newElementWith(element, { isDeleted: true }))], "agent", together);
   }
 
   /** The cursor goes where the pen is. */
@@ -546,7 +547,7 @@ export class Board {
   }
 
   /** `by` the agent: what the pen draws. By the app: what it already has. */
-  #write(elements: readonly Element[], by: "agent" | "app"): void {
+  #write(elements: readonly Element[], by: "agent" | "app", together = false): void {
     if (elements.length === 0) return;
     const local = new Map(this.#scene().map((element) => [element.id, element]));
     const next = new Map<string, Element>();
@@ -567,7 +568,7 @@ export class Board {
       }
       next.set(element.id, written);
     }
-    this.#apply(next);
+    this.#apply(next, together);
     // Excalidraw may number new elements as it takes them in, so remember what it kept.
     for (const element of this.#scene()) {
       if (!next.has(element.id)) continue;
@@ -591,8 +592,10 @@ export class Board {
     this.report();
   }
 
-  /** Swaps in `next` by id and keeps everything else, the person's half-drawn shape included. */
-  #apply(next: ReadonlyMap<string, Element>): void {
+  /** Swaps in `next` by id and keeps everything else, the person's half-drawn shape included.
+   * `together`: these are the parts of one thing, to be stacked in the order given. A part added
+   * to a thing that is there would otherwise land on top, over its words. */
+  #apply(next: ReadonlyMap<string, Element>, together = false): void {
     const scene = this.#scene();
     const clean = this.#changes.clean(scene.filter((element) => !next.has(element.id)));
     const rest = new Map(next);
@@ -600,8 +603,15 @@ export class Board {
       rest.delete(element.id);
       return next.get(element.id) ?? element;
     });
+    let all = [...elements, ...rest.values()];
+    if (together) {
+      const first = all.findIndex((element) => next.has(element.id));
+      const others = all.filter((element) => !next.has(element.id));
+      // Excalidraw numbers again whatever is out of the order it is given.
+      all = [...others.slice(0, first), ...next.values(), ...others.slice(first)];
+    }
     this.#api.updateScene({
-      elements: [...elements, ...rest.values()],
+      elements: all,
       captureUpdate: CaptureUpdateAction.NEVER,
     });
     this.#changes.absorb(this.#scene(), clean);
