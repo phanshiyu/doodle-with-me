@@ -1121,6 +1121,8 @@ fn drawing_without_a_word_is_not_an_answer() {
     let mut sim = Sim::default();
     sim.give(listen(1));
     sim.remark("How does the queue work?");
-    sim.say(2, "");
+    let drawn = sim.say(2, "");
+    // While it is still being drawn nothing is held.
+    sim.give(Input::Played { sentence: drawn });
     assert!(asked_first(&hook(&mut sim, 3)));
 }
