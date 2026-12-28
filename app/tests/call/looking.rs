@@ -107,16 +107,13 @@ pub(crate) fn the_board_is_seen() -> Option<()> {
             { "kind": "arrow", "from": "API", "to": "Queue" },
         ] }),
     );
-    assert_eq!(mcp.result(drawn), json!({ "queued": true }));
+    assert_eq!(mcp.result(drawn).get("queued"), Some(&json!(true)));
     let say = page.message("say");
     let looked = mcp.tool("look", &json!({}));
     draw(&page, &say);
     let seen = mcp.result(looked);
     assert_eq!(seen.get("clean"), Some(&json!(true)), "{seen}");
-    assert_eq!(
-        seen.pointer("/things/0"),
-        Some(&json!("\"API\": box, left"))
-    );
+    assert_eq!(seen.pointer("/things/0"), Some(&json!("\"API\" A1: box")));
     assert_eq!(
         seen.pointer("/things/2"),
         Some(&json!("\"API to Queue\": arrow \"API\" > \"Queue\""))
@@ -237,7 +234,7 @@ fn seen_without_words(mcp: &mut Mcp, page: &mut Page) {
         "say",
         &json!({ "text": "And a store goes here now.", "draw": [{ "kind": "box", "label": "Store" }] }),
     );
-    assert_eq!(mcp.result(drawn), json!({ "queued": true }));
+    assert_eq!(mcp.result(drawn).get("queued"), Some(&json!(true)));
     page.message("say");
     let looked = mcp.tool("look", &json!({}));
     page.say(STOP_THAT, 600);
@@ -250,11 +247,17 @@ fn seen_without_words(mcp: &mut Mcp, page: &mut Page) {
     let cut = mcp.result(looked);
     assert_eq!(cut.get("cut_in"), Some(&json!(true)), "{cut}");
     assert_eq!(cut.get("said"), Some(&json!("Stop that.")), "{cut}");
-    // The box it had not drawn is gone, said once, and `look` does not ask for it again.
+    // The box it had not drawn is gone and said once. `look` lists it as missing until it is
+    // drawn, so that it is not forgotten.
     assert_eq!(cut.get("not_drawn"), Some(&json!(["\"Store\""])), "{cut}");
     let looked = mcp.tool("look", &json!({}));
     let seen = mcp.result(looked);
-    assert!(!seen.to_string().contains("Store"), "{seen}");
+    let rules: Vec<&str> = seen
+        .pointer("/problems/0/rule")
+        .and_then(Value::as_str)
+        .into_iter()
+        .collect();
+    assert_eq!(rules, ["missing"], "{seen}");
 }
 
 /// The agent's memory is compacted: the hook tells the app, and the next thing handed over
@@ -278,7 +281,7 @@ fn after_forgetting(mcp: &mut Mcp, scratch: &Scratch, page: &Page) {
         .get("board_now")
         .map(Value::to_string)
         .unwrap_or_default();
-    assert!(board.contains(r#"\"API\": box"#), "{heard}");
+    assert!(board.contains(r#"\"API\" A1: box"#), "{heard}");
     let listen = mcp.tool("listen", &json!({}));
     page.say(QUEUE, 600);
     let heard = mcp.result(listen);
@@ -292,7 +295,7 @@ fn drawing(mcp: &mut Mcp, page: &mut Page, label: &str) {
         &json!({ "text": "And this one goes right about here now.",
                  "draw": [{ "kind": "box", "label": label }] }),
     );
-    assert_eq!(mcp.result(said), json!({ "queued": true }));
+    assert_eq!(mcp.result(said).get("queued"), Some(&json!(true)));
     let sentence = number(&page.message("say"), "sentence");
     page.send(
         &json!({ "type": "progress", "sentence": sentence, "played_ms": 100, "finished": [] }),

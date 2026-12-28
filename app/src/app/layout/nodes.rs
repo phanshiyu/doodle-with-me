@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::page::{Colour, Head, Kind};
-use crate::scene::{Point, Rect, ThingKind};
+use crate::scene::{Cells, Point, Rect, ThingKind};
 
-use super::doc::{Edge, Graph, Node, NodeShape};
+use super::doc::{Body, Doc, Edge, Graph, Node, NodeShape};
 use super::geometry::{FONT, count, letters, room, step, wrap};
 use super::graph::{self, End, Frame, Input, Link, Part, Placed};
 use super::keep::{self, Kept};
@@ -22,6 +22,23 @@ pub(crate) struct Was {
     pub(crate) rects: BTreeMap<String, Rect>,
     /// The person's own things.
     pub(crate) theirs: Vec<Rect>,
+    /// Where parts have been put by cell, which the layout does not change.
+    pub(crate) pins: BTreeMap<String, Rect>,
+}
+
+/// The places a plan itself fixes, by key.
+pub(super) fn fixed(doc: &Doc) -> Vec<(String, Rect)> {
+    let (Body::Flow(graph) | Body::State(graph) | Body::Tables(graph)) = &doc.body else {
+        return Vec::new();
+    };
+    graph
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            let cells = Cells::read(node.at.as_deref()?)?;
+            Some((node_key(&node.id), cells.spot(size(node))))
+        })
+        .collect()
 }
 
 fn words_of(node: &Node) -> String {
@@ -44,7 +61,7 @@ fn size(node: &Node) -> (f64, f64) {
         NodeShape::Service | NodeShape::Rounded => ((w + 36.0).max(140.0), (h + 30.0).max(60.0)),
         NodeShape::Stadium => ((w + 48.0).max(120.0), (h + 24.0).max(52.0)),
         NodeShape::Database => ((w + 36.0).max(130.0), (h + 56.0).max(96.0)),
-        NodeShape::Queue => ((w + 76.0).max(160.0), (h + 32.0).max(64.0)),
+        NodeShape::Queue => ((w + 96.0).max(170.0), (h + 32.0).max(64.0)),
         NodeShape::Cache => ((w + 48.0).max(140.0), (h + 40.0).max(70.0)),
         NodeShape::Storage => ((w + 56.0).max(130.0), (h + 52.0).max(90.0)),
         NodeShape::Cloud => (
@@ -64,6 +81,46 @@ fn size(node: &Node) -> (f64, f64) {
         NodeShape::End => return (34.0, 34.0),
     };
     (step(width), step(height))
+}
+
+/// The size of each node. Those that stand side by side as copies of one another, in the same
+/// area with the same shape and the same things before and after, are all as large as the
+/// largest. A node outside any area has its own size.
+fn sizes(graph: &Graph) -> Vec<(f64, f64)> {
+    let alike = |node: &Node| {
+        let mut before: Vec<&str> = Vec::new();
+        let mut after: Vec<&str> = Vec::new();
+        for edge in &graph.edges {
+            if edge.to == node.id {
+                before.push(&edge.from);
+            }
+            if edge.from == node.id {
+                after.push(&edge.to);
+            }
+        }
+        before.sort_unstable();
+        after.sort_unstable();
+        // An area is what shows they belong together.
+        node.area
+            .is_some()
+            .then_some((node.area, node.shape, before, after))
+    };
+    let kinds: Vec<_> = graph.nodes.iter().map(alike).collect();
+    let own: Vec<(f64, f64)> = graph.nodes.iter().map(size).collect();
+    kinds
+        .iter()
+        .zip(&own)
+        .map(|(kind, &size)| {
+            if kind.is_none() {
+                return size;
+            }
+            kinds
+                .iter()
+                .zip(&own)
+                .filter(|(other, _)| *other == kind)
+                .fold(size, |all, (_, s)| (all.0.max(s.0), all.1.max(s.1)))
+        })
+        .collect()
 }
 
 const fn kind_of(shape: NodeShape) -> Kind {
@@ -102,13 +159,11 @@ fn input(graph: &Graph) -> Input {
         parts: graph
             .nodes
             .iter()
-            .map(|node| {
-                let (width, height) = size(node);
-                Part {
-                    width,
-                    height,
-                    area: node.area,
-                }
+            .zip(sizes(graph))
+            .map(|(node, (width, height))| Part {
+                width,
+                height,
+                area: node.area,
             })
             .collect(),
         frames: graph
@@ -242,7 +297,18 @@ fn places(graph: &Graph, input: &Input, origin: Point, was: &Was) -> Placed {
         theirs: was.theirs.clone(),
     };
     if kept.parts.iter().chain(&kept.frames).any(Option::is_some) {
-        return keep::arrange(input, &kept);
+        let mut placed = keep::arrange(input, &kept);
+        if !was.pins.is_empty() {
+            for (rect, node) in placed.parts.iter_mut().zip(&graph.nodes) {
+                if let Some(pin) = was.pins.get(&node_key(&node.id)) {
+                    *rect = *pin;
+                }
+            }
+            let parts: Vec<Option<Rect>> = placed.parts.iter().copied().map(Some).collect();
+            let areas = keep::frames(input, &parts, &kept.frames);
+            placed.frames = areas.into_iter().map(Option::unwrap_or_default).collect();
+        }
+        return placed;
     }
     let mut placed = graph::arrange(input);
     for rect in placed.parts.iter_mut().chain(&mut placed.frames) {
@@ -273,6 +339,7 @@ fn node_piece(graph: &Graph, node: &Node, rect: Rect, names: &mut Names) -> Piec
     let colour = node.colour.unwrap_or_else(|| node.shape.colour());
     let mut mark = piece::boxed(kind_of(node.shape), rect, &words, colour);
     mark.form = node.shape.form();
+    mark.count.clone_from(&node.count);
     if !node.rows.is_empty() {
         mark.titled = true;
         mark.rows.clone_from(&node.rows);
@@ -498,6 +565,79 @@ pub(super) fn pieces(graph: &Graph, origin: Point, was: &Was) -> Vec<Piece> {
     told(nodes, edges, keys)
 }
 
+/// The most names one finding lists.
+const MOST_NAMED: usize = 4;
+
+/// Arrows with no words on them.
+fn unsaid(graph: &Graph) -> Option<String> {
+    let label = |id: &str| {
+        graph
+            .nodes
+            .iter()
+            .find(|n| n.id == id)
+            .map(|n| n.label.lines().next().unwrap_or_default().to_owned())
+            .or_else(|| {
+                graph
+                    .areas
+                    .iter()
+                    .find(|a| a.id == id)
+                    .map(|a| a.title.clone())
+            })
+            .unwrap_or_default()
+    };
+    let silent: Vec<String> = graph
+        .edges
+        .iter()
+        .filter(|e| e.label.is_empty())
+        .map(|e| format!("{} -> {}", label(&e.from), label(&e.to)))
+        .collect();
+    (!silent.is_empty()).then(|| {
+        format!(
+            "mild: {} of {} arrows say nothing, such as {}; give each a few words for what flows",
+            silent.len(),
+            graph.edges.len(),
+            silent
+                .iter()
+                .take(MOST_NAMED)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })
+}
+
+/// Parts joined to nothing, in a diagram that joins the others. Words and copies side by side in
+/// an area that an arrow reaches are not alone.
+fn alone(graph: &Graph) -> Vec<String> {
+    if graph.edges.is_empty() {
+        return Vec::new();
+    }
+    let joined = |id: &str| graph.edges.iter().any(|e| e.from == id || e.to == id);
+    let reached = |mut area: Option<usize>| {
+        for _ in 0..8 {
+            let Some(found) = area.and_then(|a| graph.areas.get(a)) else {
+                return false;
+            };
+            if joined(&found.id) {
+                return true;
+            }
+            area = found.parent;
+        }
+        false
+    };
+    graph
+        .nodes
+        .iter()
+        .filter(|n| n.shape != NodeShape::Text && !joined(&n.id) && !reached(n.area))
+        .map(|n| {
+            format!(
+                "\"{}\" is joined to nothing; join it or leave it out",
+                n.label.lines().next().unwrap_or_default()
+            )
+        })
+        .collect()
+}
+
 /// What a kind of diagram says is odd about a graph.
 pub(super) fn odd(graph: &Graph, tables: bool, states: bool) -> Vec<String> {
     let mut found = Vec::new();
@@ -516,6 +656,10 @@ pub(super) fn odd(graph: &Graph, tables: bool, states: bool) -> Vec<String> {
         if states && graph.nodes.len() > 1 && !joined(&node.id) {
             found.push(format!("the state \"{}\" connects to nothing", node.label));
         }
+    }
+    if !tables && !states {
+        found.extend(unsaid(graph));
+        found.extend(alone(graph));
     }
     for (a, area) in graph.areas.iter().enumerate() {
         let held = graph.nodes.iter().any(|n| n.area == Some(a))

@@ -85,6 +85,7 @@ const markAt = (value: unknown, deep: number): Mark => {
     ...(f["tail"] === undefined ? {} : { tail: head(f["tail"]) }),
     ...(f["head"] === undefined ? {} : { head: head(f["head"]) }),
     ...(f["font"] === undefined ? {} : { font: size(f["font"]) }),
+    ...(f["count"] === undefined ? {} : { count: text(f["count"]) }),
     ...(f["with"] === undefined
       ? {}
       : { with: deep > 0 ? fail("nested") : list((item) => markAt(item, deep + 1))(f["with"]) }),

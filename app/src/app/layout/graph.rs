@@ -596,9 +596,13 @@ fn level(blocks: &[Block], ties: &[Tie]) -> Vec<(f64, f64)> {
         deep = deep.max(size.main);
     }
     // What nothing joins: a few to a row, so that ten services don't make one long line.
-    let columns = (1..=5_usize)
-        .find(|&c| c.saturating_mul(c) >= alone.len())
-        .unwrap_or(5);
+    let columns = if alone.len() <= 4 {
+        alone.len()
+    } else {
+        (1..=5_usize)
+            .find(|&c| c.saturating_mul(c) >= alone.len())
+            .unwrap_or(5)
+    };
     let mut main = if across > 0.0 { deep + BETWEEN } else { 0.0 };
     for row in alone.chunks(columns.max(1)) {
         let mut at = 0.0;

@@ -213,6 +213,7 @@ impl<O: Outside> Session<O> {
     pub(super) fn news(&mut self, asker: Asker) -> News {
         let told = self.scene.tell();
         let not_drawn = self.scene.taken_back();
+        let cells = self.scene.cells_line(&told.changed);
         let Some(live) = &mut self.live else {
             return News::default();
         };
@@ -251,7 +252,12 @@ impl<O: Outside> Session<O> {
             taken_back: not_drawn.clone(),
         });
         News {
-            on_board: told.lines,
+            on_board: {
+                // Where what they touched is now.
+                let mut lines = told.lines;
+                lines.extend(cells.filter(|_| !lines.is_empty()));
+                lines
+            },
             pictures,
             note,
             board,

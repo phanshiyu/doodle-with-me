@@ -47,6 +47,19 @@ pub(super) fn room(text: &str, font: u16) -> (f64, f64) {
     (width, height)
 }
 
+/// The size of the lines of a list.
+const ITEM: u16 = 16;
+
+/// How large a list has to be for its heading and lines.
+pub(crate) fn list_size(heading: &str, rows: &[String]) -> (f64, f64) {
+    let widest = rows
+        .iter()
+        .map(|r| wide(r, ITEM) + 32.0)
+        .fold(wide(heading, FONT) + 36.0, f64::max);
+    let lines = count(rows.len());
+    (step(widest.max(200.0)), lines.mul_add(22.0, 60.0))
+}
+
 /// Up to a multiple of twenty, so that things of much the same words line up.
 pub(super) fn step(width: f64) -> f64 {
     (width / 20.0).ceil() * 20.0

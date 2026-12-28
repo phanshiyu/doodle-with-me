@@ -12,6 +12,8 @@ pub(crate) enum Side {
     Inside,
     /// In the same room as another path, so that several make one picture.
     Over,
+    /// On the board's grid: `of` is a cell or a block of them.
+    At,
 }
 
 /// Where a thing goes, said by the name of another.
@@ -31,6 +33,8 @@ pub(crate) enum Wanted {
         name: Option<String>,
         colour: Colour,
         place: Option<Place>,
+        /// How many of it, when it stands for several.
+        count: Option<String>,
     },
     /// An arrow or a line between two things.
     Link {
@@ -40,6 +44,8 @@ pub(crate) enum Wanted {
         label: String,
         name: Option<String>,
         colour: Colour,
+        /// Cells the line goes through.
+        via: Vec<String>,
     },
     /// A ring around things, to point them out.
     Ring {
@@ -63,6 +69,24 @@ pub(crate) enum Wanted {
     },
     Erase {
         target: String,
+    },
+    /// A heading with its lines under it.
+    List {
+        heading: String,
+        lines: Vec<String>,
+        name: Option<String>,
+        colour: Colour,
+        place: Option<Place>,
+    },
+    /// Changes one line of a list.
+    Line {
+        target: String,
+        edit: Edit,
+    },
+    /// Changes how many a thing stands for.
+    Count {
+        target: String,
+        count: String,
     },
     /// A part of a diagram, by its name.
     Show {
@@ -99,6 +123,8 @@ pub(crate) struct Stock {
     pub(crate) changed: Vec<String>,
     pub(crate) moved: Vec<String>,
     pub(crate) gone: Vec<String>,
+    /// The cell of each part.
+    pub(crate) cells: Vec<(String, String)>,
 }
 
 /// What a waiting `say`, `listen` or hook is told about the person.
@@ -141,8 +167,8 @@ pub(crate) struct Seen {
     pub(crate) kind: &'static str,
     /// The person drew it, or changed it since the agent did.
     pub(crate) by_them: bool,
-    /// Where on the drawing, such as "top left".
-    pub(crate) at: &'static str,
+    /// Its cell on the board's grid, or the block it covers.
+    pub(crate) at: String,
     /// The words written in or on it, which are board text.
     pub(crate) board_text: Option<String>,
     /// What an arrow or line joins.
@@ -151,6 +177,29 @@ pub(crate) struct Seen {
     pub(crate) around: Vec<String>,
     /// The diagram it is in, when there are several.
     pub(crate) diagram: Option<String>,
+    /// How many it stands for.
+    pub(crate) count: Option<String>,
+}
+
+/// What happens to a list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Edit {
+    Add(String),
+    Strike(String),
+    Reword { from: String, to: String },
+}
+
+/// A line of a list as it is written in its box: a struck one begins with `~`.
+pub(crate) const STRUCK: char = '~';
+/// What every line of a list begins with.
+pub(crate) const BULLET: &str = "• ";
+
+/// A count of things as it may be written on one: a number up to four digits, or `N`.
+pub(crate) fn many(text: &str) -> Option<String> {
+    let text = text.trim().trim_start_matches(['x', '×']);
+    let number = (1..=4).contains(&text.len()) && text.chars().all(|c| c.is_ascii_digit());
+    (number && text != "0" && text != "1" || text.eq_ignore_ascii_case("n"))
+        .then(|| text.to_uppercase())
 }
 
 /// What `look` is asked for.
@@ -210,7 +259,16 @@ impl Seen {
             let more = if short.len() < flat.len() { "…" } else { "" };
             format!("\"{}{more}\"", short.replace('"', "'"))
         };
-        let mut line = format!("{}: {}", quoted(&self.name), self.kind);
+        let cell = if self.connects.is_none() {
+            format!(" {}", self.at)
+        } else {
+            String::new()
+        };
+        let mut line = format!("{}{cell}: {}", quoted(&self.name), self.kind);
+        if let Some(count) = &self.count {
+            line.push_str(" ×");
+            line.push_str(count);
+        }
         if let Some([from, to]) = &self.connects {
             let joined = format!(" {} > {}", quoted(from), quoted(to));
             line.push_str(&joined);
@@ -230,10 +288,6 @@ impl Seen {
         }
         if self.by_them {
             line.push_str(", theirs");
-        }
-        if self.connects.is_none() {
-            let at = format!(", {}", self.at);
-            line.push_str(&at);
         }
         line
     }

@@ -64,6 +64,8 @@ export interface Mark {
   head?: Head;
   /** The size of its words, when not the usual. */
   font?: number;
+  /** How many it stands for, a number or `N`: drawn as a stack with the count on it. */
+  count?: string;
   /** Marks drawn and moved with it, each named `shape~number`. */
   with?: Mark[];
 }
