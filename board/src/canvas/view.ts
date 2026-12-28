@@ -44,6 +44,8 @@ const AHEAD = 0.15;
 /** When everything no longer fits, zoom out this much further, so that the zoom changes seldom. */
 const ROOM_TO_GROW = 0.8;
 const REPORT_AFTER_MS = 200;
+/** The editor takes a moment to be where it was put. Until then a difference is ours. */
+const SETTLING_MS = 100;
 
 const isZoom = (zoom: number): zoom is NormalizedZoomValue => zoom >= 0.1 && zoom <= 30;
 
@@ -59,6 +61,7 @@ export class View {
   /** Where the view was last seen, whoever put it there. */
   #seen: Place | undefined;
   #inputAt = Number.NEGATIVE_INFINITY;
+  #putAt = Number.NEGATIVE_INFINITY;
   #heldUntil = 0;
   /** The person chose the zoom themselves, so it stays theirs. */
   #theirZoom = false;
@@ -106,6 +109,7 @@ export class View {
   #put({ scrollX, scrollY, zoom }: Place): void {
     if (!isZoom(zoom)) return;
     this.#seen = { scrollX, scrollY, zoom };
+    this.#putAt = performance.now();
     this.#api.updateScene({ appState: { zoom: { value: zoom }, scrollX, scrollY } });
     this.report();
   }
@@ -163,7 +167,8 @@ export class View {
       (Math.abs(now.scrollX - this.#seen.scrollX) > 0.5 ||
         Math.abs(now.scrollY - this.#seen.scrollY) > 0.5 ||
         Math.abs(now.zoom - this.#seen.zoom) > 0.001);
-    if (moved && performance.now() - this.#inputAt < CAUSED_MS) {
+    const at = performance.now();
+    if (moved && at - this.#putAt > SETTLING_MS && at - this.#inputAt < CAUSED_MS) {
       if (this.#seen !== undefined && Math.abs(now.zoom - this.#seen.zoom) > 0.001) this.#theirZoom = true;
       this.#hold();
     }
@@ -260,8 +265,8 @@ export class View {
       const spare = Math.max(0, Math.min(room * AHEAD, (room - size * zoom) / 2));
       const first = (from + spare) / zoom - start;
       const last = (from + room - spare) / zoom - (start + size);
-      // Too large for the room: its beginning counts.
-      return size * zoom > room ? first : Math.min(Math.max(scroll, first), last);
+      // Too large for the room: its middle.
+      return size * zoom > room ? (first + last) / 2 : Math.min(Math.max(scroll, first), last);
     };
     return {
       zoom,
