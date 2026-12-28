@@ -54,8 +54,15 @@ const all = async (app: FakeApp, found: Case): Promise<void> => {
   for (const strokes of found.strokes) await drawn(app, strokes);
 };
 
-const marks = (found: Case): Mark[] =>
-  found.strokes.flat().flatMap((s) => (s.act === "draw" ? [s.mark] : []));
+/** Each shape as the pen leaves it: an area is stretched after it is drawn. */
+const marks = (found: Case): Mark[] => {
+  const last = new Map<string, Mark>();
+  for (const stroke of found.strokes.flat()) {
+    if (stroke.act === "erase") continue;
+    for (const mark of stroke.act === "move" ? [stroke.mark, ...stroke.also] : [stroke.mark]) last.set(mark.shape, mark);
+  }
+  return [...last.values()];
+};
 
 /** Each element as the page last said it is, and undefined once it said it went. */
 const elements = (app: FakeApp): Map<string, WireElement | undefined> => {

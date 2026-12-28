@@ -122,7 +122,9 @@ impl Diagram {
     /// is about to be.
     pub(crate) fn target(&self, key: &str, scene: &Scene, coming: &[&str]) -> Option<Piece> {
         let mut piece = self.piece(key)?.clone();
-        if let Some(held) = self.held(key, scene, coming, 0) {
+        if is_area(key)
+            && let Some(held) = self.held(key, scene, coming, 0)
+        {
             let title = geometry::room(&piece.mark.label, geometry::FONT).0;
             let rect = keep::around(held, title);
             piece.mark.x = pixel(rect.x);
@@ -136,7 +138,8 @@ impl Diagram {
     /// Whether this is an area with parts, none of them shown or about to be: there is nothing
     /// to draw it round yet.
     pub(crate) fn waits(&self, key: &str, scene: &Scene, coming: &[&str]) -> bool {
-        self.pieces.iter().any(|p| p.holder.as_deref() == Some(key))
+        is_area(key)
+            && self.pieces.iter().any(|p| p.holder.as_deref() == Some(key))
             && self.held(key, scene, coming, 0).is_none()
     }
 
@@ -149,7 +152,7 @@ impl Diagram {
             .iter()
             .filter(|p| p.holder.as_deref() == Some(key))
             .filter_map(|p| {
-                if p.key.starts_with("area:") {
+                if is_area(&p.key) {
                     let inner = self.held(&p.key, scene, coming, deep.saturating_add(1))?;
                     let title = geometry::room(&p.mark.label, geometry::FONT).0;
                     return Some(keep::around(inner, title));
@@ -328,6 +331,12 @@ impl Diagram {
             )
             .collect()
     }
+}
+
+/// Whether a piece is an area of a flowchart, drawn round its parts. The frames of other kinds
+/// of diagram are drawn as planned.
+pub(crate) fn is_area(key: &str) -> bool {
+    key.starts_with("area:")
 }
 
 /// Whether a drawn mark is no longer what its piece asks for.

@@ -1,7 +1,7 @@
 //! Showing the parts of a planned diagram, one at a time, and bringing what is on the board up to
 //! a changed plan.
 
-use crate::app::layout::{Diagram, Piece, Status};
+use crate::app::layout::{Diagram, Piece, Status, is_area};
 use crate::domain::page::{Kind, Mark};
 use crate::scene::{Item, Rect, Thing, pixel};
 
@@ -58,7 +58,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         let mut areas = Vec::new();
         let mut holder = part.holder.clone();
         while let Some(key) = holder.take() {
-            if areas.contains(&key) {
+            if areas.contains(&key) || !is_area(&key) {
                 break;
             }
             holder = self.piece(diagram, &key).and_then(|p| p.holder);
@@ -182,7 +182,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         let going: Vec<&str> = found
             .pieces
             .iter()
-            .filter(|p| !p.key.starts_with("area:"))
+            .filter(|p| !is_area(&p.key))
             .filter(|p| found.status(&p.key, self.scene) == Status::Stale)
             .map(|p| p.key.as_str())
             .collect();
@@ -190,7 +190,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             .pieces
             .iter()
             .filter(|p| {
-                let area = p.key.starts_with("area:") && !found.waits(&p.key, self.scene, &[]);
+                let area = is_area(&p.key) && !found.waits(&p.key, self.scene, &[]);
                 area || found.status(&p.key, self.scene) == Status::Stale
             })
             .filter_map(|p| {
@@ -216,7 +216,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             new.name(shape);
             new.from.clone_from(&old.from);
             new.to.clone_from(&old.to);
-            if piece.key.starts_with("area:") && Rect::of(&new) == Rect::of(&old) {
+            if is_area(&piece.key) && Rect::of(&new) == Rect::of(&old) {
                 continue;
             }
             marks.push(new);
@@ -324,7 +324,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         // An area's edge comes with its parts, and takes none of the sentence's room.
         let counted = |plan: &Self, key: &str| {
             plan.piece(diagram, key)
-                .is_some_and(|p| !p.framing && !p.key.starts_with("area:"))
+                .is_some_and(|p| !p.framing && !is_area(&p.key))
         };
         let all = wanted.iter().filter(|k| counted(self, k)).count();
         if all > room {
