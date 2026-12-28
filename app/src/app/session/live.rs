@@ -651,7 +651,7 @@ impl<O: Outside> Session<O> {
             live.seeing.told();
         }
         let taken = if let Some(reply) = live.listens.remove(&call) {
-            reply.send(Listened::Said(told, news)).is_ok()
+            reply.send(Listened::Said(Box::new(told), news)).is_ok()
         } else if let Some(reply) = live.seeing.waiting_for_words(call) {
             reply.send(Looked::CutIn(told, news)).is_ok()
         } else {

@@ -78,7 +78,8 @@ pub(crate) enum Started {
 /// The answer to `listen`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Listened {
-    Said(Told, News),
+    /// Boxed because it is so much larger than the other answer.
+    Said(Box<Told>, News),
     Ended,
 }
 

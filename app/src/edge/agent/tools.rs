@@ -760,7 +760,7 @@ fn listened(answer: Listened) -> Value {
     if told.said.is_none() && told.answer_first.is_none() {
         value.insert("nothing_yet".to_owned(), Value::Bool(true));
     }
-    let pictures = about(told, news, &mut value);
+    let pictures = about(*told, news, &mut value);
     pictured(&Value::Object(value), pictures)
 }
 
