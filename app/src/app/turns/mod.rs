@@ -590,7 +590,8 @@ impl Turns {
     /// The held sentences are gone. Those never heard at all are named to the agent; of the
     /// others, `heard_of_you` says how far they got.
     fn throw_away(&mut self, out: &mut Vec<Output>) {
-        for number in std::mem::take(&mut self.held) {
+        let held = std::mem::take(&mut self.held);
+        for number in held.iter().copied() {
             if let Some(sentence) = self.sentences.iter().find(|s| s.number == number)
                 && sentence.heard().is_empty()
                 && !sentence.text.is_empty()
@@ -605,8 +606,10 @@ impl Turns {
                 }
                 self.unsaid.push(short.join(" "));
             }
-            out.push(Output::Dropped { sentence: number });
         }
+        // The newest first, so that each drawing goes back to what it was before.
+        let dropped = held.into_iter().rev();
+        out.extend(dropped.map(|sentence| Output::Dropped { sentence }));
     }
 
     /// There were no words after all: the held sentences are said again, in order, each from
