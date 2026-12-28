@@ -2,7 +2,10 @@
 
 #[cfg(test)]
 pub(crate) mod fake;
+mod fft;
+mod parakeet;
 mod sensevoice;
+mod text;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -57,6 +60,15 @@ pub(crate) fn load(
             runtime,
             file("model")?,
             file("tokens")?,
+        )?)),
+        "parakeet" => Ok(Box::new(parakeet::Parakeet::load(
+            runtime,
+            &parakeet::Files {
+                encoder: file("encoder")?,
+                decoder: file("decoder")?,
+                joiner: file("joiner")?,
+                tokens: file("tokens")?,
+            },
         )?)),
         other => Err(WordsError::UnknownAdapter(other.to_owned())),
     }

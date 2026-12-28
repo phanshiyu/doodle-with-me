@@ -26,6 +26,22 @@
 | Notes and plan | written-out calls with known decisions | decisions caught, made up, put in the wrong list |
 | Speed and size | every run | the middle one and the slowest of ten, memory, tokens |
 
+## Which speech model
+
+`heavy --max 60 scripts/eval words --libri <test-clean>` runs every speech to text model over the same clips: technical talk in several `say` voices with a pause in the middle, the same with a fan on, and 100 clips of LibriSpeech test-clean (CC BY 4.0, fetched from openslr.org and kept out of the repo). Each model is scored twice, reading each pause's sound alone and reading the whole remark again.
+
+Wrong words out of a hundred, and the time for the last reading (middle / the slowest in ten), on an M-series Mac mini with other work running, 28 December 2026:
+
+| Model | Reads again | LibriSpeech | Technical | With a fan | Last reading |
+|---|---|---|---|---|---|
+| SenseVoice (the old way) | no | 4.8 | 7.9 | 7.8 | 76 / 155 ms |
+| SenseVoice | yes | 4.4 | 4.5 | 6.8 | 117 / 295 ms |
+| Parakeet Unified 0.6B | yes | 1.9 | 2.0 | 2.3 | 145 / 334 ms |
+| Parakeet TDT 0.6B v2 | yes | 2.4 | 2.3 | 2.9 | 143 / 317 ms |
+| Parakeet 110M | yes | 2.6 | 3.6 | 5.2 | 51 / 106 ms |
+
+The made-up voices aren't people, and the sentences are our own. LibriSpeech is people reading books aloud, so a real room will be worse.
+
 ## Judging pictures
 
 Code finds what code can find. For "is this a good diagram?" there are two more steps:

@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Scores what the speech to text models hear: technical talk in several `say` voices, clean and
+with a fan running, with pauses in the middle of sentences, and clips of LibriSpeech test-clean.
+
+    scripts/eval words [--libri DIR] [--models NAME,...] [--keep DIR]
+
+DOODLE_MODELS names the model folders, `:` between them. DIR for --libri is an unpacked
+`LibriSpeech/test-clean` (CC BY 4.0, openslr.org/12); it is read, and never copied into the
+repository. Run it as `heavy --max 60 scripts/eval words`.
+"""
+import argparse, array, math, os, pathlib, random, re, subprocess, sys, tempfile, wave
+
+RATE = 16_000
+VOICES = ["Samantha", "Daniel", "Karen", "Rishi", "Moira"]
+# A vertical bar is a pause to think, in the middle of a sentence.
+SENTENCES = [
+    "Can we design the | upload path for a photo sharing app like Instagram?",
+    "The client asks for a presigned URL and then | sends the file straight to S3.",
+    "I think we should shard the database | by user id.",
+    "What happens when a message ends up | in the dead letter queue?",
+    "We run everything on Kubernetes and | keep the data in Postgres.",
+    "Put a cache in front of the database, | something like Redis.",
+    "The system should be able to handle | about ten thousand requests per second.",
+    "Is that a queue | or a stream?",
+    "Draw a load balancer and | three web servers behind it.",
+    "Then a worker reads from the queue, | resizes the image, | and writes a thumbnail.",
+    "Could the metadata service | talk to Postgres through a connection pool?",
+    "If the upload fails halfway, | the client should retry with the same key.",
+    "Let's use consistent hashing so that | adding a shard does not move everything.",
+    "The feed is built on write for most users | and on read for the famous ones.",
+    "Where do the logs go, | and who gets paged when the error rate jumps?",
+    "Add a content delivery network | in front of the image bucket.",
+    "Actually, make the notification service | listen to the same events.",
+    "We need a rate limiter | at the API gateway.",
+    "How big is one row | if every photo has a caption and a few tags?",
+    "Keep the read replicas | in a second region in case the first one goes down.",
+]
+
+
+def rms(samples):
+    return math.sqrt(sum(s * s for s in samples) / max(1, len(samples)))
+
+
+def write_wav(path, samples):
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(RATE)
+        out.writeframes(array.array("h", (max(-32768, min(32767, int(s))) for s in samples)).tobytes())
+
+
+def read_wav(path):
+    with wave.open(str(path), "rb") as sound:
+        return array.array("h", sound.readframes(sound.getnframes()))
+
+
+def fan(rng, samples):
+    """A fan 25 dB under the speech."""
+    level = math.exp(-2 * math.pi * 700 / RATE)
+    air, y = [], 0.0
+    for _ in samples:
+        y = level * y + (1 - level) * rng.uniform(-1, 1)
+        air.append(y)
+    gain = rms([s for s in samples if abs(s) > 300]) * 10 ** (-25 / 20) / rms(air)
+    return [s + gain * a for s, a in zip(samples, air)]
+
+
+def spoken(folder):
+    """(name, set, path, words) for every sentence, in three of the voices, clean and noisy."""
+    rng = random.Random(1)
+    for number, sentence in enumerate(SENTENCES):
+        for turn in range(3):
+            voice = VOICES[(number + turn) % len(VOICES)]
+            aiff, clean = folder / "say.aiff", folder / f"s{number:02}-{voice}.wav"
+            text = sentence.replace("|", "[[slnc 500]]")
+            subprocess.run(["say", "-v", voice, "-o", str(aiff), text], check=True)
+            subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", str(aiff), str(clean)], check=True)
+            aiff.unlink()
+            words = sentence.replace("|", " ")
+            yield clean.stem, "say-clean", clean, words
+            noisy = folder / f"{clean.stem}-fan.wav"
+            write_wav(noisy, fan(rng, read_wav(clean)))
+            yield noisy.stem, "say-fan", noisy, words
+
+
+def libri(folder, root, count):
+    """Every nth utterance of test-clean, so that all speakers and lengths are in."""
+    lines = {}
+    for transcript in sorted(root.rglob("*.trans.txt")):
+        for line in transcript.read_text().splitlines():
+            name, words = line.split(" ", 1)
+            lines[name] = (transcript.parent / f"{name}.flac", words)
+    names = sorted(lines)
+    for name in names[:: max(1, len(names) // count)][:count]:
+        flac, words = lines[name]
+        wav = folder / f"{name}.wav"
+        subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", str(flac), str(wav)], check=True)
+        yield name, "libri", wav, words
+
+
+ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+TENS = "- - twenty thirty forty fifty sixty seventy eighty ninety".split()
+
+
+def number(n):
+    if n < 20:
+        return ONES[n]
+    if n < 100:
+        return TENS[n // 10] + ("" if n % 10 == 0 else " " + ONES[n % 10])
+    if n < 1000:
+        return ONES[n // 100] + " hundred" + ("" if n % 100 == 0 else " " + number(n % 100))
+    if n < 1_000_000:
+        return number(n // 1000) + " thousand" + ("" if n % 1000 == 0 else " " + number(n % 1000))
+    return str(n)
+
+
+def normal(text):
+    """Both sides alike: lower case, no punctuation or hyphens, numbers and letters apart and in words."""
+    text = text.lower().replace("-", "").replace(",", "")
+    text = re.sub(r"(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])", " ", text)
+    text = re.sub(r"\d+", lambda m: " " + number(int(m.group())) + " ", text)
+    return re.sub(r"[^a-z' ]", " ", text).replace("okay", "ok").split()
+
+
+def distance(want, got):
+    row = list(range(len(got) + 1))
+    for i, w in enumerate(want, 1):
+        last, row[0] = row[0], i
+        for j, g in enumerate(got, 1):
+            last, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, last + (w != g))
+    return row[-1]
+
+
+def middle(values, share):
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, int(len(ordered) * share))] if ordered else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    parser.add_argument("--libri", type=pathlib.Path)
+    parser.add_argument("--count", type=int, default=100)
+    parser.add_argument("--models", default="sensevoice,parakeet-unified,parakeet-v2,parakeet-110m")
+    parser.add_argument("--keep", type=pathlib.Path, help="leave the clips and results in this folder")
+    args = parser.parse_args()
+    if not os.environ.get("DOODLE_MODELS"):
+        sys.exit("set DOODLE_MODELS to the model folders, ':' between them")
+    root = pathlib.Path(__file__).resolve().parents[2]
+    with tempfile.TemporaryDirectory(prefix="dwm-words-") as temp:
+        folder = args.keep.resolve() if args.keep else pathlib.Path(temp)
+        folder.mkdir(parents=True, exist_ok=True)
+        clips = list(spoken(folder))
+        if args.libri:
+            clips += list(libri(folder, args.libri, args.count))
+        (folder / "clips.tsv").write_text("".join(f"{name}\t{path}\n" for name, _, path, _ in clips))
+        (folder / "models.txt").write_text(args.models.replace(",", "\n") + "\n")
+        env = dict(os.environ, DOODLE_EVAL=str(folder))
+        subprocess.run(["cargo", "test", "--locked", "--release", "-p", "doodle-speech",
+                        "every_model_hears_every_clip", "--", "--ignored"], cwd=root, env=env, check=True)
+        report(folder, clips)
+
+
+def report(folder, clips):
+    about = {name: (kind, words) for name, kind, _, words in clips}
+    runs = {}
+    for line in (folder / "results.tsv").read_text().splitlines():
+        model, whole, name, text, times, partial = line.split("\t")
+        runs.setdefault((model, whole), []).append((name, text, [int(t) for t in times.split(",") if t], int(partial)))
+    kinds = sorted({kind for kind, _ in about.values()})
+    print("model\tread again\t" + "\t".join(f"wrong {k} %" for k in kinds)
+          + "\tfinal ms (middle/slow)\tfirst partial ms")
+    for (model, whole), results in runs.items():
+        cells = []
+        for kind in kinds:
+            wrong = words = 0
+            for name, text, _, _ in results:
+                if about[name][0] == kind:
+                    want = normal(about[name][1])
+                    wrong += distance(want, normal(text))
+                    words += len(want)
+            cells.append(f"{100 * wrong / max(1, words):.1f}")
+        finals = [r[2][-1] for r in results if r[2]]
+        partials = [r[3] for r in results if r[3]]
+        print(f"{model}\t{'yes' if whole == '1' else 'no'}\t" + "\t".join(cells)
+              + f"\t{middle(finals, .5)}/{middle(finals, .9)}\t{middle(partials, .5)}")
+
+
+if __name__ == "__main__":
+    main()

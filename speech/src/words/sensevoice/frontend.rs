@@ -19,12 +19,12 @@
 
 use std::f32::consts::PI;
 
+use super::super::fft::{FFT_LEN, Fft};
+
 /// Samples in one analysis window: 25 ms at 16 kHz.
 const WINDOW: usize = 400;
 /// Samples between windows: 10 ms.
 const HOP: usize = 160;
-/// FFT length: the next power of two above the window.
-const FFT_LEN: usize = 512;
 /// Power-spectrum bins the filters read (`FFT_LEN / 2`, without the Nyquist bin, as Kaldi does).
 const SPECTRUM: usize = FFT_LEN / 2;
 /// Mel filters per frame.
@@ -58,10 +58,7 @@ struct Filter {
 pub(super) struct Fbank {
     window: Vec<f32>,
     filters: Vec<Filter>,
-    /// For each FFT input position, the sample it takes (bit-reversed order).
-    order: Vec<usize>,
-    /// `exp(-2 pi i k / FFT_LEN)` for `k < FFT_LEN / 2`, as (cos, sin) pairs.
-    twiddles: Vec<(f32, f32)>,
+    fft: Fft,
 }
 
 impl Fbank {
@@ -69,8 +66,7 @@ impl Fbank {
         Self {
             window: hamming(),
             filters: mel_filters(),
-            order: bit_reversal(),
-            twiddles: twiddles(),
+            fft: Fft::new(),
         }
     }
 
@@ -89,7 +85,7 @@ impl Fbank {
         let mut im = vec![0.0_f32; FFT_LEN];
         for index in 0..frames {
             self.load_frame(samples, index, &mut frame);
-            self.spectrum(&frame, &mut re, &mut im);
+            self.fft.power(&frame, &mut re, &mut im);
             for filter in &self.filters {
                 let energy: f32 = filter
                     .weights
@@ -124,41 +120,6 @@ impl Fbank {
         }
         if let (Some(slot), Some(weight)) = (frame.first_mut(), self.window.first()) {
             *slot = first * (1.0 - PRE_EMPHASIS) * weight;
-        }
-    }
-
-    /// Power spectrum of one windowed frame, left in the first `SPECTRUM` entries of `re`.
-    fn spectrum(&self, frame: &[f32], re: &mut [f32], im: &mut [f32]) {
-        for (slot, source) in re.iter_mut().zip(&self.order) {
-            *slot = frame.get(*source).copied().unwrap_or(0.0);
-        }
-        im.fill(0.0);
-        let mut size = 2_usize;
-        while size <= FFT_LEN {
-            let half = size / 2;
-            let stride = FFT_LEN.checked_div(size).unwrap_or(1);
-            for (re_block, im_block) in re.chunks_exact_mut(size).zip(im.chunks_exact_mut(size)) {
-                let (re_low, re_high) = re_block.split_at_mut(half);
-                let (im_low, im_high) = im_block.split_at_mut(half);
-                let pairs = re_low
-                    .iter_mut()
-                    .zip(im_low.iter_mut())
-                    .zip(re_high.iter_mut().zip(im_high.iter_mut()));
-                for (((a_re, a_im), (b_re, b_im)), (cos, sin)) in
-                    pairs.zip(self.twiddles.iter().step_by(stride))
-                {
-                    let t_re = *b_re * cos - *b_im * sin;
-                    let t_im = *b_re * sin + *b_im * cos;
-                    *b_re = *a_re - t_re;
-                    *b_im = *a_im - t_im;
-                    *a_re += t_re;
-                    *a_im += t_im;
-                }
-            }
-            size = size.saturating_mul(2);
-        }
-        for (power, imaginary) in re.iter_mut().zip(im.iter()).take(SPECTRUM) {
-            *power = f32::mul_add(*power, *power, imaginary * imaginary);
         }
     }
 }
@@ -208,28 +169,6 @@ fn mel_filters() -> Vec<Filter> {
                 first,
                 weights: weights.into_iter().map(|(_, weight)| weight).collect(),
             }
-        })
-        .collect()
-}
-
-/// Input order of an in-place radix-2 FFT: position `k` reads the sample whose index is `k` with
-/// its 9 bits reversed.
-fn bit_reversal() -> Vec<usize> {
-    let bits = FFT_LEN.trailing_zeros();
-    (0..FFT_LEN)
-        .map(|k| {
-            k.reverse_bits()
-                .checked_shr(usize::BITS.saturating_sub(bits))
-                .unwrap_or(0)
-        })
-        .collect()
-}
-
-fn twiddles() -> Vec<(f32, f32)> {
-    (0..FFT_LEN / 2)
-        .map(|k| {
-            let angle = -2.0 * PI * float_of(k) / float_of(FFT_LEN);
-            (angle.cos(), angle.sin())
         })
         .collect()
 }
@@ -379,26 +318,6 @@ mod tests {
                 .last()
                 .is_some_and(|f| f.first.saturating_add(f.weights.len()) <= 256)
         );
-    }
-
-    #[test]
-    fn the_fft_finds_a_pure_tone() {
-        // 1000 Hz at 16 kHz is bin 32 of 512.
-        let fbank = Fbank::new();
-        let tone: Vec<f32> = (0..FFT_LEN)
-            .map(|n| (2.0 * PI * 32.0 * f32::from(u16::try_from(n).unwrap_or(0)) / 512.0).sin())
-            .collect();
-        let (mut re, mut im) = (vec![0.0; FFT_LEN], vec![0.0; FFT_LEN]);
-        let mut frame = tone;
-        frame.truncate(WINDOW);
-        fbank.spectrum(&frame, &mut re, &mut im);
-        let loudest = re
-            .iter()
-            .take(SPECTRUM)
-            .enumerate()
-            .max_by(|a, b| a.1.total_cmp(b.1))
-            .map(|(index, _)| index);
-        assert_eq!(loudest, Some(32));
     }
 
     fn rows(values: &[f32]) -> Vec<f32> {

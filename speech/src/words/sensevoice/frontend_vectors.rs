@@ -13,7 +13,7 @@ pub(super) const SIGNAL_LEN: usize = 1_600;
 pub(super) const FRAMES: [usize; 3] = [0, 4, 7];
 
 /// Two tones and a little repeatable noise, in `-1.0..=1.0`.
-pub(super) fn signal(length: usize) -> Vec<f32> {
+pub(in super::super) fn signal(length: usize) -> Vec<f32> {
     let mut state: u32 = 0x9E37_79B9;
     (0..length)
         .map(|n| {

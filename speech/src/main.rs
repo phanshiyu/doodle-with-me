@@ -1,7 +1,9 @@
-//! `doodle-speech <socket path> --models <dir> [--ears NAME] [--words NAME] [--voice NAME]`: holds the speech models and talks to the app
+//! `doodle-speech <socket path> --models <dir>... [--ears NAME] [--words NAME] [--voice NAME]`: holds the speech models and talks to the app
 //! over its socket. It ends when the app closes the connection.
 
 mod ears;
+#[cfg(test)]
+mod eval;
 mod models;
 mod server;
 mod sound;
@@ -10,7 +12,7 @@ mod words;
 
 use std::ffi::OsString;
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -18,24 +20,25 @@ use models::Picks;
 
 #[derive(Debug, thiserror::Error)]
 #[error(
-    "usage: doodle-speech <socket path> --models <dir> [--ears NAME] [--words NAME] [--voice NAME]"
+    "usage: doodle-speech <socket path> --models <dir>... [--ears NAME] [--words NAME] [--voice NAME]"
 )]
 struct Usage;
 
 #[derive(Debug, PartialEq, Eq)]
 struct Arguments {
     socket: PathBuf,
-    models: PathBuf,
+    /// Searched in order for each model file.
+    models: Vec<PathBuf>,
     picks: Picks,
 }
 
 fn arguments(mut given: impl Iterator<Item = OsString>) -> Option<Arguments> {
-    let (mut socket, mut models) = (None, None);
+    let (mut socket, mut models) = (None, Vec::new());
     let mut picks = Picks::default();
     while let Some(argument) = given.next() {
         let name = |given: &mut dyn Iterator<Item = OsString>| given.next()?.into_string().ok();
         if argument == "--models" {
-            models = Some(PathBuf::from(given.next()?));
+            models.push(PathBuf::from(given.next()?));
         } else if argument == "--ears" {
             picks.ears = Some(name(&mut given)?);
         } else if argument == "--words" {
@@ -50,7 +53,7 @@ fn arguments(mut given: impl Iterator<Item = OsString>) -> Option<Arguments> {
     }
     Some(Arguments {
         socket: socket?,
-        models: models?,
+        models: (!models.is_empty()).then_some(models)?,
         picks,
     })
 }
@@ -59,10 +62,10 @@ fn arguments(mut given: impl Iterator<Item = OsString>) -> Option<Arguments> {
 /// names the model.
 fn load(
     runtime: &words::Runtime,
-    dir: &Path,
+    dirs: &[PathBuf],
     picks: &Picks,
 ) -> Result<server::Engines, (&'static str, String)> {
-    let chosen = models::choose(dir, picks).map_err(|error| ("models", error.to_string()))?;
+    let chosen = models::choose(dirs, picks).map_err(|error| ("models", error.to_string()))?;
     let of = |model: &str, error: &dyn std::fmt::Display| format!("model {model}: {error}");
     let ear = ears::load(&chosen.ears.adapter)
         .map_err(|error| ("models", of(&chosen.ears.name, &error)))?;
@@ -137,11 +140,13 @@ mod tests {
     fn the_socket_and_the_models_folder_are_both_needed() {
         let both = Some(Arguments {
             socket: "s".into(),
-            models: "m".into(),
+            models: vec!["m".into()],
             picks: Picks::default(),
         });
         assert_eq!(parse(&["s", "--models", "m"]), both);
         assert_eq!(parse(&["--models", "m", "s"]), both);
+        let two = parse(&["s", "--models", "m", "--models", "n"]);
+        assert_eq!(two.map(|a| a.models), Some(vec!["m".into(), "n".into()]));
         for bad in [
             &["s"][..],
             &["--models", "m"],
@@ -169,33 +174,44 @@ mod tests {
     }
 
     /// Every model in the list goes through the tests of its slot, with speech made by the
-    /// default voice. Run with `DOODLE_MODELS=<dir> cargo test -- --ignored`.
+    /// default voice. Run with `DOODLE_MODELS=<dir>[:<dir>] cargo test -- --ignored`.
     #[test]
     #[ignore = "needs the model files, which are not in the repository"]
     fn the_listed_models_pass_the_tests_of_their_slot() {
-        let Some(dir) = option_env!("DOODLE_MODELS").map(Path::new) else {
+        let Some(given) = option_env!("DOODLE_MODELS") else {
             return;
         };
+        let dirs: Vec<PathBuf> = given.split(':').map(PathBuf::from).collect();
         let runtime = words::runtime();
         assert!(runtime.is_ok());
         let Ok(runtime) = runtime else { return };
         let voices = models::voices();
         assert!(voices.len() > 1);
+        let mut speech = Vec::new();
         for voice in voices {
             let picks = Picks {
                 voice: Some(voice),
                 ..Picks::default()
             };
-            let loaded = load(&runtime, dir, &picks);
+            let loaded = load(&runtime, &dirs, &picks);
             assert!(loaded.is_ok(), "{:?}", loaded.err());
             let Ok(mut engines) = loaded else { return };
             voice::suite::check(engines.speaker.as_mut());
-            let speech = spoken(engines.speaker.as_mut(), "Please draw a box.");
-            words::suite::check(engines.recogniser.as_mut(), &speech, "box");
+            speech = spoken(engines.speaker.as_mut(), "Please draw a box.");
             ears::suite::check(
                 &|| ears::load("silero").unwrap_or_else(|_| Box::new(ears::fake::FakeEar::new())),
                 &speech,
             );
+        }
+        for words in models::recognisers() {
+            let picks = Picks {
+                words: Some(words.clone()),
+                ..Picks::default()
+            };
+            let loaded = load(&runtime, &dirs, &picks);
+            assert!(loaded.is_ok(), "{words}: {:?}", loaded.err());
+            let Ok(mut engines) = loaded else { return };
+            words::suite::check(engines.recogniser.as_mut(), &speech, "box");
         }
     }
 

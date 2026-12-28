@@ -118,10 +118,13 @@ fn spawn(config: &Config, socket: &Path) -> io::Result<Started> {
         _ => {}
     }
     let listener = UnixListener::bind(socket)?;
-    let child = Program::new(&config.program)
-        .arg(socket)
-        .arg("--models")
-        .arg(&config.models)
+    let mut command = Program::new(&config.program);
+    command.arg(socket).arg("--models").arg(&config.models);
+    // Models we downloaded ourselves can sit beside the folder, which may be someone else's.
+    if let Some(extra) = beside(&config.models).filter(|extra| extra.is_dir()) {
+        command.arg("--models").arg(extra);
+    }
+    let child = command
         .args(&config.picks)
         .stdin(Stdio::null())
         // Our stdout is for the agent, and the speech libraries like to print.
@@ -130,6 +133,13 @@ fn spawn(config: &Config, socket: &Path) -> io::Result<Started> {
         .kill_on_drop(true)
         .spawn()?;
     Ok(Started { child, listener })
+}
+
+/// `<folder>-extra`, next to the models folder.
+fn beside(models: &Path) -> Option<PathBuf> {
+    let mut name = models.file_name()?.to_os_string();
+    name.push("-extra");
+    Some(models.with_file_name(name))
 }
 
 /// Kills the child and waits for it, so it is gone when this returns.
