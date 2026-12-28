@@ -19,6 +19,8 @@ use super::{Call, Listened, Looked, Msg, Outside, PageOut, Sayed, Session, Start
 const JOIN_MS: u64 = 60_000;
 /// How long the page is given to take the goodbye.
 const GOODBYE: Duration = Duration::from_millis(100);
+/// The rate a `say` with no sound names: any the page takes.
+const SILENT_RATE: u32 = 24_000;
 /// The most sentences whose sound and drawing are followed.
 const MOST_VOICING: usize = 64;
 
@@ -29,6 +31,8 @@ pub(super) struct Voicing {
     strokes: Vec<Planned>,
     /// The page has its `say`.
     sent: bool,
+    /// Drawn without a word: no sound, no caption, nothing written down.
+    silent: bool,
     sounded: bool,
     played: bool,
 }
@@ -495,6 +499,7 @@ impl<O: Outside> Session<O> {
                     self.save_board();
                 }
                 self.turn(Input::Failed { sentence });
+                self.send_silent();
             }
             SpeechEvent::Failed { sentence: None } => {
                 tracing::warn!("speech reported a failure");
@@ -541,6 +546,7 @@ impl<O: Outside> Session<O> {
         if !taken {
             self.page_lost();
         }
+        self.send_silent();
     }
 
     /// Lets `turns` take something in, and does what it says.
@@ -685,7 +691,10 @@ impl<O: Outside> Session<O> {
         let made: Vec<String> = strokes.iter().map(|s| s.shape.clone()).collect();
         notes.extend(self.scene.cells_line(&made));
         let Some(live) = &mut self.live else { return };
-        live.call.speech.speak(sentence, &asked.text);
+        let silent = asked.text.is_empty();
+        if !silent {
+            live.call.speech.speak(sentence, &asked.text);
+        }
         step("say_received", asked.at_ms, Some(sentence));
         if live.voicing.len() >= MOST_VOICING {
             live.voicing.pop_first();
@@ -695,10 +704,45 @@ impl<O: Outside> Session<O> {
             Voicing {
                 text: asked.text,
                 strokes,
+                silent,
                 ..Voicing::default()
             },
         );
         asked.reply.send(Sayed::Queued { notes }).ok();
+        self.send_silent();
+    }
+
+    /// Hands the page the silent drawings whose turn has come: each goes after the sentences
+    /// before it, which wait for their sound.
+    fn send_silent(&mut self) {
+        loop {
+            let Some(live) = &mut self.live else { return };
+            let Some((&sentence, voicing)) = live.voicing.iter_mut().find(|(_, v)| !v.sent) else {
+                return;
+            };
+            // One the person has stopped never goes, and holds nothing up.
+            if self.turns.is_dead(sentence) {
+                voicing.sent = true;
+                continue;
+            }
+            if !voicing.silent {
+                return;
+            }
+            voicing.sent = true;
+            let strokes = pen::strokes(&self.scene, &voicing.strokes, &[]);
+            let taken = live.send(PageOut::Message(ToPage::Say {
+                sentence,
+                rate: SILENT_RATE,
+                words: Vec::new(),
+                length_ms: 0,
+                strokes,
+            })) && live.send(PageOut::Message(ToPage::SayDone { sentence }));
+            self.save_board();
+            if !taken {
+                self.page_lost();
+                return;
+            }
+        }
     }
 
     /// Ends the call, if one is open. Everything it started is stopped.
