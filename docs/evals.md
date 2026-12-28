@@ -38,12 +38,31 @@ Chatterbox Turbo on an M1 Mac mini with 8 GB, its worst case, 28 December 2026. 
 
 - **Words wrong: 2.3%** (10 of 428), heard by Parakeet Unified. Most are Parakeet writing "rights" for "writes" or "desk" for "disk".
 - **Memory:** the speech process peaks at 1.6 GB with Parakeet and SenseVoice loaded (1.35 GB with Kokoro).
-- **Pitch** moves more than Kokoro's: a voice with expression does. Neighbouring sentences often differ by 2 to 3 semitones, and one-word answers by more. It still sounds like one person.
+- **Pitch** moves more than Kokoro's: a voice with expression does. It still sounds like one person. The numbers are below.
 - **The GPU doesn't help.** ONNX Runtime's CoreML provider takes only about 33 of the decoder's 5,908 steps, and the decoder was no faster.
 
 This Mac is too slow for it by the rule (1.3 times real time, and 12 GB), so it gets Kokoro unless somebody asks for Chatterbox.
 
 The conditioning needs the first 6 seconds of the voice's clip. With 4 seconds the model lost its place and babbled on after the sentence: 65% of words wrong.
+
+### Pitch of short sentences
+
+40 sentences of one to four words and 20 longer ones, each said with three seeds. The voice's usual pitch is 203 Hz, the middle of the longer ones. A sentence strays when the middle pitch of its voiced parts is more than 3 semitones from that.
+
+| | Before the guard | With it |
+|---|---|---|
+| Short ones that stray (of 120) | 27 (22%) | 20 (17%) |
+| of those, deeper | 3, none by more than 4 | 0 |
+| More than 7 semitones higher | 8 | 0 |
+| Time until a short sentence's sound is ready (mean) | 1.48 s | 1.62 s |
+| Long ones that stray (of 60) | 1 | 1 |
+
+- **Short ones stray upwards.** A short sentence in this voice almost never comes out deeper.
+- **The guard** says a short sentence again, up to three tries, when it is more than 3 semitones deeper or more than 7 higher, and keeps the closest. It did so for 10 of the 120. Each new try costs more than a second, so trying again for everything past 3 semitones would add about 0.4 s on average. The limit set for it was 0.15 s; this adds 0.14 s.
+- **The decoder adds noise of its own.** The same tokens decoded six times ran from 228 to 295 Hz. So a sentence does not sound the same twice, and how it comes out is partly luck.
+- **Brightness** (the middle of the spectrum, against the long ones' 1.4 kHz): nineteen in twenty long sentences are within 0.76 to 1.18 of it, short ones within 0.80 to 1.54. The guard does not look at it.
+
+To measure again: `DOODLE_CHATTERBOX=<the model's folder> DOODLE_PITCH=<a file> heavy cargo test --release -p doodle-speech -- --ignored the_pitch_of_many_sentences`.
 
 ## Which speech model
 

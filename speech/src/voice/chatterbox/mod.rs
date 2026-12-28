@@ -4,12 +4,16 @@
 //! Sound starts early: the decoder runs on the first second or so of tokens while the model writes
 //! the rest, and then again on more and more of them, each time fading into what was already sent.
 //! A short sentence is written whole first, because that is where the model is weakest: when it
-//! comes out far too short or too long for its words, it is written again with another seed.
+//! comes out far too short or too long for its words, or in a voice much deeper or higher than
+//! usual, it is written again with another seed.
 
 mod gpt2;
 mod join;
 mod json;
+#[cfg(test)]
+mod measure;
 mod model;
+mod pitch;
 mod sample;
 mod speaker;
 mod timing;
@@ -47,6 +51,12 @@ const LIMIT_START: usize = 40;
 const LIMIT_A_WORD: usize = 22;
 const LIMIT_A_MARK: usize = 40;
 const LIMIT: usize = 1_000;
+/// The middle pitch of the voice we ship, over its longer sentences. See docs/evals.md.
+const USUAL_HERTZ: f32 = 203.0;
+/// How many semitones a short sentence may be under and over it. Every try costs more than a
+/// second, so the line above is drawn where only the worst are tried again.
+const DEEPER: f32 = 3.0;
+const HIGHER: f32 = 7.0;
 
 /// The loaded model and voice.
 pub(super) struct Chatterbox {
@@ -78,7 +88,7 @@ struct Sentence {
     ids: Vec<i64>,
     words: usize,
     marks: usize,
-    /// The same sentence sounds the same every time.
+    /// The same sentence gets the same tokens every time. The decoder still adds noise of its own.
     seed: u64,
     limit: usize,
 }
@@ -132,14 +142,18 @@ impl Chatterbox {
         }
     }
 
-    /// A short sentence, written whole, and written again while it does not fit its words.
+    /// A sentence written whole and then decoded. It is written again while it does not fit its
+    /// words or, when short, while its pitch strays; the best try is the one handed back.
     fn whole(
         &mut self,
         sentence: &Sentence,
         stop: &Stop,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<Vec<i64>, VoiceError> {
-        let mut best: Vec<i64> = Vec::new();
+    ) -> Result<(Vec<i64>, Vec<f32>), VoiceError> {
+        // The best try that fits its words, by how far its pitch strays, and failing that the one
+        // nearest the usual length, which is decoded only if nothing fits.
+        let mut fitting: Option<(f32, Vec<i64>, Vec<f32>)> = None;
+        let mut misfit: Vec<i64> = Vec::new();
         for attempt in 0..TRIES {
             let mut tokens = Vec::new();
             let seed = sentence.seed.wrapping_add(attempt);
@@ -154,17 +168,34 @@ impl Chatterbox {
                     !cancelled()
                 },
             )?;
-            let fits = plausible(tokens.len(), sentence.words, sentence.marks);
-            let closer = distance(tokens.len(), sentence) < distance(best.len(), sentence);
-            if best.is_empty() || closer {
-                best = tokens;
+            if cancelled() {
+                return Ok((tokens, Vec::new()));
             }
-            if fits || cancelled() {
-                break;
+            if plausible(tokens.len(), sentence.words, sentence.marks) {
+                let sound = self.decoder.sound(&self.voice, &tokens, &stop.decoder)?;
+                let off = if sentence.words <= SHORT_WORDS {
+                    pitch::median(&sound).map_or(0.0, strays)
+                } else {
+                    0.0
+                };
+                if fitting.as_ref().is_none_or(|best| off < best.0) {
+                    fitting = Some((off, tokens, sound));
+                }
+                if off <= 0.0 {
+                    break;
+                }
+            } else if misfit.is_empty()
+                || distance(tokens.len(), sentence) < distance(misfit.len(), sentence)
+            {
+                misfit = tokens;
             }
-            tracing::info!(attempt, "a short sentence came out wrong and is said again");
+            tracing::info!(attempt, "a short sentence came out wrong");
         }
-        Ok(best)
+        if let Some((_, tokens, sound)) = fitting {
+            return Ok((tokens, sound));
+        }
+        let sound = self.decoder.sound(&self.voice, &misfit, &stop.decoder)?;
+        Ok((misfit, sound))
     }
 
     /// Writes and decodes at once, handing on the sound as it grows.
@@ -256,6 +287,12 @@ impl Chatterbox {
     }
 }
 
+/// By how many semitones a pitch is outside what is let through: none when it is inside.
+fn strays(hertz: f32) -> f32 {
+    let allowed = if hertz < USUAL_HERTZ { DEEPER } else { HIGHER };
+    (pitch::semitones(hertz, USUAL_HERTZ) - allowed).max(0.0)
+}
+
 /// The length of the sound, exact once every token is written.
 fn length(text: &str, tokens: usize, all: bool) -> u64 {
     let written = u64::try_from(tokens)
@@ -334,23 +371,19 @@ impl Speaker for Chatterbox {
         }
         let cancelled = || cancel.is_cancelled(number);
         let made = if sentence.words <= SHORT_WORDS || self.held_back {
-            self.whole(&sentence, &stop, &cancelled).and_then(|tokens| {
-                if cancelled() {
-                    return Ok(());
-                }
-                let sound = self.decoder.sound(&self.voice, &tokens, &stop.decoder)?;
-                let length_ms = length(text, tokens.len(), true);
-                if !cancelled() {
-                    out(Speech::Timing {
-                        words: timing::words(text, length_ms),
-                        length_ms,
-                    });
-                }
-                if !cancelled() {
-                    out(Speech::Sound(from_float(&sound)));
-                }
-                Ok(())
-            })
+            self.whole(&sentence, &stop, &cancelled)
+                .map(|(tokens, sound)| {
+                    let length_ms = length(text, tokens.len(), true);
+                    if !cancelled() {
+                        out(Speech::Timing {
+                            words: timing::words(text, length_ms),
+                            length_ms,
+                        });
+                    }
+                    if !cancelled() {
+                        out(Speech::Sound(from_float(&sound)));
+                    }
+                })
         } else {
             self.flowing(&sentence, text, &stop, &cancelled, out)
         };
@@ -367,6 +400,14 @@ impl Speaker for Chatterbox {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_voice_may_rise_further_than_it_may_sink() {
+        assert!(strays(USUAL_HERTZ) <= 0.0);
+        assert!(strays(280.0) <= 0.0, "about five and a half semitones up");
+        assert!(strays(165.0) > 0.0, "three and a half down");
+        assert!(strays(320.0) > 0.0, "eight up");
+    }
 
     #[test]
     fn a_length_far_from_its_words_is_not_believed() {
