@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::domain::talk::{Problem, Seen};
+use crate::domain::page::Kind;
+use crate::domain::talk::{Problem, Seen, Severity};
 
 use super::cells::cells_of;
 use super::check::check;
@@ -197,11 +198,38 @@ impl Scene {
             }
             absent.push((item.name.clone(), "the page did not draw it".to_owned()));
         }
-        let problems = check(&things, self.view, &absent)
+        let mut problems: Vec<Problem> = check(&things, self.view, &absent)
             .into_iter()
             .map(|fault| fault.problem)
             .collect();
+        problems.extend(self.wide_rings(&things));
         (things, problems)
+    }
+
+    /// Rings that take in things they were not drawn round.
+    fn wide_rings(&self, things: &[Thing]) -> Vec<Problem> {
+        self.items
+            .iter()
+            .filter(|i| i.mark.kind == Kind::Ring && i.mark.points.is_empty())
+            .filter_map(|item| {
+                let ring = things.iter().find(|t| t.id == item.mark.shape)?;
+                let extra: Vec<String> = inside(things, ring.rect, std::slice::from_ref(&ring.id))
+                    .into_iter()
+                    .filter(|t| !item.around.contains(&t.id) && !t.titled)
+                    .map(|t| t.name.clone())
+                    .collect();
+                (!extra.is_empty()).then(|| Problem {
+                    rule: "ring",
+                    severity: Severity::Medium,
+                    names: std::iter::once(ring.name.clone())
+                        .chain(extra.iter().cloned())
+                        .collect(),
+                    at: "middle",
+                    what: format!("\"{}\" also holds {}", ring.name, extra.join(", ")),
+                    fix: "erase it, and ring only what you mean, each on its own".to_owned(),
+                })
+            })
+            .collect()
     }
 
     /// What the pen has still to do, by name.

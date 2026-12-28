@@ -19,7 +19,7 @@ pub(super) const MOST_PARTS: usize = 120;
 /// The most connections or messages.
 pub(super) const MOST_LINKS: usize = 240;
 /// The longest label.
-pub(crate) const MOST_LABEL: usize = 60;
+pub(crate) const MOST_LABEL: usize = 200;
 /// The most skipped lines that are told.
 const MOST_SKIPPED: usize = 12;
 
@@ -36,6 +36,15 @@ impl Skipped {
             self.lines.push(format!("line {number} skipped: {why}"));
         } else {
             self.more = self.more.saturating_add(1);
+        }
+    }
+
+    /// Words past the most one label holds: told with the line and the words.
+    pub(super) fn cut(&mut self, number: usize, words: &str) {
+        if self.lines.len() < MOST_SKIPPED {
+            self.lines.push(format!(
+                "line {number}: words cut off after {MOST_LABEL} letters, these don't fit: \"{words}\""
+            ));
         }
     }
 
@@ -139,6 +148,14 @@ pub(crate) fn read(text: &str) -> (Doc, Skipped) {
             continue;
         }
         if !text.is_empty() && !text.starts_with("```") {
+            // Any run of words between the marks of the language is one label.
+            let marks = ['[', ']', '(', ')', '{', '}', '|', ':', '"'];
+            for part in text.replace("<br/>", "|").replace("<br>", "|").split(marks) {
+                let over: String = part.trim().chars().skip(MOST_LABEL).collect();
+                if !over.is_empty() {
+                    skipped.cut(number, &over);
+                }
+            }
             lines.push(Line {
                 number,
                 text: text.trim_end_matches(';'),

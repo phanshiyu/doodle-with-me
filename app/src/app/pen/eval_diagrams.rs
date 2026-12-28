@@ -70,7 +70,8 @@ impl Call {
             .filter(|p| p.starts_with("line"))
             .collect();
         assert!(unread.is_empty(), "{name}: {unread:?}");
-        stock.order
+        // What is new to show, then what has to be brought up to the plan.
+        [stock.order, stock.changed, stock.moved].concat()
     }
 
     /// One sentence that draws these, drawn by the page at once. Gives the drawing past the

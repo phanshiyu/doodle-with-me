@@ -139,7 +139,7 @@ function joined(mark: Mark, shown: Omit<Pose, "visible">, whole: boolean): Eleme
   const type = mark.kind === "arrow" ? "arrow" : "line";
   const line = linear(type, mark.shape, mark.x, mark.y, shown.points, {
     stroke: LINE[mark.colour],
-    smooth: mark.kind === "path" || mark.kind === "ring",
+    smooth: mark.kind === "path" || (mark.kind === "ring" && (mark.points ?? []).length === 0),
   });
   if (line === undefined) return [];
   const styled =
@@ -151,7 +151,9 @@ function joined(mark: Mark, shown: Omit<Pose, "visible">, whole: boolean): Eleme
           endArrowhead: ARROWHEADS[mark.head ?? "arrow"],
         }
       : line;
-  const dashed = mark.dashed === true ? { ...styled, strokeStyle: "dashed" as const } : styled;
+  // Over an arrow, thick enough to be seen as pointing it out.
+  const thick = mark.kind === "ring" && (mark.points ?? []).length > 0 ? { ...styled, strokeWidth: 5, opacity: 70 } : styled;
+  const dashed = mark.dashed === true ? { ...thick, strokeStyle: "dashed" as const } : thick;
   // Tied only once it gets there.
   const tied =
     whole && (mark.kind === "arrow" || mark.kind === "line") && dashed.type === "arrow"

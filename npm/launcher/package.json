@@ -1,0 +1,22 @@
+{
+  "name": "doodle-with-me",
+  "version": "0.1.0-beta.1",
+  "description": "Talk with your coding agent over a shared whiteboard.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/phanshiyu/doodle-with-me.git"
+  },
+  "homepage": "https://github.com/phanshiyu/doodle-with-me#readme",
+  "bugs": "https://github.com/phanshiyu/doodle-with-me/issues",
+  "bin": {
+    "doodle-with-me": "cli.js"
+  },
+  "files": [
+    "cli.js"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "type": "module"
+}

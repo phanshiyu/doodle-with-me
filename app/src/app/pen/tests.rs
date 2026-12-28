@@ -869,3 +869,93 @@ fn random_cells_never_overlap() {
         }
     }
 }
+
+fn ring(around: &[&str]) -> Want {
+    want(Wanted::Ring {
+        around: around.iter().map(|s| (*s).to_owned()).collect(),
+        name: None,
+        colour: Colour::Plain,
+    })
+}
+
+#[test]
+fn an_arrow_is_pointed_out_by_a_line_over_it_not_a_circle() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    say(
+        &mut scene,
+        &mut ids,
+        &[thing("User", None), at("Photo storage", "E4")],
+    );
+    say(&mut scene, &mut ids, &[arrow("User", "Photo storage", "")]);
+    say(&mut scene, &mut ids, &[ring(&["User to Photo storage"])]);
+    let over = mark_of(&scene, "ring around User to Photo storage");
+    let under = mark_of(&scene, "User to Photo storage");
+    assert_eq!(over.points, under.points, "the arrow's own way");
+    say(
+        &mut scene,
+        &mut ids,
+        &[erasing("ring around User to Photo storage")],
+    );
+    assert_eq!(problems(&scene), []);
+}
+
+#[test]
+fn things_a_ring_would_crowd_in_get_a_ring_each() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    say(
+        &mut scene,
+        &mut ids,
+        &[at("Left", "A2"), at("Middle", "C2"), at("Right", "E2")],
+    );
+    let (_, notes) = say(&mut scene, &mut ids, &[ring(&["Left", "Right"])]);
+    assert!(
+        notes.iter().any(|n| n.contains("each got its own")),
+        "{notes:?}"
+    );
+    let rings = scene
+        .items()
+        .iter()
+        .filter(|i| i.mark.kind == Kind::Ring)
+        .count();
+    assert_eq!(rings, 2);
+    assert!(
+        !problems(&scene).iter().any(|p| p.rule == "ring"),
+        "{:?}",
+        problems(&scene)
+    );
+}
+
+#[test]
+fn near_means_near() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    say(&mut scene, &mut ids, &[at("Main database", "C2")]);
+    // Everything under it is theirs, a long way down.
+    theirs(
+        &mut scene,
+        "p",
+        "rectangle",
+        Rect::new(300.0, 500.0, 900.0, 900.0),
+        "red",
+    );
+    let note = shaped(
+        Kind::Text,
+        "58,000 a second",
+        Some((Side::Below, "Main database")),
+    );
+    let (_, notes) = say(&mut scene, &mut ids, &[note]);
+    let (near, base) = (
+        Rect::of(&mark_of(&scene, "58,000 a second")),
+        Rect::of(&mark_of(&scene, "Main database")),
+    );
+    let apart = (near.centre().0 - base.centre().0).hypot(near.centre().1 - base.centre().1);
+    assert!(apart < 450.0, "{apart}");
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.starts_with("there is no room below")),
+        "{notes:?}"
+    );
+}

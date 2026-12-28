@@ -576,3 +576,43 @@ fn what_splits_a_database_sits_inside_it() {
         );
     }
 }
+
+#[test]
+fn words_are_cut_only_past_the_limit_and_said_when_they_are() {
+    let long =
+        "a user opens the app and sees the newest photos of everyone they follow, ".repeat(2);
+    let (book, stock) = planned(&format!("grid\n  columns: What\n  Feed: {long}"));
+    assert!(faults(&stock).is_empty(), "{:?}", stock.problems);
+    let cell = piece(&book, "Feed / What").map(|p| p.mark.label.replace('\n', " "));
+    assert_eq!(cell.as_deref(), Some(long.trim()));
+    let (_, stock) = planned(&format!(
+        "grid\n  columns: What\n  Feed: {long}{long}THE END"
+    ));
+    assert!(
+        stock
+            .problems
+            .iter()
+            .any(|p| p.contains("don't fit") && p.contains("THE END")),
+        "{:?}",
+        stock.problems
+    );
+}
+
+#[test]
+fn a_change_of_order_is_laid_out_afresh() {
+    let chain =
+        |a: &str, b: &str| format!("flowchart LR\n  u[User] -->|asks| {a}\n  {a} -->|then| {b}");
+    let (mut book, _) = planned(&chain("a[Gateway]", "b[Auth service]"));
+    let stock = book.plan(
+        &Scene::default(),
+        &planning("d", &chain("b[Auth service]", "a[Gateway]")),
+    );
+    assert!(stock.is_ok());
+    let at = |name: &str| piece(&book, name).map(Piece::rect).unwrap_or_default();
+    assert!(at("User").x < at("Auth service").x && at("Auth service").x < at("Gateway").x);
+    assert!((at("User").centre().1 - at("Gateway").centre().1).abs() < 1.0);
+    for arrow in pieces(&book).iter().filter(|p| p.ends.is_some()) {
+        let way = route::straighten(&path_of(&arrow.mark));
+        assert_eq!(way.len(), 2, "{} bends", arrow.name);
+    }
+}

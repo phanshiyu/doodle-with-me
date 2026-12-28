@@ -14,6 +14,18 @@ use spots::World;
 mod show;
 mod spots;
 
+/// The furthest a thing may be from what it was said to be near.
+const NEAR: f64 = 220.0;
+
+const fn said(side: Side) -> &'static str {
+    match side {
+        Side::RightOf => "right of",
+        Side::LeftOf => "left of",
+        Side::Above => "above",
+        _ => "below",
+    }
+}
+
 const fn layout_gap() -> f64 {
     spots::GAP_X / 2.0
 }
@@ -324,6 +336,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             }
             Side::Over => anchor.rect,
             _ => {
+                let way = self.nearest_side(size, way, &anchor, gap, what);
                 // Next to something that is in a container means inside it as well.
                 let holder = holder(&things, &anchor).cloned();
                 let but: Vec<String> = holder.iter().map(|h| h.id.clone()).collect();
@@ -343,6 +356,52 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 }
                 spot
             }
+        }
+    }
+
+    /// The side asked for, unless there is no room near on it and another side has some: near
+    /// something means near it.
+    fn nearest_side(
+        &mut self,
+        size: (f64, f64),
+        asked: Side,
+        anchor: &Thing,
+        gap: f64,
+        what: &str,
+    ) -> Side {
+        let things = self.scene.things();
+        let far = |way: Side| {
+            let spot = spots::beside(size, way, anchor.rect, gap, &world(&things, &[]));
+            let across = (spot.x - anchor.rect.right())
+                .max(anchor.rect.x - spot.right())
+                .max(0.0);
+            let down = (spot.y - anchor.rect.bottom())
+                .max(anchor.rect.y - spot.bottom())
+                .max(0.0);
+            across.hypot(down)
+        };
+        // More than a cell or so away is not near.
+        if far(asked) <= NEAR {
+            return asked;
+        }
+        let other = [Side::Below, Side::RightOf, Side::Above, Side::LeftOf]
+            .into_iter()
+            .filter(|way| far(*way) <= NEAR)
+            .min_by(|a, b| far(*a).total_cmp(&far(*b)));
+        if let Some(other) = other {
+            self.notes.push(format!(
+                "there is no room {} \"{}\", so \"{what}\" went {} it",
+                said(asked),
+                anchor.name,
+                said(other)
+            ));
+            other
+        } else {
+            self.notes.push(format!(
+                "there is no room near \"{}\", so \"{what}\" is far from it; move something first",
+                anchor.name
+            ));
+            asked
         }
     }
 
@@ -639,13 +698,59 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 held.push(thing);
             }
         }
-        let Some(all) = held.iter().map(|t| t.rect).reduce(Rect::union) else {
+        // A ring round an arrow would circle everything between its ends, so the arrow itself
+        // is drawn over, stronger.
+        let (lines, shapes): (Vec<Thing>, Vec<Thing>) =
+            held.into_iter().partition(|t| t.kind.joins());
+        let marked = if colour == Colour::Plain {
+            Colour::Red
+        } else {
+            colour
+        };
+        for line in &lines {
+            self.ring_one(&format!("ring around {}", line.name), |shape| {
+                let mut new = mark(shape, Kind::Ring, line.rect, "", marked);
+                new = along(new, &line.path);
+                (new, vec![line.id.clone()])
+            });
+        }
+        let Some(all) = shapes.iter().map(|t| t.rect).reduce(Rect::union) else {
             return;
         };
-        let name = self.name(&called);
+        let round = spots::ring(all);
+        let ids: Vec<String> = shapes.iter().map(|t| t.id.clone()).collect();
+        let strangers = shapes.len() > 1
+            && self.scene.things().iter().any(|t| {
+                takes_room(t.kind)
+                    && !t.titled
+                    && !ids.contains(&t.id)
+                    && round.holds(t.rect.centre())
+                    && !t.rect.contains(round)
+            });
+        if strangers {
+            self.notes
+                .push("one ring would have taken in other things, so each got its own".to_owned());
+            for thing in &shapes {
+                self.ring_one(&format!("ring around {}", thing.name), |shape| {
+                    let round = spots::ring(thing.rect);
+                    (
+                        mark(shape, Kind::Ring, round, "", colour),
+                        vec![thing.id.clone()],
+                    )
+                });
+            }
+            return;
+        }
+        self.ring_one(&called, |shape| {
+            (mark(shape, Kind::Ring, round, "", colour), ids.clone())
+        });
+    }
+
+    fn ring_one(&mut self, called: &str, make: impl FnOnce(String) -> (Mark, Vec<String>)) {
+        let name = self.name(called);
         let shape = (self.next)();
-        let mark = mark(shape, Kind::Ring, spots::ring(all), "", colour);
-        self.add(mark, name, held.into_iter().map(|t| t.id).collect());
+        let (mark, around) = make(shape);
+        self.add(mark, name, around);
     }
 
     fn path(
@@ -714,6 +819,18 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 }
                 if mark.kind != Kind::Ring || !item.around.iter().any(|id| ids.contains(&id)) {
                     return None;
+                }
+                // A line drawn over an arrow goes where the arrow goes.
+                if !mark.points.is_empty() {
+                    let arrow = item.around.first().and_then(at)?;
+                    let way = match (&arrow.ends[0], &arrow.ends[1]) {
+                        (Some(from), Some(to)) => {
+                            let (a, b) = (at(from)?, at(to)?);
+                            route::route(end(a), end(b), &blockers(&things, a, b), false)
+                        }
+                        _ => return None,
+                    };
+                    return Some(along(mark.clone(), &way));
                 }
                 let all = item
                     .around

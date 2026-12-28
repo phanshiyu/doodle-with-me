@@ -276,15 +276,18 @@ test.describe("on a phone", () => {
       await all(app, found);
       const last = marks(found).at(-1);
       if (last === undefined) throw new Error("nothing");
+      // An arrow may run left or up from where it starts.
+      const [xs, ys] = [(last.points ?? [[0, 0], [last.width, 0]]).map(([x]) => x), (last.points ?? [[0, 0], [0, last.height]]).map(([, y]) => y)];
+      const middle = { x: last.x + (Math.min(...xs) + Math.max(...xs)) / 2, y: last.y + (Math.min(...ys) + Math.max(...ys)) / 2 };
       await expect
         .poll(() => {
           const view = received(app, "view").at(-1);
           return (
             view !== undefined &&
-            last.x + last.width / 2 >= view.x &&
-            last.x + last.width / 2 <= view.x + view.width &&
-            last.y + last.height / 2 >= view.y &&
-            last.y + last.height / 2 <= view.y + view.height
+            middle.x >= view.x &&
+            middle.x <= view.x + view.width &&
+            middle.y >= view.y &&
+            middle.y <= view.y + view.height
           );
         })
         .toBe(true);

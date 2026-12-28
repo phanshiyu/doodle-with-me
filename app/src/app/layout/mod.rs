@@ -50,6 +50,8 @@ pub(crate) struct Diagram {
     shown: BTreeMap<String, String>,
     /// The parts that were put in cells: where they are whatever the layout would say.
     pins: BTreeMap<String, Rect>,
+    /// Laid out afresh by a change, so parts move together.
+    relaid: bool,
 }
 
 /// What has become of a piece.
@@ -76,10 +78,11 @@ impl Diagram {
 
     /// Whether it reads in order, so that when one part shifts the rest do too.
     pub(crate) const fn in_order(&self) -> bool {
-        !matches!(
-            self.doc.body,
-            Body::Flow(_) | Body::State(_) | Body::Tables(_)
-        )
+        self.relaid
+            || !matches!(
+                self.doc.body,
+                Body::Flow(_) | Body::State(_) | Body::Tables(_)
+            )
     }
 
     pub(crate) fn show(&mut self, key: &str, shape: &str) {
@@ -427,6 +430,11 @@ impl Book {
 
     /// The piece called `target`: by its name, then by another name it answers to.
     pub(crate) fn find(&self, target: &str, only: Option<usize>, scene: &Scene) -> Option<At> {
+        // A name copied with its cell, as a plan lists it.
+        let target = match target.trim().rsplit_once(" (") {
+            Some((name, cell)) if cell.strip_suffix(')').and_then(Cells::read).is_some() => name,
+            _ => target,
+        };
         let wanted = target.trim().replace('→', "->").to_lowercase();
         let squeezed = |s: &str| s.to_lowercase().replace(" -> ", "->");
         let same = |s: &str| s.to_lowercase() == wanted || squeezed(s) == squeezed(&wanted);
@@ -480,6 +488,7 @@ impl Book {
             || self.fresh(scene, &doc, planning.place.as_ref(), &was),
             |old| again(old, &doc, &was),
         );
+        let relaid = old.is_some_and(|old| tidied(old, &doc, scene, &was, &mut pieces));
         // What the person moved stays where they put it, in the plan too.
         if let Some(old) = old {
             for piece in &mut pieces {
@@ -502,6 +511,7 @@ impl Book {
             pieces,
             shown: old.map_or_else(BTreeMap::new, |d| d.shown.clone()),
             pins,
+            relaid,
         };
         let mut stock = changes(old, &next, scene);
         problems.extend(next.odd());
@@ -510,10 +520,12 @@ impl Book {
         let keys: BTreeSet<String> = next.pieces.iter().map(|p| p.key.clone()).collect();
         next.shown.retain(|key, _| keys.contains(key));
         stock.problems = problems;
+        // A changed plan lists what is new to show, not all it had.
         stock.order = next
             .pieces
             .iter()
             .filter(|p| !p.framing)
+            .filter(|p| old.is_none_or(|old| old.piece(&p.key).is_none()))
             .map(|p| p.name.clone())
             .collect();
         stock.name.clone_from(&next.name);
@@ -608,6 +620,74 @@ impl Book {
             (_, None) => FIRST,
         }
     }
+}
+
+/// Whether the change joins things that were there in another way than before.
+fn rewired(old: &Diagram, pieces: &[Piece]) -> bool {
+    pieces.iter().any(|p| {
+        p.ends.as_ref().is_some_and(|ends| {
+            old.piece(&p.key).is_none() && ends.iter().all(|end| old.piece(end).is_some())
+        })
+    })
+}
+
+/// Keeping places is only good while the picture stays clean: when the same things are joined
+/// anew and staying put would tangle the arrows, lays the diagram out afresh, keeping only what
+/// the person moved and what was put in cells. Says whether parts now move together.
+fn tidied(old: &Diagram, doc: &Doc, scene: &Scene, was: &Was, pieces: &mut Vec<Piece>) -> bool {
+    if old.in_order() && !old.relaid {
+        return false;
+    }
+    if !rewired(old, pieces) || tangle(pieces, doc) <= tangle(&old.pieces, doc) {
+        return old.relaid;
+    }
+    let mut held = Was {
+        rects: was.pins.clone(),
+        theirs: was.theirs.clone(),
+        pins: was.pins.clone(),
+    };
+    held.rects.extend(
+        was.rects
+            .iter()
+            .filter(|(key, _)| old.status(key, scene) == Status::Theirs)
+            .map(|(key, rect)| (key.clone(), *rect)),
+    );
+    let fresh = again(old, doc, &held);
+    if tangle(&fresh, doc) < tangle(pieces, doc) {
+        *pieces = fresh;
+        return true;
+    }
+    old.relaid
+}
+
+/// How tangled a graph is: arrows that cross count most, then those that go against the way it
+/// reads, then those that bend.
+fn tangle(pieces: &[Piece], doc: &Doc) -> usize {
+    let (Body::Flow(graph) | Body::State(graph) | Body::Tables(graph)) = &doc.body else {
+        return 0;
+    };
+    let crossed = crossings(&sketch(pieces).things(), &[]).len();
+    let ways: Vec<_> = pieces
+        .iter()
+        .filter(|p| p.ends.is_some())
+        // Points added for the words are on the straight line, and are no bends.
+        .map(|p| route::straighten(&crate::scene::path_of(&p.mark)))
+        .collect();
+    let backward = ways
+        .iter()
+        .filter_map(|way| way.first().zip(way.last()))
+        .filter(|(from, to)| match graph.direction {
+            doc::Direction::Right => to.0 < from.0 - 20.0,
+            doc::Direction::Left => to.0 > from.0 + 20.0,
+            doc::Direction::Down => to.1 < from.1 - 20.0,
+            doc::Direction::Up => to.1 > from.1 + 20.0,
+        })
+        .count();
+    let bent = ways.iter().filter(|way| way.len() > 2).count();
+    crossed
+        .saturating_mul(10)
+        .saturating_add(backward.saturating_mul(5))
+        .saturating_add(bent)
 }
 
 /// A changed plan of a diagram that is there, laid out from where its parts are.
