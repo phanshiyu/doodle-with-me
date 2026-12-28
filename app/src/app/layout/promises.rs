@@ -179,7 +179,8 @@ impl<'a> Board<'a> {
             .map(|piece| {
                 let rect = piece.rect();
                 let counted = piece.mark.count.is_some();
-                // In a flowchart a shape may become a stack after it is drawn.
+                // In a flowchart a shape may become a stack after it is drawn: lines and words
+                // keep off where its copies would be.
                 let full = if counted || countable {
                     Rect::new(
                         rect.x,
@@ -251,8 +252,9 @@ impl<'a> Board<'a> {
             for b in self.shapes.iter().skip(i.saturating_add(1)) {
                 let nested = held(&self.all, &a.piece.key, &b.piece.key)
                     || held(&self.all, &b.piece.key, &a.piece.key);
-                let near = a.full.grown(SHAPE_GAP / 2.0 - 0.5);
-                if !nested && near.shared(b.full.grown(SHAPE_GAP / 2.0 - 0.5)) > 0.0 {
+                // Stacks or not: a copy reaching into the gap still leaves room.
+                let near = a.piece.rect().grown(SHAPE_GAP / 2.0 - 0.5);
+                if !nested && near.shared(b.piece.rect().grown(SHAPE_GAP / 2.0 - 0.5)) > 0.0 {
                     close.push(format!("{} against {}", a.piece.name, b.piece.name));
                 }
             }

@@ -11,7 +11,7 @@ use crate::scene::{CELL, Point, Rect};
 use super::geometry::count;
 use super::graph::{End, Input, Placed};
 use super::keep;
-use super::promises::{AIR, CLEAR, LINE_HEAD, SHAPE_GAP, STACK, borders, count_at, name_at};
+use super::promises::{AIR, APART, CLEAR, LINE_HEAD, SHAPE_GAP, STACK, borders, count_at, name_at};
 
 /// The room between two tracks: more than two arrows side by side must have.
 const TRACK: f64 = 16.0;
@@ -35,7 +35,9 @@ const CORNER: u8 = 8;
 const WORDLESS: u8 = 16;
 
 /// The cost of a turn and of crossing another arrow, in steps of a track.
-const TURN: u32 = 3;
+const TURN: u32 = 6;
+/// How near a corner of an arrow that stays no other may pass.
+const CORNERED: f64 = 8.0;
 const CROSS: u32 = 8;
 
 /// An arrow to lay: its ends, and the room its words need in long lines and in short ones.
@@ -44,6 +46,13 @@ pub(super) struct Wanted {
     pub(super) from: End,
     pub(super) to: End,
     pub(super) words: Option<[(f64, f64); 2]>,
+}
+
+/// An arrow that is drawn already and stays: it is only marked, so that others keep off it.
+#[derive(Debug, Clone)]
+pub(super) struct Kept {
+    pub(super) path: Vec<Point>,
+    pub(super) words: Option<Rect>,
 }
 
 /// An arrow as laid: its way, with the words in the middle of its points, and whether they are
@@ -66,7 +75,7 @@ struct Trace {
 pub(super) struct Solid {
     /// Each part with the copies of its stack, and where its number is or may come to be.
     pub(super) numbers: Vec<Option<Rect>>,
-    /// Whether each part is a stack.
+    /// Whether each part may become a stack.
     pub(super) stacked: Vec<bool>,
     /// The names of the areas, by their width.
     pub(super) names: Vec<String>,
@@ -611,6 +620,39 @@ impl Grid {
         (Laid { path, narrow }, trace)
     }
 
+    /// Marks an arrow that stays as it is: no other runs within a track of it, turns on it or
+    /// goes through its words.
+    fn keep(&mut self, kept: &Kept) {
+        for pair in kept.path.windows(2) {
+            let [a, b] = pair else { continue };
+            let across = (b.0 - a.0).abs() >= (b.1 - a.1).abs();
+            let flag = if across { LEVEL } else { UPRIGHT };
+            let long = (b.0 - a.0).hypot(b.1 - a.1);
+            for i in (0..2_000_u32).take_while(|&i| f64::from(i) * TRACK / 2.0 <= long) {
+                let at = (f64::from(i) * TRACK / 2.0 / long.max(1.0)).min(1.0);
+                let (x, y) = ((b.0 - a.0).mul_add(at, a.0), (b.1 - a.1).mul_add(at, a.1));
+                let near = APART - 1.0;
+                self.mark_over(Rect::new(x - near, y - near, near * 2.0, near * 2.0), flag);
+            }
+        }
+        for corner in kept.path.iter().skip(1).rev().skip(1) {
+            self.mark_over(
+                Rect::new(
+                    corner.0 - CORNERED,
+                    corner.1 - CORNERED,
+                    CORNERED * 2.0,
+                    CORNERED * 2.0,
+                ),
+                CORNER,
+            );
+        }
+        if let Some(rect) = kept.words {
+            self.written.push(rect);
+            self.shut(rect.grown(AIR));
+            self.wordless(rect);
+        }
+    }
+
     fn apply(&mut self, trace: &Trace) {
         for &(node, flags) in &trace.marks {
             if let Some(mark) = self.marks.get_mut(node) {
@@ -723,6 +765,7 @@ fn lay_all(
     placed: &Placed,
     solid: &Solid,
     wanted: &[Wanted],
+    stay: &[Option<Kept>],
     rip_ups: usize,
 ) -> Result<Vec<Laid>, usize> {
     let full = |end: End| {
@@ -760,11 +803,15 @@ fn lay_all(
     for edge in placed.frames.iter().flat_map(|f| borders(*f)) {
         bare.wordless(edge);
     }
+    for kept in stay.iter().flatten() {
+        bare.keep(kept);
+    }
     let mut grid = bare.clone();
     let mut room = Room::default();
     let mut found: Vec<Option<(Laid, Trace)>> = Vec::new();
     found.resize_with(wanted.len(), || None);
-    let mut waiting: VecDeque<usize> = order.into();
+    let drawn = |i: &usize| stay.get(*i).is_some_and(Option::is_some);
+    let mut waiting: VecDeque<usize> = order.into_iter().filter(|i| !drawn(i)).collect();
     let mut taken_up = vec![0_usize; wanted.len()];
     let mut left = rip_ups;
     while let Some(i) = waiting.pop_front() {
@@ -813,7 +860,16 @@ fn lay_all(
     }
     Ok(found
         .into_iter()
-        .map(|slot| slot.map(|(laid, _)| laid).unwrap_or_default())
+        .enumerate()
+        .map(|(i, slot)| {
+            stay.get(i).and_then(Option::as_ref).map_or_else(
+                || slot.map(|(laid, _)| laid).unwrap_or_default(),
+                |kept| Laid {
+                    path: kept.path.clone(),
+                    narrow: false,
+                },
+            )
+        })
         .collect())
 }
 
@@ -839,24 +895,17 @@ pub(super) fn frame_again(input: &Input, placed: &mut Placed) {
 }
 
 /// Opens cells between parts that stand closer than any two may.
-fn part_from_part(input: &Input, placed: &mut Placed, solid: &Solid) {
+fn part_from_part(input: &Input, placed: &mut Placed) {
     for _ in 0..ROUNDS.saturating_mul(2) {
-        let full = |n: usize, r: Rect| {
-            let stack = if solid.stacked.get(n) == Some(&true) {
-                STACK
-            } else {
-                0.0
-            };
-            Rect::new(r.x, r.y - stack, r.width + stack, r.height + stack).grown(SHAPE_GAP / 2.0)
-        };
+        let grown = |r: Rect| r.grown(SHAPE_GAP / 2.0);
         let close = placed.parts.iter().enumerate().find_map(|(i, &a)| {
-            let near = full(i, a);
+            let near = grown(a);
             placed
                 .parts
                 .iter()
                 .enumerate()
                 .skip(i.saturating_add(1))
-                .find(|&(j, &b)| near.shared(full(j, b)) > 0.0)
+                .find(|&(_, &b)| near.shared(grown(b)) > 0.0)
                 .map(|(_, &b)| (a, b))
         });
         let Some((a, b)) = close else { break };
@@ -872,6 +921,17 @@ fn part_from_part(input: &Input, placed: &mut Placed, solid: &Solid) {
     }
 }
 
+/// Lays only the arrows that have no `stay`, round those that do, moving nothing.
+pub(super) fn lay_round(
+    input: &Input,
+    placed: &Placed,
+    solid: &Solid,
+    wanted: &[Wanted],
+    stay: &[Option<Kept>],
+) -> Option<Vec<Laid>> {
+    lay_all(input, placed, solid, wanted, stay, RIP_UPS).ok()
+}
+
 /// Lays every arrow on tracks, making room where there is too little: first between the ends of
 /// the arrow that found none, then everywhere. `None` if it still can't be done, with the parts
 /// left as they were.
@@ -884,10 +944,10 @@ pub(super) fn lay(
 ) -> Option<Vec<Laid>> {
     let mut now = placed.clone();
     if may_grow {
-        part_from_part(input, &mut now, solid);
+        part_from_part(input, &mut now);
     }
     for round in 0..ROUNDS {
-        let result = lay_all(input, &now, solid, wanted, RIP_UPS);
+        let result = lay_all(input, &now, solid, wanted, &[], RIP_UPS);
         let lost = match result {
             Ok(found) => {
                 *placed = now;

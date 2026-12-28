@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::page::{Colour, Head, Kind};
-use crate::scene::{CELL, Cell, Cells, Point, Rect, ThingKind, pixel};
+use crate::scene::{CELL, Cell, Cells, Point, Rect, ThingKind, path_of, pixel};
 
 use super::areas::{self, Variant};
 use super::doc::{Body, Doc, Edge, Graph, Node, NodeShape};
@@ -784,6 +784,10 @@ fn lane_ways(
         let open = solid.clone();
         solid.extend([a, b]);
         soft.extend(placed.frames.iter().flat_map(|f| borders(*f)));
+        // Where the number of a stack would be, as a count may be given later.
+        if input.countable {
+            soft.extend(placed.parts.iter().map(|at| count_at(*at)));
+        }
         let minding = Minding {
             solid: &solid,
             soft: &soft,
@@ -1060,6 +1064,43 @@ fn roomier(
     Some(wider)
 }
 
+/// The layout with only the arrows named in a broken promise laid again, if that mends it all.
+fn mended(
+    graph: &Graph,
+    input: &Input,
+    was: &Was,
+    countable: bool,
+    made: &Built,
+    solid: &Solid,
+    wanted: &[Wanted],
+) -> Option<Built> {
+    let found = breaks(made, countable);
+    let stay: Vec<Option<tracks::Kept>> = made
+        .edges
+        .iter()
+        .map(|arrow| {
+            let named = found.iter().any(|b| b.what.contains(&arrow.name));
+            (!named).then(|| {
+                let path = path_of(&arrow.mark);
+                let words =
+                    (!arrow.mark.label.is_empty()).then(|| words_at(&path, &arrow.mark.label));
+                tracks::Kept { path, words }
+            })
+        })
+        .collect();
+    if stay.len() != wanted.len() || stay.iter().all(Option::is_some) {
+        return None;
+    }
+    let mut laid = tracks::lay_round(input, &made.placed, solid, wanted, &stay)?;
+    // What stayed keeps its words as they were.
+    for ((arrow, kept), laid) in made.edges.iter().zip(&stay).zip(&mut laid) {
+        laid.narrow =
+            kept.is_some() && arrow.mark.label.lines().all(|l| letters(l) <= NARROW_WORDS);
+    }
+    let again = built(graph, input, &made.placed, was, Some(&laid));
+    breaks(&again, countable).is_empty().then_some(again)
+}
+
 /// The layout as it is if it keeps every promise. Else first with a little more room, which
 /// keeps its shape, and then with its arrows laid on tracks, given all the room that takes.
 /// Parts that are where they were stay there.
@@ -1117,6 +1158,14 @@ fn kept_promises(graph: &Graph, was: &Was, countable: bool, made: Built) -> Buil
             }
         })
         .collect();
+    // Then only the arrows at fault go on tracks, round those that are well as they are.
+    if let Some(again) = mended(graph, &input, was, countable, &made, &solid, &wanted) {
+        return again;
+    }
+    // Where nothing may move, laying every arrow again does no better than mending.
+    if !may_grow {
+        return made;
+    }
     let mut placed = made.placed.clone();
     let Some(laid) = tracks::lay(&input, &mut placed, &solid, &wanted, may_grow) else {
         return made;
