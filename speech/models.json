@@ -1,5 +1,5 @@
 {
-  "defaults": { "ears": "silero", "words": "parakeet-unified", "voice": "kokoro-michael" },
+  "defaults": { "ears": "silero", "words": "parakeet-unified", "voice": "kokoro-heart" },
   "models": [
     {
       "name": "silero",
