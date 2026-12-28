@@ -16,6 +16,7 @@ fn shaped(kind: Kind, label: &str, place: Option<(Side, &str)>) -> Want {
         label: label.to_owned(),
         name: None,
         colour: Colour::Plain,
+        count: None,
         place: place.map(|(side, of)| Place {
             side,
             of: of.to_owned(),
@@ -31,6 +32,7 @@ fn arrow(from: &str, to: &str, label: &str) -> Want {
         label: label.to_owned(),
         name: None,
         colour: Colour::Plain,
+        via: Vec::new(),
     })
 }
 
@@ -396,6 +398,24 @@ fn strokes_follow_the_words_and_one_another() {
         times.first().map(|t| t.1),
         "one after the other"
     );
+}
+
+#[test]
+fn what_a_stop_takes_back_is_reported_missing_until_it_is_drawn() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    let wants = [thing("Cache", None)];
+    place(&mut scene, &mut Book::default(), 1, "", &wants, &mut ids);
+    assert!(scene.drop_unfinished(|_| true));
+    assert!(
+        problems(&scene)
+            .iter()
+            .any(|p| p.rule == "missing" && p.names == ["Cache"]),
+        "{:?}",
+        problems(&scene)
+    );
+    say(&mut scene, &mut ids, &wants);
+    assert_eq!(problems(&scene), []);
 }
 
 fn problems(scene: &Scene) -> Vec<Problem> {
@@ -774,4 +794,164 @@ fn a_full_board_takes_no_more_and_loses_nothing() {
     assert_eq!(planned, Vec::new());
     assert!(notes.iter().any(|n| n.contains("full")), "{notes:?}");
     assert!(scene.item("k0").is_some());
+}
+
+fn at(label: &str, cell: &str) -> Want {
+    thing(label, Some((Side::At, cell)))
+}
+
+#[test]
+fn a_taken_cell_is_not_drawn_over() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    theirs(
+        &mut scene,
+        "p",
+        "rectangle",
+        Rect::new(830.0, 440.0, 180.0, 90.0),
+        "red",
+    );
+    say(&mut scene, &mut ids, &[at("API", "B2")]);
+    let (_, notes) = say(&mut scene, &mut ids, &[at("Queue", "B2"), at("Jobs", "C2")]);
+    let cell = |name: &str| crate::scene::cells_of(Rect::of(&mark_of(&scene, name))).name();
+    assert_eq!(cell("API"), "B2");
+    assert_ne!(cell("Queue"), "B2");
+    assert_ne!(cell("Jobs"), "C2", "theirs is there");
+    assert!(
+        notes.iter().any(|n| n.starts_with("B2 is taken")),
+        "{notes:?}"
+    );
+    assert!(
+        notes.iter().any(|n| n.starts_with("C2 is taken")),
+        "{notes:?}"
+    );
+    assert_eq!(problems(&scene), []);
+}
+
+#[test]
+fn a_move_to_a_block_of_cells_resizes() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    say(&mut scene, &mut ids, &[at("API", "A1")]);
+    say(&mut scene, &mut ids, &[moving("API", Side::At, "C3:D3")]);
+    let api = mark_of(&scene, "API");
+    assert_eq!(api.width, 460, "as wide as two cells less their room");
+    assert_eq!(crate::scene::cells_of(Rect::of(&api)).name(), "C3:D3");
+}
+
+/// Whatever is put in cells, in whatever order, nothing of the agent's lies on anything, and
+/// each thing is in the middle of its cell.
+#[test]
+fn random_cells_never_overlap() {
+    for seed in 1..80_u64 {
+        let mut dice = Dice(seed);
+        let mut scene = Scene::default();
+        let mut ids = numbered();
+        for n in 0..25 {
+            let column = ["-B", "-A", "A", "B", "C", "D"]
+                .get(dice.roll(6))
+                .copied()
+                .unwrap_or("A");
+            let cell = format!("{column}{}", dice.roll(4));
+            say(&mut scene, &mut ids, &[at(&format!("thing {n}"), &cell)]);
+        }
+        let rects: Vec<Rect> = scene.items().iter().map(|i| Rect::of(&i.mark)).collect();
+        assert_eq!(rects.len(), 25, "seed {seed}");
+        for (i, a) in rects.iter().enumerate() {
+            let middle = crate::scene::Cell::of(a.centre()).rect().centre();
+            assert!(
+                (middle.0 - a.centre().0).abs() <= 1.0 && (middle.1 - a.centre().1).abs() <= 1.0,
+                "seed {seed}: {a:?}"
+            );
+            for b in rects.iter().skip(i.saturating_add(1)) {
+                assert!(a.shared(*b) <= 0.0, "seed {seed}: {a:?} on {b:?}");
+            }
+        }
+    }
+}
+
+fn ring(around: &[&str]) -> Want {
+    want(Wanted::Ring {
+        around: around.iter().map(|s| (*s).to_owned()).collect(),
+        name: None,
+        colour: Colour::Plain,
+    })
+}
+
+#[test]
+fn an_arrow_is_pointed_out_by_a_line_over_it_not_a_circle() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    say(
+        &mut scene,
+        &mut ids,
+        &[thing("Shopper", None), at("Till", "E4")],
+    );
+    say(&mut scene, &mut ids, &[arrow("Shopper", "Till", "")]);
+    say(&mut scene, &mut ids, &[ring(&["Shopper to Till"])]);
+    let over = mark_of(&scene, "ring around Shopper to Till");
+    let under = mark_of(&scene, "Shopper to Till");
+    assert_eq!(over.points, under.points, "the arrow's own way");
+    say(
+        &mut scene,
+        &mut ids,
+        &[erasing("ring around Shopper to Till")],
+    );
+    assert_eq!(problems(&scene), []);
+}
+
+#[test]
+fn things_a_ring_would_crowd_in_get_a_ring_each() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    say(
+        &mut scene,
+        &mut ids,
+        &[at("Left", "A2"), at("Middle", "C2"), at("Right", "E2")],
+    );
+    let (_, notes) = say(&mut scene, &mut ids, &[ring(&["Left", "Right"])]);
+    assert!(
+        notes.iter().any(|n| n.contains("each got its own")),
+        "{notes:?}"
+    );
+    let rings = scene
+        .items()
+        .iter()
+        .filter(|i| i.mark.kind == Kind::Ring)
+        .count();
+    assert_eq!(rings, 2);
+    assert!(
+        !problems(&scene).iter().any(|p| p.rule == "ring"),
+        "{:?}",
+        problems(&scene)
+    );
+}
+
+#[test]
+fn near_means_near() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    say(&mut scene, &mut ids, &[at("Ledger", "C2")]);
+    // Everything under it is theirs, a long way down.
+    theirs(
+        &mut scene,
+        "p",
+        "rectangle",
+        Rect::new(300.0, 500.0, 900.0, 900.0),
+        "red",
+    );
+    let note = shaped(Kind::Text, "40 an hour", Some((Side::Below, "Ledger")));
+    let (_, notes) = say(&mut scene, &mut ids, &[note]);
+    let (near, base) = (
+        Rect::of(&mark_of(&scene, "40 an hour")),
+        Rect::of(&mark_of(&scene, "Ledger")),
+    );
+    let apart = (near.centre().0 - base.centre().0).hypot(near.centre().1 - base.centre().1);
+    assert!(apart < 450.0, "{apart}");
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.starts_with("there is no room below")),
+        "{notes:?}"
+    );
 }

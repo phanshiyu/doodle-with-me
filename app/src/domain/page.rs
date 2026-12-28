@@ -165,6 +165,10 @@ pub(crate) struct Mark {
     /// The size its words are written at, when not the usual.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) font: Option<u16>,
+    /// How many of it there are, when it stands for several: a number or `N`. It is drawn as a
+    /// stack with the count on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) count: Option<String>,
     /// Marks that are drawn with it and move with it. Each is named `shape~number`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) with: Vec<Self>,
@@ -192,6 +196,7 @@ impl Mark {
             tail: None,
             head: None,
             font: None,
+            count: None,
             with: Vec::new(),
         }
     }

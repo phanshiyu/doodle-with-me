@@ -19,6 +19,8 @@ use super::{Call, Listened, Looked, Msg, Outside, PageOut, Sayed, Session, Start
 const JOIN_MS: u64 = 60_000;
 /// How long the page is given to take the goodbye.
 const GOODBYE: Duration = Duration::from_millis(100);
+/// The rate a `say` with no sound names: any the page takes.
+const SILENT_RATE: u32 = 24_000;
 /// The most sentences whose sound and drawing are followed.
 const MOST_VOICING: usize = 64;
 
@@ -31,6 +33,13 @@ pub(super) struct Voicing {
     sent: bool,
     sounded: bool,
     played: bool,
+}
+
+impl Voicing {
+    /// Drawn without a word: no sound, no caption, nothing written down.
+    const fn silent(&self) -> bool {
+        self.text.is_empty()
+    }
 }
 
 struct Asked {
@@ -415,7 +424,10 @@ impl<O: Outside> Session<O> {
             } => {
                 step("stopped", now, Some(sentence));
                 self.scene.finish(&finished);
-                self.scene.drop_unfinished(|n| n <= sentence);
+                // What may be said again keeps its strokes until that is known.
+                let turns = &self.turns;
+                self.scene
+                    .drop_unfinished(|n| n <= sentence && !turns.is_held(n));
                 self.save_board();
                 self.turn(Input::Progress {
                     sentence,
@@ -498,6 +510,7 @@ impl<O: Outside> Session<O> {
                     self.save_board();
                 }
                 self.turn(Input::Failed { sentence });
+                self.send_silent();
             }
             SpeechEvent::Failed { sentence: None } => {
                 tracing::warn!("speech reported a failure");
@@ -544,6 +557,7 @@ impl<O: Outside> Session<O> {
         if !taken {
             self.page_lost();
         }
+        self.send_silent();
     }
 
     /// Lets `turns` take something in, and does what it says.
@@ -569,6 +583,12 @@ impl<O: Outside> Session<O> {
             Output::Resume { sentence } => {
                 taken = live.send(PageOut::Message(ToPage::Resume { sentence }));
             }
+            Output::Again {
+                old,
+                sentence,
+                text,
+            } => self.say_again(old, sentence, text),
+            Output::Dropped { sentence } => self.thrown_away(sentence),
             Output::Stop { sentence } => {
                 live.call.speech.cancel(sentence);
                 step("stop_sent", now, Some(sentence));
@@ -580,7 +600,7 @@ impl<O: Outside> Session<O> {
                 let unsent: Vec<u64> = live
                     .voicing
                     .iter()
-                    .filter(|(n, v)| **n <= sentence && !v.sent)
+                    .filter(|(n, v)| **n <= sentence && !v.sent && !self.turns.is_held(**n))
                     .map(|(n, _)| *n)
                     .collect();
                 self.scene.drop_unfinished(|n| unsent.contains(&n));
@@ -642,7 +662,7 @@ impl<O: Outside> Session<O> {
             live.seeing.told();
         }
         let taken = if let Some(reply) = live.listens.remove(&call) {
-            reply.send(Listened::Said(told, news)).is_ok()
+            reply.send(Listened::Said(Box::new(told), news)).is_ok()
         } else if let Some(reply) = live.seeing.waiting_for_words(call) {
             reply.send(Looked::CutIn(told, news)).is_ok()
         } else {
@@ -666,6 +686,37 @@ impl<O: Outside> Session<O> {
         }
     }
 
+    /// Says a stopped sentence again, with what the pen had not finished of it.
+    fn say_again(&mut self, old: u64, sentence: u64, text: String) {
+        let Some(live) = &mut self.live else { return };
+        let strokes = live
+            .voicing
+            .remove(&old)
+            .map_or_else(Vec::new, |v| v.strokes);
+        self.scene.renumber(old, sentence);
+        // What was drawn without a word is drawn again without one.
+        if !text.is_empty() {
+            live.call.speech.speak(sentence, &text);
+        }
+        live.voicing.insert(
+            sentence,
+            Voicing {
+                text,
+                strokes,
+                ..Voicing::default()
+            },
+        );
+        self.send_silent();
+    }
+
+    fn thrown_away(&mut self, sentence: u64) {
+        let Some(live) = &mut self.live else { return };
+        live.voicing.remove(&sentence);
+        if self.scene.drop_unfinished(|n| n == sentence) {
+            self.save_board();
+        }
+    }
+
     fn queued(&mut self, call: u64, sentence: u64) {
         let Some(live) = &mut self.live else { return };
         let Some(asked) = live.says.remove(&call) else {
@@ -684,7 +735,14 @@ impl<O: Outside> Session<O> {
             },
         );
         live.seeing.changed(strokes.len());
-        live.call.speech.speak(sentence, &asked.text);
+        let mut notes = notes;
+        let made: Vec<String> = strokes.iter().map(|s| s.shape.clone()).collect();
+        notes.extend(self.scene.cells_line(&made));
+        let Some(live) = &mut self.live else { return };
+        let silent = asked.text.is_empty();
+        if !silent {
+            live.call.speech.speak(sentence, &asked.text);
+        }
         step("say_received", asked.at_ms, Some(sentence));
         if live.voicing.len() >= MOST_VOICING {
             live.voicing.pop_first();
@@ -698,6 +756,40 @@ impl<O: Outside> Session<O> {
             },
         );
         asked.reply.send(Sayed::Queued { notes }).ok();
+        self.send_silent();
+    }
+
+    /// Hands the page the silent drawings whose turn has come: each goes after the sentences
+    /// before it, which wait for their sound.
+    fn send_silent(&mut self) {
+        loop {
+            let Some(live) = &mut self.live else { return };
+            let Some((&sentence, voicing)) = live.voicing.iter_mut().find(|(_, v)| !v.sent) else {
+                return;
+            };
+            // One the person has stopped never goes, and holds nothing up.
+            if self.turns.is_dead(sentence) {
+                voicing.sent = true;
+                continue;
+            }
+            if !voicing.silent() {
+                return;
+            }
+            voicing.sent = true;
+            let strokes = pen::strokes(&self.scene, &voicing.strokes, &[]);
+            let taken = live.send(PageOut::Message(ToPage::Say {
+                sentence,
+                rate: SILENT_RATE,
+                words: Vec::new(),
+                length_ms: 0,
+                strokes,
+            })) && live.send(PageOut::Message(ToPage::SayDone { sentence }));
+            self.save_board();
+            if !taken {
+                self.page_lost();
+                return;
+            }
+        }
     }
 
     /// Ends the call, if one is open. Everything it started is stopped.

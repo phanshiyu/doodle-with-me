@@ -415,6 +415,24 @@ fn trimmed(a: End, b: End, way: &[Point]) -> Vec<Point> {
     kept
 }
 
+/// How much of the straight part from `a` to `b` runs along one already there.
+fn along_used((a, b): (Point, Point), used: &[(Point, Point)]) -> f64 {
+    let flat = (a.1 - b.1).abs() < 1.0;
+    // The same, seen from the side the part runs along.
+    let turned = |p: Point| if flat { p } else { (p.1, p.0) };
+    let (a, b) = (turned(a), turned(b));
+    used.iter()
+        .map(|&(c, d)| {
+            let (c, d) = (turned(c), turned(d));
+            if (c.1 - a.1).abs() < 10.0 && (d.1 - a.1).abs() < 10.0 {
+                (a.0.max(b.0).min(c.0.max(d.0)) - a.0.min(b.0).max(c.0.min(d.0))).max(0.0)
+            } else {
+                0.0
+            }
+        })
+        .sum()
+}
+
 /// Drops the points that are on the straight line between their neighbours.
 pub(crate) fn straighten(path: &[Point]) -> Vec<Point> {
     let mut kept: Vec<Point> = Vec::new();
@@ -434,6 +452,11 @@ pub(crate) fn straighten(path: &[Point]) -> Vec<Point> {
         kept.push(p);
     }
     kept
+}
+
+/// The way from `a` to `b` through the points asked for, one straight part to the next.
+pub(crate) fn via(a: End, b: End, through: &[Point]) -> Vec<Point> {
+    clipped(a, b, a.rect.centre(), through, b.rect.centre())
 }
 
 /// The way from `a` to `b`. `solid` is everything else it should not cross, and `twin` says
@@ -467,12 +490,22 @@ pub(crate) fn route_minding(a: End, b: End, minding: Minding<'_>, twin: bool) ->
     }
     let straight = clipped(a, b, from, &[], to);
     let soft = |path: &[Point]| minding.soft.iter().any(|r| r.crossed(path));
-    if through(&straight, a, b, solid) == 0 && !soft(&straight) {
+    // How far it runs along arrows that are there, where the two can't be told apart.
+    let shared = |path: &[Point]| {
+        path.windows(2)
+            .filter_map(|w| match w {
+                [a, b] => Some(along_used((*a, *b), minding.used)),
+                _ => None,
+            })
+            .sum::<f64>()
+    };
+    if through(&straight, a, b, solid) == 0 && !soft(&straight) && shared(&straight) < 40.0 {
         return straight;
     }
     let score = |path: &[Point]| {
         let bends = f64::from(u32::try_from(path.len().saturating_sub(2)).unwrap_or(0));
-        f64::from(through(path, a, b, solid)).mul_add(100_000.0, bends.mul_add(60.0, length(path)))
+        let cost = bends.mul_add(60.0, shared(path).mul_add(3.0, length(path)));
+        f64::from(through(path, a, b, solid)).mul_add(100_000.0, cost)
     };
     let detour = detours(a.rect, b.rect, from, to, solid)
         .iter()
@@ -480,7 +513,7 @@ pub(crate) fn route_minding(a: End, b: End, minding: Minding<'_>, twin: bool) ->
         .chain(std::iter::once(straight.clone()))
         .min_by(|x, y| score(x).total_cmp(&score(y)))
         .unwrap_or_else(|| straight.clone());
-    if through(&detour, a, b, solid) == 0 && !soft(&detour) {
+    if through(&detour, a, b, solid) == 0 && !soft(&detour) && shared(&detour) < 40.0 {
         return detour;
     }
     let Some(found) = search((a.rect, b.rect), from, to, minding) else {

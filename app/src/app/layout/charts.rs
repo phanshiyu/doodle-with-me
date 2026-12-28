@@ -1,10 +1,11 @@
 //! Timelines, grids, two by twos and screens: each follows from the order it was written in.
 
 use crate::domain::page::{Colour, Form, Head, Kind, Mark};
+use crate::domain::talk::{BULLET, STRUCK};
 use crate::scene::{Point, Rect};
 
-use super::doc::{Device, Grid, Period, Quadrants, Screen, Timeline, Widget};
-use super::geometry::{FONT, count, room, step, wrap};
+use super::doc::{Device, Grid, List, Period, Quadrants, Screen, Timeline, Widget};
+use super::geometry::{FONT, count, list_size, room, step, wrap};
 use super::piece::{self, Names, Piece};
 
 /// Periods to a row of a timeline.
@@ -137,6 +138,47 @@ fn section_frame(key: String, title: &str, at: Rect, names: &mut Names) -> Piece
     let mut piece = Piece::new(key, names.take(title), mark);
     piece.framing = true;
     piece
+}
+
+/// Lists side by side, as equal columns.
+pub(super) fn lists(lists: &[List], origin: Point) -> Vec<Piece> {
+    let mut names = Names::default();
+    let rows: Vec<Vec<String>> = lists
+        .iter()
+        .map(|list| list.lines.iter().map(|l| bulleted(l)).collect())
+        .collect();
+    let size = lists
+        .iter()
+        .zip(&rows)
+        .map(|(list, rows)| list_size(&list.heading, rows))
+        .fold((0.0, 0.0), |all: (f64, f64), own| {
+            (all.0.max(own.0), all.1.max(own.1))
+        });
+    let mut x = origin.0;
+    lists
+        .iter()
+        .zip(rows)
+        .map(|(list, rows)| {
+            let at = Rect::new(x, origin.1, size.0, size.1);
+            x += size.0 + 30.0;
+            let mut mark = piece::boxed(Kind::Box, at, &list.heading, Colour::Plain);
+            mark.titled = true;
+            mark.rows = rows;
+            Piece::new(
+                format!("list:{}", list.heading),
+                names.take(&list.heading),
+                mark,
+            )
+        })
+        .collect()
+}
+
+/// A list's line as it stands in its box.
+fn bulleted(line: &str) -> String {
+    line.strip_prefix(STRUCK).map_or_else(
+        || format!("{BULLET}{line}"),
+        |words| format!("{STRUCK}{BULLET}{words}"),
+    )
 }
 
 fn cell(at: Rect, words: &str, colour: Colour) -> Mark {

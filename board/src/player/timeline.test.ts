@@ -475,3 +475,41 @@ describe("after the voice has ended", () => {
     expect(dropped(timeline.stop(2, at(420)))).toEqual(["q", "p"]);
   });
 });
+
+describe("a drawing without a word", () => {
+  const silent = (sentence: number): Say => ({ ...say(sentence), length_ms: 0 });
+
+  test("it draws at the pen's own speed, with no sound and nobody talking", () => {
+    const timeline = new Timeline();
+    const out = [...timeline.say(silent(1), at(0)), ...timeline.sayDone(1, at(0)), ...run(timeline, 0, 700)];
+    expect(finished(out)).toEqual(["s1"]);
+    expect(played(out)).toEqual([]);
+    expect(out.filter((e) => e.type === "speaking" && e.on)).toEqual([]);
+    expect(sent(out).at(-1)).toEqual({ type: "played", sentence: 1 });
+  });
+
+  test("it waits its turn between two sentences", () => {
+    const timeline = new Timeline();
+    timeline.say(say(1), at(0));
+    timeline.sound(1, pcm(1000), at(0));
+    timeline.sayDone(1, at(0));
+    timeline.say(silent(2), at(10));
+    timeline.sayDone(2, at(10));
+    timeline.say(say(3), at(20));
+    const early = run(timeline, 25, 900);
+    expect(finished(early)).toEqual(["s1"]);
+    const later = run(timeline, 925, 2000);
+    expect(finished(later)).toEqual(["s2"]);
+    expect(sent(later)).toContainEqual({ type: "played", sentence: 2 });
+  });
+
+  test("a stop in the middle takes back what was not finished", () => {
+    const timeline = new Timeline();
+    timeline.say(silent(1), at(0));
+    timeline.sayDone(1, at(0));
+    run(timeline, 25, 300);
+    const out = timeline.stop(1, at(300));
+    expect(dropped(out)).toEqual(["s1"]);
+    expect(sent(out).at(-1)).toMatchObject({ type: "stopped", sentence: 1, finished: [] });
+  });
+});

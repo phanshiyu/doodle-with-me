@@ -4,6 +4,7 @@ Interruptions are easy to get wrong, so we wrote the rules down in `turns/Turns.
 
 - your agent hears everything you say, once
 - the sound of a remark is kept until it's finished, so a later reading has all of it, and forgotten after, so nothing is read twice
+- a sentence your agent was told is queued is played to the end, or thrown away by real words and then named to it
 - your agent is never left waiting in `listen` for words it was already given along with another call
 - a stopped sentence never comes back
 - "mm-hm" never stops your agent, and neither does sound with no words in it

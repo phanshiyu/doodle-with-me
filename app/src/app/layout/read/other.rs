@@ -1,7 +1,7 @@
 //! `timeline`, `grid`, `quadrantChart` and `screen`.
 
 use super::super::doc::{
-    Device, Dot, Element, Grid, Period, Quadrants, Row, Screen, Timeline, Widget,
+    Device, Dot, Element, Grid, List, Period, Quadrants, Row, Screen, Timeline, Widget,
 };
 use super::{Line, MOST_PARTS, Skipped, label, word};
 
@@ -54,6 +54,19 @@ fn cells(text: &str) -> Vec<String> {
     text.split('|').take(MOST_ACROSS).map(label).collect()
 }
 
+/// As `cells`, saying what is past the last column there is room for.
+fn row_of(text: &str, line: usize, skipped: &mut Skipped) -> Vec<String> {
+    let past: Vec<&str> = text.split('|').skip(MOST_ACROSS).collect();
+    if !past.is_empty() {
+        let why = format!(
+            "a row holds {MOST_ACROSS} cells; left out: {}",
+            past.join(" | ")
+        );
+        skipped.say(line, &why);
+    }
+    cells(text)
+}
+
 /// `columns: Postgres | Cassandra`, then a line for each row: `Writes: one | many`, or `: a | b`
 /// for a row without a heading.
 pub(super) fn grid(lines: &[Line<'_>], title: &mut Option<String>, skipped: &mut Skipped) -> Grid {
@@ -63,18 +76,19 @@ pub(super) fn grid(lines: &[Line<'_>], title: &mut Option<String>, skipped: &mut
         if start == "title" {
             *title = Some(label(rest));
         } else if let Some(columns) = line.text.strip_prefix("columns") {
-            grid.columns = cells(columns.trim_start().trim_start_matches(':'));
+            let columns = columns.trim_start().trim_start_matches(':');
+            grid.columns = row_of(columns, line.number, skipped);
         } else if grid.rows.len() >= 12 {
             skipped.say(line.number, "too many rows; this one is left out");
         } else if let Some((head, rest)) = line.text.split_once(':') {
             grid.rows.push(Row {
                 head: label(head),
-                cells: cells(rest),
+                cells: row_of(rest, line.number, skipped),
             });
         } else if line.text.contains('|') {
             grid.rows.push(Row {
                 head: String::new(),
-                cells: cells(line.text),
+                cells: row_of(line.text, line.number, skipped),
             });
         } else {
             skipped.say(line.number, "a row is written as heading: one | two");
@@ -153,6 +167,39 @@ pub(super) fn quadrants(
         }
     }
     chart
+}
+
+/// `list Heading`, then a line each: `- words`, or `- ~~words~~` for one that is struck out.
+pub(super) fn lists(
+    lines: &[Line<'_>],
+    title: &mut Option<String>,
+    skipped: &mut Skipped,
+) -> Vec<List> {
+    let mut lists: Vec<List> = Vec::new();
+    for line in lines {
+        let (start, rest) = word(line.text);
+        if start == "title" {
+            *title = Some(label(rest));
+        } else if start == "list" && lists.len() < MOST_ACROSS {
+            lists.push(List {
+                heading: label(rest),
+                lines: Vec::new(),
+            });
+        } else if let (Some(item), Some(list)) = (line.text.strip_prefix('-'), lists.last_mut())
+            && list.lines.len() < 16
+        {
+            let item = item.trim();
+            let struck = item.strip_prefix("~~").and_then(|i| i.strip_suffix("~~"));
+            list.lines
+                .push(struck.map_or_else(|| label(item), |item| format!("~{}", label(item))));
+        } else {
+            skipped.say(
+                line.number,
+                "a list is `list Heading`, then `- words` lines",
+            );
+        }
+    }
+    lists
 }
 
 fn widget(word: &str) -> Option<Widget> {

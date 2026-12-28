@@ -23,6 +23,8 @@ fn node_at(graph: &mut Graph, id: &str, shape: NodeShape, area: Option<usize>) -
         colour: None,
         area,
         rows: Vec::new(),
+        count: None,
+        at: None,
     });
     Some(graph.nodes.len().saturating_sub(1))
 }

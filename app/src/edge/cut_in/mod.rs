@@ -154,6 +154,7 @@ async fn serve(stream: UnixStream, session: &Handle, greeting: &Greeting, hook: 
         said: told.said,
         unsure: told.unsure,
         heard_of_you: told.heard_of_you,
+        not_said: told.not_said,
         on_board: news.on_board,
         note,
         board: news.board,

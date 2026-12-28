@@ -84,7 +84,8 @@ export function ringPoints(width: number, height: number): Point[] {
 
 /** The way a mark's line goes, from its `x` and `y`. */
 export const pathOf = (mark: Mark): Point[] =>
-  mark.kind === "ring" ? ringPoints(mark.width, mark.height) : (mark.points ?? []);
+  // A ring with points of its own is a line drawn over an arrow to point it out.
+  mark.kind === "ring" && (mark.points ?? []).length === 0 ? ringPoints(mark.width, mark.height) : (mark.points ?? []);
 
 /** The mark as far as it is drawn, `share` of the way through its stroke. */
 export function partly(mark: Mark, share: number): Omit<Pose, "visible"> {

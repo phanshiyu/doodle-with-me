@@ -176,9 +176,15 @@ fn reason(said: &str, answer: &Answer) -> Option<String> {
             " Stopping you, they cut off your drawing of {not}; don't redraw it unless they want it."
         )
     };
+    let unsaid = if answer.not_said.is_empty() {
+        String::new()
+    } else {
+        let not = serde_json::to_string(&answer.not_said).ok()?;
+        format!(" They never heard these sentences of yours: {not}.")
+    };
     Some(format!(
         "The person on the whiteboard call spoke while you were working, so this tool call was \
-         held back. The person said: {said}.{heard}{did}{board}{stopped} {next}"
+         held back. The person said: {said}.{heard}{unsaid}{did}{board}{stopped} {next}"
     ))
 }
 
