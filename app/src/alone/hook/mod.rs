@@ -12,6 +12,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::hook::{Answer, FromHook, Greeting, MOST_LINE, folder};
+use crate::domain::page::Activity;
 
 /// The longest the hook takes, not counting the time to start the program.
 const LIMIT: Duration = Duration::from_millis(140);
@@ -137,6 +138,20 @@ fn apps(folder: &Path) -> (Vec<Greeting>, Vec<Line>) {
     found
 }
 
+/// What the agent is told when the person is waiting and it is about to look something up.
+const SAY_FIRST: &str = "They are waiting in silence. First say in a few words what you are going \
+                         to look up, then run this again.";
+
+/// The kind of thing a tool does, from its name alone: that is all the page ever shows.
+fn kind(tool: &str) -> Option<Activity> {
+    match tool {
+        "Read" | "Glob" | "NotebookRead" => Some(Activity::Reading),
+        "Grep" | "WebSearch" | "WebFetch" => Some(Activity::Searching),
+        "Bash" => Some(Activity::Running),
+        _ => None,
+    }
+}
+
 /// What the agent is told in place of running its tool.
 fn reason(said: &str, answer: &Answer) -> Option<String> {
     let next = if answer.unsure {
@@ -213,13 +228,24 @@ fn ask(input: &[u8]) -> Option<(String, UnixStream)> {
         write_line(line.get_mut(), &FromHook::Forgot)?;
         return None;
     }
-    write_line(line.get_mut(), &FromHook::Ask)?;
+    // Only a tool about to run is held, or shown.
+    let asking = if input.hook_event_name == "PreToolUse" {
+        FromHook::Using(kind(&input.tool_name))
+    } else {
+        FromHook::Ask
+    };
+    write_line(line.get_mut(), &asking)?;
     let answer: Answer = read_line(&mut line)?;
+    let why = if answer.say_first {
+        SAY_FIRST.to_owned()
+    } else {
+        reason(answer.said.as_deref()?, &answer)?
+    };
     let decision = Decision {
         output: Specific {
             hook_event_name: "PreToolUse",
             permission_decision: "deny",
-            permission_decision_reason: reason(answer.said.as_deref()?, &answer)?,
+            permission_decision_reason: why,
         },
     };
     Some((serde_json::to_string(&decision).ok()?, line.into_inner()))

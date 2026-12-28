@@ -172,6 +172,11 @@ pub(crate) enum Output {
     Dropped {
         sentence: u64,
     },
+    /// The person waits in silence while the agent is about to look something up: hold the hook's
+    /// tool call once, to ask the agent to say so first.
+    SayFirst {
+        hook: u64,
+    },
     /// For the log: the person started or stopped talking this long ago.
     Talked {
         started: bool,
@@ -322,6 +327,17 @@ struct Listening {
     for_look: bool,
 }
 
+/// Whether the person is waiting for the agent to say something about their words.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Waits {
+    #[default]
+    No,
+    /// They have said something, the agent has it, and it hasn't spoken since.
+    ForAnAnswer,
+    /// The same, and a tool call was already held to ask for one.
+    Asked,
+}
+
 /// Words that went out with a `say`, a `look` or a hook, and that the agent has said nothing
 /// since. It may not have seen them: it can't until every call it made together has come back.
 #[derive(Debug, Default)]
@@ -358,6 +374,7 @@ pub(crate) struct Turns {
     waiting: VecDeque<Waiting>,
     given: VecDeque<Given>,
     owed: Option<Owed>,
+    waits: Waits,
     listening: Option<Listening>,
     says: VecDeque<Asking>,
     hook: Option<Hold>,
@@ -538,6 +555,18 @@ impl Turns {
 
     /// Words went out some other way than as what a `listen` returned. A `listen` that already
     /// waits ends at once: it may have been sent with the very call that took them.
+    /// Their words reached the agent. Unsure ones it may rightly leave unanswered.
+    const fn reached(&mut self, unsure: bool) {
+        if !unsure {
+            self.waits = Waits::ForAnAnswer;
+        }
+    }
+
+    /// Whether a `say` or a sentence is under way, or the person has the floor.
+    pub(crate) fn quiet_all_round(&self) -> bool {
+        !self.busy() && !self.live() && self.says.is_empty()
+    }
+
     fn owe(&mut self, words: String, out: &mut Vec<Output>) {
         let owed = self.owed.get_or_insert_default();
         owed.words.push(words);
@@ -844,6 +873,7 @@ impl Turns {
             self.unsaid.splice(0..0, given.not_said);
             // They will be handed over again, as new.
             self.owed = None;
+            self.waits = Waits::No;
         }
     }
 
@@ -909,7 +939,13 @@ impl Turns {
         let (said, unsure) = Self::joined(&self.waiting);
         let undecided = !self.held.is_empty();
         if self.listening.is_some() || self.hook.is_some() || undecided || said.is_empty() {
-            out.push(Output::Hooked { hook, told: None });
+            let silent = self.waits == Waits::ForAnAnswer && self.quiet_all_round();
+            if silent && self.listening.is_none() && self.hook.is_none() && said.is_empty() {
+                self.waits = Waits::Asked;
+                out.push(Output::SayFirst { hook });
+            } else {
+                out.push(Output::Hooked { hook, told: None });
+            }
             return;
         }
         self.hook = Some(Hold {
@@ -948,6 +984,8 @@ impl Turns {
         self.sentences.retain(|sentence| sentence.ended.is_none());
         out.push(Output::HandedOver);
         if !shown.is_empty() {
+            // The words came with a request to answer them: that was the one hold.
+            self.waits = Waits::Asked;
             self.owe(Self::joined(&shown).0, out);
         }
     }
@@ -1112,13 +1150,19 @@ impl Turns {
                 let said = self.hand_over(call, out);
                 let told = self.told(call, said);
                 let words = told.said.clone();
+                if words.is_some() {
+                    self.reached(told.unsure);
+                }
                 out.push(Output::CutIn { call, told });
                 if let Some(words) = words {
                     self.owe(words, out);
                 }
             } else {
-                // The agent has said something since.
-                self.owed = None;
+                // The agent has said something since. Drawing without a word isn't that.
+                if !say.text.is_empty() {
+                    self.owed = None;
+                    self.waits = Waits::No;
+                }
                 self.sentence = self.sentence.saturating_add(1);
                 if self.sentences.len() >= MOST_SENTENCES {
                     self.sentences.pop_front();
@@ -1156,6 +1200,9 @@ impl Turns {
         };
         let told = self.told(call, said);
         let words = told.said.clone();
+        if words.is_some() {
+            self.reached(told.unsure);
+        }
         out.push(Output::Listened { call, told });
         if let Some(words) = words {
             if for_look {

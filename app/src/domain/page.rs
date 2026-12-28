@@ -280,6 +280,16 @@ pub(crate) enum Who {
 }
 
 /// App to page.
+/// The kind of thing the agent is doing. Only ever the kind: never a file name or a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Activity {
+    Reading,
+    Searching,
+    Running,
+    Thinking,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum ToPage {
@@ -311,6 +321,10 @@ pub(crate) enum ToPage {
     Caption {
         who: Who,
         text: String,
+    },
+    /// What the agent is busy with while nothing is being said, until its voice starts.
+    Doing {
+        what: Activity,
     },
     /// Asks for a picture of the board, answered with `picture` and the same number.
     Look {
