@@ -80,7 +80,7 @@ test("a call: draw, duck, resume, stop, late sound, and the person's own box", a
     const low = await loudestOver(page, 800);
     expect(low / full).toBeGreaterThan(0.1);
     expect(low / full).toBeLessThan(0.3);
-    expect(await colourAt(page, 630, 270)).toBe("ffffff");
+    expect(await colourAt(page, 630, 270)).toBe("fffdf7");
     app.send({ type: "resume", sentence: 2 });
     await waitFor(app, "played", 2);
     await expect.poll(() => colourAt(page, 630, 270)).toBe(BLUE);
@@ -95,7 +95,7 @@ test("a call: draw, duck, resume, stop, late sound, and the person's own box", a
     expect(stopped?.finished).toEqual([]);
     expect(stopped?.played_ms).toBeGreaterThan(100);
     expect(stopped?.played_ms).toBeLessThan(2600);
-    await expect.poll(() => colourAt(page, 305, 450)).toBe("ffffff");
+    await expect.poll(() => colourAt(page, 305, 450)).toBe("fffdf7");
     await page.waitForTimeout(300);
     await page.screenshot({ path: join(SHOTS, "after-stop-light.png") });
     await page.evaluate(() => window.loudest());
@@ -103,7 +103,7 @@ test("a call: draw, duck, resume, stop, late sound, and the person's own box", a
     say(app, 3, 1000, urgent);
     await page.waitForTimeout(1500);
     expect(await page.evaluate(() => window.loudest())).toBeLessThan(0.001);
-    expect(await colourAt(page, 305, 450)).toBe("ffffff");
+    expect(await colourAt(page, 305, 450)).toBe("fffdf7");
     expect(received(app, "played")).toHaveLength(2);
 
     // A lost line is said so, and the page joins again by itself. The board is merged, not replaced.
