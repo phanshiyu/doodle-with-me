@@ -185,6 +185,13 @@ impl World {
                 }
                 self.record(*call, told.said.as_ref());
             }
+            // Never over words that are waiting for the agent.
+            Output::SayFirst { .. } => {
+                assert!(
+                    self.turns.waiting.is_empty(),
+                    "seed {seed}: held over words"
+                );
+            }
             Output::Hooked {
                 hook,
                 told: Some(Told {

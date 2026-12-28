@@ -12,9 +12,10 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
-use crate::app::session::Handle;
+use crate::app::session::{Handle, Held};
 use crate::domain::hook::{Answer, FromHook, Greeting, MOST_LINE, folder};
 use crate::domain::ports::{Later, Running};
+use crate::domain::talk::{News, Told};
 
 /// How long the hook is given to say the next thing. It only takes 150 ms in all.
 const PATIENCE: Duration = Duration::from_secs(1);
@@ -138,13 +139,17 @@ async fn serve(stream: UnixStream, session: &Handle, greeting: &Greeting, hook: 
         return;
     }
     // A hook of another session reads the greeting and leaves.
-    match line(&mut reader).await {
-        Some(FromHook::Ask) => {}
+    let doing = match line(&mut reader).await {
+        Some(FromHook::Ask) => None,
+        Some(FromHook::Using(kind)) => Some(kind),
         Some(FromHook::Forgot) => return session.forgot().await,
         _ => return,
-    }
-    let told = session.hook_asks(hook).await;
-    let (told, news) = told.unwrap_or_default();
+    };
+    let (told, news, say_first) = match session.hook_asks(hook, doing).await {
+        Some(Held::Words(told, news)) => (*told, news, false),
+        Some(Held::SayFirst) => (Told::default(), News::default(), true),
+        None => (Told::default(), News::default(), false),
+    };
     // A hook can only carry text, so a picture becomes a note about where to find it.
     let note = news.note.or_else(|| {
         (!news.pictures.is_empty())
@@ -159,6 +164,7 @@ async fn serve(stream: UnixStream, session: &Handle, greeting: &Greeting, hook: 
         note,
         board: news.board,
         not_drawn: news.not_drawn,
+        say_first,
     };
     let shown = write(&mut reader, &answer).await;
     if answer.said.is_none() {

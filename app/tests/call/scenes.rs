@@ -241,6 +241,10 @@ fn hooked(mcp: &mut Mcp, scratch: &Scratch, page: &Page) {
     page.say(QUEUE, 600);
     let listen = mcp.tool("listen", &json!({}));
     assert_eq!(mcp.result(listen).get("said"), Some(&json!("Add a queue.")));
+    // Nothing has been said back, so the next tool is held once to ask for a word first.
+    let printed = hook(scratch, "a");
+    assert!(printed.contains("waiting in silence"), "{printed}");
+    assert_eq!(hook(scratch, "a"), "", "the tool runs the second time");
 }
 
 fn end(mut mcp: Mcp, scratch: &Scratch, page: &mut Page, host: &str) {

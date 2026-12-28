@@ -207,6 +207,11 @@ body {
   text-align: center;
 }
 
+.captions p.doing {
+  color: var(--faint);
+  font-size: 17px;
+}
+
 .captions p {
   display: table;
   margin: 4px auto 0;

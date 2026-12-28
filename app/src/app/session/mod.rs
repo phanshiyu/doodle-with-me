@@ -14,7 +14,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::app::layout::Book;
 use crate::app::turns::{Clock, Turns};
-use crate::domain::page::{FromPage, ToPage};
+use crate::domain::page::{Activity, FromPage, ToPage};
 use crate::domain::ports::{Journal, Running, Speech, SpeechEvent};
 use crate::domain::talk::{Look, Looking, News, Planning, Stock, Told, Want};
 use crate::scene::Scene;
@@ -73,6 +73,15 @@ pub(crate) enum Started {
         note: Option<String>,
     },
     Failed(String),
+}
+
+/// Why a hook's tool call is held back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Held {
+    /// The person said something.
+    Words(Box<Told>, News),
+    /// They are waiting in silence, and the agent should say something first.
+    SayFirst,
 }
 
 /// The answer to `listen`.
@@ -163,7 +172,9 @@ pub(crate) enum Msg {
     Speech(SpeechEvent),
     HookAsks {
         hook: u64,
-        reply: oneshot::Sender<Option<(Told, News)>>,
+        reply: oneshot::Sender<Option<Held>>,
+        /// The kind of tool about to run, if one is.
+        doing: Option<Option<Activity>>,
     },
     HookAcks {
         hook: u64,

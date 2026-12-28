@@ -73,6 +73,7 @@ App to page:
 
 - `board { shapes }`: what is on the board. Sent on connecting. The person's shapes are Excalidraw elements. The agent's boxes are strokes without the times, until the person changes one; from then on it's an element like any other.
 - `call { state }`: `waiting`, `open` or `ended`.
+- `doing { what }`: `reading`, `searching`, `running` or `thinking`. The page shows it until the next `say`.
 - `say { sentence, rate, words, length_ms, strokes }`: a sentence is about to play. Its sound follows.
 - `say_done { sentence }`: all its sound has been sent.
 
@@ -114,6 +115,10 @@ Page to app:
 `doodle-with-me hook` runs before each of the agent's tool calls, except for our own tools. It finds the app of its own session and asks whether the person said something. If not, or if there's no call, it prints nothing and the tool runs. It usually takes about 10 ms, and gives up after 150, and any fault of its own lets the tool run.
 
 If the person did say something, the tool call is held back and the agent gets the words instead. It can run the tool again if it still wants to.
+
+If there is nothing new, but the agent has their words and hasn't said anything since, they are waiting in silence. The call is held back once, asking the agent to say in a few words what it's going to look up. That happens at most once for their words, not at all if the words came through the hook (that already asked for an answer), and never for a subagent. The next try runs the tool.
+
+While a tool runs and nothing is being said, the page shows a quiet line where the captions are: "Claude is reading files", "searching", "running a command", or "thinking" when nothing has happened for 2 s after the person finished. It comes from the kind of tool only, never a file name or a command, and goes when the voice starts.
 
 Two sessions open at once must never hear each other's words. If the hook can't tell which app is its own, it stays quiet; `listen` hands the words over later.
 

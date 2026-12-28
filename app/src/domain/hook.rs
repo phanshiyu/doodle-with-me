@@ -7,6 +7,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::page::Activity;
+
 /// The app's first line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Greeting {
@@ -22,6 +24,8 @@ pub(crate) struct Greeting {
 pub(crate) enum FromHook {
     /// Has the person said something?
     Ask,
+    /// The same, before a tool of this kind runs. `None` for a kind we have no word for.
+    Using(Option<Activity>),
     /// The words were printed.
     Ack,
     /// The agent's memory of the call was cut: compacted, cleared or resumed.
@@ -48,6 +52,9 @@ pub(crate) struct Answer {
     /// What a stop took back before it was drawn.
     #[serde(default)]
     pub(crate) not_drawn: Vec<String>,
+    /// Nothing was said, but the person is waiting: say something before this tool runs.
+    #[serde(default)]
+    pub(crate) say_first: bool,
     /// Sentences the words threw away before any of them was heard.
     #[serde(default)]
     pub(crate) not_said: Vec<String>,

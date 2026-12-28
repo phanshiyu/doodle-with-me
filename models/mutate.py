@@ -28,8 +28,10 @@ CASES = [
     ("the sound is forgotten at each pause", "sound' = IF open' = {} THEN {} ELSE sound", "sound' = {}", "OpenWordsKeepTheirSound"),
     ("a finished remark stays in the sound", '''sound' = IF person = "talking" THEN {remark} ELSE {}''', "UNCHANGED sound", "FinishedIsForgotten"),
     ("a nod never hands the floor back", 'Post([kind |-> "resume", n |-> sentence])\n     ELSE', "UNCHANGED chan\n     ELSE", "PageAgrees"),
-    ("words given to a dying hook are forgotten", "/\\ deaths' = deaths + 1 /\\ hook' = {}\n  /\\ UNCHANGED <<dropped, speech,",
-     "/\\ deaths' = deaths + 1 /\\ hook' = {} /\\ waiting' = waiting \\ hook\n  /\\ UNCHANGED <<dropped, person, ticks, words, remark, open, sound,", "AllWordsArrive"),
+    ("a tool call is held over words", '/\\ Ready = {}\n  /\\ unsaid_reply = "owes"', '/\\ unsaid_reply = "owes"', "OneHoldForEachRemark"),
+    ("a tool call is held again for the same words", "/\\ unsaid_reply' = \"asked\" /\\ asked' = TRUE", "/\\ UNCHANGED unsaid_reply /\\ asked' = TRUE", "OneHoldForEachRemark"),
+    ("words given to a dying hook are forgotten", "/\\ deaths' = deaths + 1 /\\ hook' = {}\n  /\\ UNCHANGED <<quietly, dropped, speech,",
+     "/\\ deaths' = deaths + 1 /\\ hook' = {} /\\ waiting' = waiting \\ hook\n  /\\ UNCHANGED <<quietly, dropped, person, ticks, words, remark, open, sound,", "AllWordsArrive"),
 ]
 java, jar = sys.argv[1:]
 bad = 0

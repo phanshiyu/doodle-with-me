@@ -1040,3 +1040,64 @@ fn a_sentence_that_ended_before_the_stop_reached_the_page_is_not_said_twice() {
     out.extend(sim.pass(1_000));
     assert_eq!(again(&out), []);
 }
+
+fn asked_first(out: &[Output]) -> bool {
+    out.iter().any(|o| matches!(o, Output::SayFirst { .. }))
+}
+
+fn hook(sim: &mut Sim, hook: u64) -> Vec<Output> {
+    sim.give(Input::HookAsks { hook })
+}
+
+#[test]
+fn a_tool_call_is_held_once_to_ask_for_a_word_first() {
+    let mut sim = Sim::default();
+    assert!(!asked_first(&hook(&mut sim, 1)), "nobody has said anything");
+    sim.give(listen(1));
+    sim.remark("How does the queue work?");
+    assert!(asked_first(&hook(&mut sim, 2)));
+    assert!(
+        !asked_first(&hook(&mut sim, 3)),
+        "the tool runs the second time"
+    );
+    // The next remark is owed an answer again.
+    sim.give(listen(4));
+    sim.remark("And the database?");
+    assert!(asked_first(&hook(&mut sim, 5)));
+}
+
+#[test]
+fn no_tool_call_is_held_once_the_agent_has_spoken() {
+    let mut sim = Sim::default();
+    sim.give(listen(1));
+    sim.remark("How does the queue work?");
+    sim.say(2, "Let me look at the worker.");
+    assert!(!asked_first(&hook(&mut sim, 3)));
+}
+
+#[test]
+fn words_come_before_the_request_and_are_not_followed_by_it() {
+    let mut sim = Sim::default();
+    sim.give(listen(1));
+    sim.remark("How does the queue work?");
+    sim.remark("Actually the database.");
+    let out = hook(&mut sim, 2);
+    assert!(!asked_first(&out), "their words go first");
+    assert!(
+        out.iter()
+            .any(|o| matches!(o, Output::Hooked { told: Some(_), .. }))
+    );
+    sim.give(Input::HookAcks { hook: 2 });
+    assert!(!asked_first(&hook(&mut sim, 3)), "never twice in a row");
+}
+
+#[test]
+fn no_tool_call_is_held_while_the_person_is_talking() {
+    let mut sim = Sim::default();
+    sim.give(listen(1));
+    sim.remark("How does the queue work?");
+    sim.talk();
+    sim.pass(300);
+    sim.partial("and also");
+    assert!(!asked_first(&hook(&mut sim, 2)));
+}

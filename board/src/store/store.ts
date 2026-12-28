@@ -1,4 +1,4 @@
-import type { CallState, Who } from "../protocol";
+import type { Activity, CallState, Who } from "../protocol";
 
 export interface Caption {
   id: number;
@@ -16,6 +16,8 @@ export interface State {
   agentTalking: boolean;
   since: number | undefined;
   captions: readonly Caption[];
+  /** What the agent is busy with while nothing is being said. */
+  doing: Activity | null;
   theme: "light" | "dark";
 }
 
@@ -29,6 +31,7 @@ const START: State = {
   agentTalking: false,
   since: undefined,
   captions: [],
+  doing: null,
   theme: "light",
 };
 

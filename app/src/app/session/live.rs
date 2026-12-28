@@ -7,13 +7,13 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::app::pen::{self, Planned};
 use crate::app::turns::{Input, Output};
-use crate::domain::page::{CallState, FromPage, ToPage, Who, Word};
+use crate::domain::page::{Activity, CallState, FromPage, ToPage, Who, Word};
 use crate::domain::ports::{SpeechEvent, SpeechLost};
 
 use crate::domain::talk::{News, Planning, Told, Want};
 
 use super::seeing::{Asker, Seeing};
-use super::{Call, Listened, Looked, Msg, Outside, PageOut, Sayed, Session, Started, Took};
+use super::{Call, Held, Listened, Looked, Msg, Outside, PageOut, Sayed, Session, Started, Took};
 
 /// How long `start` waits for the person to join.
 const JOIN_MS: u64 = 60_000;
@@ -32,6 +32,16 @@ pub(super) struct Voicing {
     sounded: bool,
     played: bool,
 }
+
+/// A hook waiting to hear whether its tool may run.
+struct Hook {
+    reply: oneshot::Sender<Option<Held>>,
+    /// The kind of tool it is about to run, if it is about to run one.
+    doing: Option<Option<Activity>>,
+}
+
+/// After this long with nothing said or done, the page says that the agent is thinking.
+const THINKING_MS: u64 = 2_000;
 
 struct Asked {
     reply: oneshot::Sender<Sayed>,
@@ -53,7 +63,9 @@ pub(super) struct Live {
     starting: Vec<(oneshot::Sender<Started>, u64)>,
     listens: HashMap<u64, oneshot::Sender<Listened>>,
     says: HashMap<u64, Asked>,
-    hooks: HashMap<u64, oneshot::Sender<Option<(Told, News)>>>,
+    hooks: HashMap<u64, Hook>,
+    /// When to show that the agent is thinking, if nothing else has happened by then.
+    thinking_at_ms: Option<u64>,
     pub(super) seeing: Seeing,
     /// By sentence number.
     voicing: BTreeMap<u64, Voicing>,
@@ -73,6 +85,7 @@ impl Live {
             listens: HashMap::new(),
             says: HashMap::new(),
             hooks: HashMap::new(),
+            thinking_at_ms: None,
             seeing: Seeing::default(),
             voicing: BTreeMap::new(),
         }
@@ -174,9 +187,9 @@ impl<O: Outside> Session<O> {
                 }
             }
             Msg::Speech(event) => self.speech(event),
-            Msg::HookAsks { hook, reply } => match &mut self.live {
+            Msg::HookAsks { hook, reply, doing } => match &mut self.live {
                 Some(live) => {
-                    live.hooks.insert(hook, reply);
+                    live.hooks.insert(hook, Hook { reply, doing });
                     self.turn(Input::HookAsks { hook });
                 }
                 None => {
@@ -203,6 +216,11 @@ impl<O: Outside> Session<O> {
 
     pub(super) fn tick(&mut self) {
         self.turn(Input::Tick);
+        let now = self.now_ms();
+        let due = self.live.as_ref().and_then(|live| live.thinking_at_ms);
+        if due.is_some_and(|at| now >= at) && self.turns.quiet_all_round() {
+            self.doing(Activity::Thinking);
+        }
         self.answer_start();
         self.answer_looks();
     }
@@ -572,6 +590,7 @@ impl<O: Outside> Session<O> {
             Output::Resume { sentence } => {
                 taken = live.send(PageOut::Message(ToPage::Resume { sentence }));
             }
+            Output::SayFirst { hook } => self.say_first(hook),
             Output::Again {
                 old,
                 sentence,
@@ -605,7 +624,10 @@ impl<O: Outside> Session<O> {
                     text,
                 }));
             }
-            Output::Remark { text } => live.call.journal.words(Who::You, &text),
+            Output::Remark { text } => {
+                live.thinking_at_ms = Some(now.saturating_add(THINKING_MS));
+                live.call.journal.words(Who::You, &text);
+            }
             Output::Talked { started, ago_ms } => {
                 let name = if started { "talking" } else { "person_stopped" };
                 step(name, now.saturating_sub(ago_ms), None);
@@ -666,12 +688,38 @@ impl<O: Outside> Session<O> {
 
     fn hooked(&mut self, hook: u64, told: Option<Told>) {
         let told = told.map(|told| (told, self.news(Asker::Hook(hook))));
+        let quiet = self.turns.quiet_all_round();
         let Some(live) = &mut self.live else { return };
-        if let Some(reply) = live.hooks.remove(&hook)
-            && reply.send(told).is_err()
+        let Some(waiting) = live.hooks.remove(&hook) else {
+            return;
+        };
+        // The tool runs, and nothing is being said: the page says what kind of thing it is.
+        if told.is_none()
+            && quiet
+            && let Some(Some(what)) = waiting.doing
         {
+            self.doing(what);
+        }
+        let Some(live) = &mut self.live else { return };
+        let answer = told.map(|(told, news)| Held::Words(Box::new(told), news));
+        if waiting.reply.send(answer).is_err() {
             self.untell(Asker::Hook(hook));
             self.turn(Input::HookDies { hook });
+        }
+    }
+
+    fn say_first(&mut self, hook: u64) {
+        let Some(live) = &mut self.live else { return };
+        if let Some(waiting) = live.hooks.remove(&hook) {
+            waiting.reply.send(Some(Held::SayFirst)).ok();
+        }
+    }
+
+    fn doing(&mut self, what: Activity) {
+        let Some(live) = &mut self.live else { return };
+        live.thinking_at_ms = None;
+        if !live.send(PageOut::Message(ToPage::Doing { what })) {
+            self.page_lost();
         }
     }
 
@@ -707,6 +755,7 @@ impl<O: Outside> Session<O> {
         let Some(asked) = live.says.remove(&call) else {
             return;
         };
+        live.thinking_at_ms = None;
         let shapes = &mut self.shapes;
         let (strokes, notes) = pen::place(
             &mut self.scene,
@@ -752,8 +801,8 @@ impl<O: Outside> Session<O> {
         for (_, asked) in live.says.drain() {
             asked.reply.send(Sayed::Ended).ok();
         }
-        for (_, reply) in live.hooks.drain() {
-            reply.send(None).ok();
+        for (_, waiting) in live.hooks.drain() {
+            waiting.reply.send(None).ok();
         }
         live.seeing.end();
         for (reply, _) in live.starting.drain(..) {

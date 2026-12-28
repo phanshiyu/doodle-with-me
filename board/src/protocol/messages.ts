@@ -92,6 +92,9 @@ export interface WireElement {
   readonly [field: string]: unknown;
 }
 
+/** The kind of thing the agent is busy with. Only ever the kind. */
+export type Activity = "reading" | "searching" | "running" | "thinking";
+
 export type ToPage =
   // `skipped` counts shapes that could not be read. It is not part of what the app sends.
   | { type: "board"; shapes: (WireElement | Mark)[]; skipped?: number }
@@ -102,6 +105,7 @@ export type ToPage =
   | { type: "resume"; sentence: number }
   | { type: "stop"; sentence: number }
   | { type: "caption"; who: Who; text: string }
+  | { type: "doing"; what: Activity }
   | { type: "look"; id: number; parts?: string[][] }
   | { type: "image"; id: string; data: string };
 
