@@ -1,0 +1,309 @@
+//! The six tasks of `docs/diagrams.md` as fixed plans, shown two things to a sentence and scored by
+//! code. Run `scripts/eval diagrams`. Half are held out: nothing is tuned on them.
+
+use std::fmt::Write as _;
+use std::io::Write as _;
+use std::time::Instant;
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::app::layout::Book;
+use crate::domain::page::{Stroke, ToPage, Word};
+use crate::domain::talk::{Planning, Want, Wanted};
+use crate::scene::fake_page;
+
+mod plans;
+
+use plans::{CASES, Case, Step};
+
+/// What one case did.
+struct Score {
+    name: &'static str,
+    held_out: bool,
+    parts: usize,
+    sentences: usize,
+    faults: Vec<String>,
+    joined: usize,
+    of: usize,
+    /// How far things that were there went while something else was drawn, at most for one thing.
+    moved: f64,
+    most_in_a_sentence: usize,
+    silence_ms: u64,
+    millis: f64,
+    tokens: usize,
+}
+
+struct Call {
+    scene: Scene,
+    book: Book,
+    shapes: u64,
+    sentence: u64,
+    /// Every sentence's strokes, as the page would be sent them.
+    said: Vec<Value>,
+}
+
+impl Call {
+    fn new() -> Self {
+        Self {
+            scene: Scene::default(),
+            book: Book::default(),
+            shapes: 0,
+            sentence: 0,
+            said: Vec::new(),
+        }
+    }
+
+    fn plan(&mut self, name: &str, text: &str) -> Vec<String> {
+        let planning = Planning {
+            name: name.to_owned(),
+            text: text.to_owned(),
+            title: None,
+            place: None,
+        };
+        let stock = self.book.plan(&self.scene, &planning);
+        assert!(stock.is_ok(), "{name}: {stock:?}");
+        let stock = stock.unwrap_or_default();
+        let unread: Vec<&String> = stock
+            .problems
+            .iter()
+            .filter(|p| p.starts_with("line"))
+            .collect();
+        assert!(unread.is_empty(), "{name}: {unread:?}");
+        stock.order
+    }
+
+    /// One sentence that draws these, drawn by the page at once. Gives the drawing past the
+    /// words.
+    fn say(&mut self, text: &str, wants: &[Want]) -> u64 {
+        self.sentence = self.sentence.saturating_add(1);
+        let shapes = &mut self.shapes;
+        let (planned, _) = place(
+            &mut self.scene,
+            &mut self.book,
+            self.sentence,
+            text,
+            wants,
+            || {
+                *shapes = shapes.saturating_add(1);
+                format!("s{shapes}")
+            },
+        );
+        // A voice at about three words a second.
+        let words: Vec<Word> = text
+            .split_whitespace()
+            .zip(0_u64..)
+            .map(|(word, i)| Word {
+                text: word.to_owned(),
+                start_ms: i.saturating_mul(330),
+                end_ms: i.saturating_mul(330).saturating_add(330),
+            })
+            .collect();
+        let spoken = words.last().map_or(0, |w| w.end_ms);
+        let drawn = strokes(&self.scene, &planned, &words);
+        let last = drawn.iter().map(end_of).max().unwrap_or(0);
+        let message = ToPage::Say {
+            sentence: self.sentence,
+            rate: 24_000,
+            words,
+            length_ms: spoken.max(last),
+            strokes: drawn,
+        };
+        self.said
+            .push(serde_json::to_value(&message).unwrap_or_default());
+        fake_page::draw(&mut self.scene);
+        last.saturating_sub(spoken)
+    }
+}
+
+const fn end_of(stroke: &Stroke) -> u64 {
+    match stroke {
+        Stroke::Draw { end_ms, .. }
+        | Stroke::Move { end_ms, .. }
+        | Stroke::Erase { end_ms, .. } => *end_ms,
+    }
+}
+
+fn want(wanted: Wanted) -> Want {
+    Want {
+        wanted,
+        on_word: None,
+    }
+}
+
+fn places(scene: &Scene) -> Vec<(String, Rect)> {
+    scene
+        .things()
+        .into_iter()
+        .filter(|t| t.kind.solid() && !t.titled)
+        .map(|t| (t.id, t.rect))
+        .collect()
+}
+
+/// Runs a case the way a call would: plan, then show what the plan lists, two things to a
+/// sentence, with whatever the case does by hand in between.
+fn run(case: &Case) -> (Score, Call) {
+    let began = Instant::now();
+    let mut call = Call::new();
+    let (mut silence, mut most, mut moved) = (0_u64, 0_usize, 0.0_f64);
+    let mut one = |call: &mut Call, text: &str, wants: &[Want], steady: bool| {
+        let before = places(&call.scene);
+        let shown = |call: &Call| call.scene.items().len();
+        let had = shown(call);
+        let late = call.say(text, wants);
+        silence = silence.max(late);
+        most = most.max(wants.len().min(shown(call).saturating_sub(had).max(1)));
+        if steady {
+            let after = places(&call.scene);
+            for (id, was) in before {
+                if let Some((_, now)) = after.iter().find(|(other, _)| *other == id) {
+                    moved = moved.max((now.x - was.x).hypot(now.y - was.y));
+                }
+            }
+        }
+    };
+    for step in case.steps {
+        match step {
+            Step::Plan(name, text) => {
+                let order = call.plan(name, text);
+                let diagram = (*name).to_owned();
+                for pair in order.chunks(2) {
+                    let wants: Vec<Want> = pair
+                        .iter()
+                        .map(|target| {
+                            want(Wanted::Show {
+                                target: target.clone(),
+                                diagram: Some(diagram.clone()),
+                            })
+                        })
+                        .collect();
+                    let text = format!("Now {} go on the board.", pair.join(" and "));
+                    // A change may move what was there; the first showing must not.
+                    let fresh = call
+                        .book
+                        .current()
+                        .is_some_and(|d| d.stale(&call.scene).is_empty());
+                    one(&mut call, &text, &wants, fresh);
+                }
+            }
+            Step::Draw(text, asks) => {
+                let wants: Vec<Want> = asks.iter().map(plans::Ask::want).map(want).collect();
+                one(&mut call, text, &wants, true);
+            }
+        }
+    }
+    let (things, problems, _) = call.scene.look(None);
+    let mut faults: Vec<String> = problems.into_iter().map(|p| p.what).collect();
+    for diagram in &call.book.diagrams {
+        faults.extend(
+            diagram
+                .hidden(&call.scene)
+                .into_iter()
+                .map(|name| format!("\"{name}\" was never shown")),
+        );
+    }
+    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    let joined = case
+        .joined
+        .iter()
+        .filter(|(from, to)| {
+            things.iter().any(|t| {
+                t.connects
+                    .as_ref()
+                    .is_some_and(|[a, b]| same(a, from) && same(b, to))
+            })
+        })
+        .count();
+    let score = Score {
+        name: case.name,
+        held_out: case.held_out,
+        parts: things.len(),
+        sentences: usize::try_from(call.sentence).unwrap_or(0),
+        faults,
+        joined,
+        of: case.joined.len(),
+        moved,
+        most_in_a_sentence: most,
+        silence_ms: silence,
+        millis: began.elapsed().as_secs_f64() * 1_000.0,
+        // About four characters to a token.
+        tokens: things.iter().map(|t| t.line().len()).sum::<usize>() / 4,
+    };
+    (score, call)
+}
+
+#[test]
+fn eval_diagrams() {
+    let scores: Vec<Score> = CASES.iter().map(|case| run(case).0).collect();
+    let mut lines = vec![
+        "case                      half      parts  said  faults  joined  moved_px  most  silence_ms  time_ms  look_tokens"
+            .to_owned(),
+    ];
+    for s in &scores {
+        lines.push(format!(
+            "{:<25} {:<9} {:>5}  {:>4}  {:>6}  {:>2}/{:<3}  {:>8.0}  {:>4}  {:>10}  {:>7.0}  {:>11}",
+            s.name,
+            if s.held_out { "held out" } else { "practice" },
+            s.parts,
+            s.sentences,
+            s.faults.len(),
+            s.joined,
+            s.of,
+            s.moved,
+            s.most_in_a_sentence,
+            s.silence_ms,
+            s.millis,
+            s.tokens
+        ));
+    }
+    for s in &scores {
+        for fault in s.faults.iter().take(8) {
+            let mut line = String::new();
+            assert!(write!(line, "  {}: {fault}", s.name).is_ok());
+            lines.push(line);
+        }
+    }
+    let mut out = std::io::stdout();
+    assert!(writeln!(out, "\n{}", lines.join("\n")).is_ok());
+    // The floor, which is what the scores doc reports: a change that does worse does not go in.
+    for (s, case) in scores.iter().zip(CASES) {
+        assert!(s.faults.len() <= case.faults, "{}: {:?}", s.name, s.faults);
+        assert_eq!(s.joined, s.of, "{}", s.name);
+        assert!(s.most_in_a_sentence <= MOST_SHOWN, "{}", s.name);
+        assert!(
+            s.silence_ms <= case.silence_ms,
+            "{}: {} ms of silence",
+            s.name,
+            s.silence_ms
+        );
+    }
+}
+
+/// The strokes of the browser tests, made by the real pen, one diagram of each kind.
+fn fixture() -> String {
+    let cases: Vec<Value> = plans::BROWSER
+        .iter()
+        .map(|case| {
+            let (_, call) = run(case);
+            json!({ "name": case.name, "say": call.said })
+        })
+        .collect();
+    format!("{}\n", serde_json::to_string(&cases).unwrap_or_default())
+}
+
+const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../board/e2e/diagrams.json");
+
+#[test]
+fn the_browser_tests_draw_what_the_pen_draws() {
+    let kept = std::fs::read_to_string(FIXTURE).unwrap_or_default();
+    assert!(
+        kept == fixture(),
+        "board/e2e/diagrams.json is out of date: cargo test writes_the_browser_fixture -- --ignored"
+    );
+}
+
+#[test]
+#[ignore = "writes board/e2e/diagrams.json"]
+fn writes_the_browser_fixture() {
+    assert!(std::fs::write(FIXTURE, fixture()).is_ok());
+}

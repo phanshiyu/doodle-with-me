@@ -187,11 +187,20 @@ fn arrows(found: &mut Found<'_>) {
             .map(|id| id.as_ref().and_then(known))
             .collect();
         let again = format!("erase \"{}\" and draw it again", arrow.name);
-        if ends.iter().any(Option::is_none) {
+        // A diagram's own lines, such as a timeline's, are meant to join nothing.
+        let own_line = arrow.diagram.is_some() && arrow.ends.iter().all(Option::is_none);
+        if ends.iter().any(Option::is_none) && !own_line {
             let what = format!("{} has a loose end", called(arrow));
             found.add("loose_end", Severity::High, &[arrow], what, again.clone());
         }
-        for thing in things.iter().filter(|t| t.kind.solid()) {
+        // An area may be crossed: it is the parts in it that must not be.
+        for thing in things
+            .iter()
+            .filter(|t| t.kind.solid() && !(t.titled && t.diagram.is_some()))
+        {
+            if arrow.inside.contains(&thing.id) {
+                continue;
+            }
             let an_end = ends.iter().flatten().any(|end| {
                 end.id == thing.id
                     || end.inside.contains(&thing.id)
@@ -213,7 +222,8 @@ fn arrows(found: &mut Found<'_>) {
 /// What the person can't see.
 fn unseen(found: &mut Found<'_>, view: Rect) {
     let things = found.things;
-    for thing in things.iter().filter(|t| t.mine) {
+    // A large diagram is bigger than a screen, which is no fault of any part of it.
+    for thing in things.iter().filter(|t| t.mine && t.diagram.is_none()) {
         let whole = thing.rect.grown(1.0);
         if view.shared(whole) < whole.width * whole.height * 0.5 {
             let what = format!("{} is out of their view", called(thing));

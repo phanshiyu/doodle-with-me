@@ -7,7 +7,7 @@ use tokio::sync::oneshot;
 
 use crate::app::turns::Input;
 use crate::domain::page::{FromPage, ToPage};
-use crate::domain::talk::{Look, Looking, News, Picture, Seen};
+use crate::domain::talk::{Look, Looking, News, Picture, Problem, Seen};
 use crate::scene::{Changes, Part, Rect, Snapshot};
 
 use super::{Looked, Outside, PageOut, Session};
@@ -29,6 +29,8 @@ const MANY_CHANGES: usize = 30;
 const MOST_RECAPPED: usize = 60;
 /// Where the numbers of the pictures the app asks for on its own begin, clear of the calls'.
 const OWN: u64 = 1 << 40;
+/// The most names of planned things a look lists.
+const MOST_PLANNED: usize = 40;
 
 /// One telling, which might not arrive.
 #[derive(Debug)]
@@ -331,7 +333,7 @@ impl<O: Outside> Session<O> {
 
     /// The pictures a look should be given: of a thing, of what changed, or of everything.
     fn parts_for(&mut self, what: &Looking) -> Vec<Part> {
-        let (_, _, near) = self.scene.look(what.at.as_deref());
+        let (_, _, near) = self.looked_at(what.at.as_deref());
         if what.since_last && near.is_empty() {
             // Only worked out here: it counts as seen when the answer goes.
             let since = self.scene.since_last_look();
@@ -347,14 +349,87 @@ impl<O: Outside> Session<O> {
         }]
     }
 
+    /// What a look lists: a whole diagram, a thing with its neighbours, or everything.
+    fn looked_at(&self, at: Option<&str>) -> (Vec<Seen>, Vec<Problem>, Vec<String>) {
+        let diagram = at
+            .and_then(|name| self.book.get(name))
+            .and_then(|d| self.book.diagrams.get(d));
+        diagram.map_or_else(
+            || self.scene.look(at),
+            |diagram| {
+                let shapes: Vec<String> = diagram
+                    .pieces
+                    .iter()
+                    .filter_map(|p| diagram.shape(&p.key).map(str::to_owned))
+                    .collect();
+                self.scene.look_of(&shapes)
+            },
+        )
+    }
+
+    /// What a look says of the plans: what isn't shown, what has changed since, and on request
+    /// a diagram in the plan language.
+    fn plans(&self, what: &Looking) -> (Vec<String>, Option<String>) {
+        let asked = what
+            .at
+            .as_deref()
+            .and_then(|name| self.book.get(name))
+            .and_then(|d| self.book.diagrams.get(d));
+        let mut notes = Vec::new();
+        let diagrams: Vec<_> =
+            asked.map_or_else(|| self.book.diagrams.iter().collect(), |d| vec![d]);
+        for diagram in diagrams {
+            let listed = |names: Vec<String>| {
+                let more = names.len().saturating_sub(MOST_PLANNED);
+                let mut text = names
+                    .into_iter()
+                    .take(MOST_PLANNED)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if more > 0 {
+                    text = format!("{text} and {more} more");
+                }
+                text
+            };
+            let hidden = diagram.hidden(&self.scene);
+            if !hidden.is_empty() {
+                notes.push(format!(
+                    "Not shown yet in \"{}\": {}.",
+                    diagram.name,
+                    listed(hidden)
+                ));
+            }
+            let stale = diagram.stale(&self.scene);
+            if !stale.is_empty() {
+                notes.push(format!(
+                    "\"{}\" plans these differently from how they are drawn: {}. Use show or move.",
+                    diagram.name,
+                    listed(stale)
+                ));
+            }
+        }
+        let text = what
+            .text
+            .then(|| asked.or_else(|| self.book.current()))
+            .flatten()
+            .map(|d| d.text(&self.scene));
+        (notes, text)
+    }
+
     /// Answers one look, and counts what it showed as seen only if the answer goes.
     fn answer(&mut self, look: Waiting, pictures: Vec<Picture>, note: Option<&str>) {
         let what = &look.what;
-        let (things, problems, near) = self.scene.look(what.at.as_deref());
-        let unknown =
-            what.at.as_ref().filter(|_| near.is_empty()).map(|name| {
-                format!("There is nothing called \"{name}\", so this is the whole board.")
-            });
+        let (things, problems, near) = self.looked_at(what.at.as_deref());
+        let (planned, text) = self.plans(what);
+        let is_diagram = what
+            .at
+            .as_ref()
+            .is_some_and(|at| self.book.get(at).is_some());
+        let unknown = what
+            .at
+            .as_ref()
+            .filter(|_| near.is_empty() && !is_diagram)
+            .map(|name| format!("There is nothing called \"{name}\", so this is the whole board."));
         let since = self.scene.since_last_look();
         let undrawn = self.scene.undrawn();
         let still = (!undrawn.is_empty()).then(|| {
@@ -366,6 +441,7 @@ impl<O: Outside> Session<O> {
         let notes: Vec<String> = [note.map(str::to_owned), unknown, still]
             .into_iter()
             .flatten()
+            .chain(planned)
             .collect();
         let found = Look {
             things,
@@ -373,6 +449,7 @@ impl<O: Outside> Session<O> {
             changed: what.since_last.then_some(since.lines),
             pictures,
             note: (!notes.is_empty()).then(|| notes.join(" ")),
+            text,
         };
         if look.reply.send(Looked::Saw(found)).is_err() {
             self.scene.unlook(since.before);

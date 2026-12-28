@@ -31,7 +31,7 @@ const MOST_ELEMENTS: usize = 5_000;
 /// The most room they may take: a board of long freehand lines fits many times over.
 const MOST_WEIGHT: usize = 64 << 20;
 /// The most things of the agent's that are kept.
-const MOST_ITEMS: usize = 500;
+const MOST_ITEMS: usize = 1_500;
 /// The most room pasted images may take together.
 const MOST_IMAGES: usize = 16 << 20;
 /// The most requests that could not be drawn are remembered.
@@ -46,8 +46,10 @@ pub(crate) struct Item {
     /// What the agent calls it.
     pub(crate) name: String,
     pub(crate) sentence: u64,
-    /// What a ring is around.
+    /// What a ring is around, or what an arrow that isn't tied to anything goes between.
     pub(crate) around: Vec<String>,
+    /// The diagram it is part of. Names are each diagram's own.
+    pub(crate) diagram: Option<String>,
 }
 
 /// What the pen has still to do.
@@ -110,6 +112,8 @@ pub(crate) struct Scene {
     pictures: Vec<Picture>,
     /// How each thing was at the agent's last look.
     looked: Option<Snapshot>,
+    /// The agent's things the person has taken off the board.
+    taken_away: BTreeSet<String>,
 }
 
 fn text_of<'a>(element: &'a Element, field: &str) -> Option<&'a str> {
@@ -133,9 +137,11 @@ fn deleted(element: &Element) -> bool {
     element.rest.get("isDeleted") == Some(&Json::Bool(true))
 }
 
-/// The shape a label belongs to, or the element itself.
+/// The shape a label or a part belongs to, or the element itself. The parts of one thing are
+/// named after it, `shape~1` and so on.
 fn unit_of(element: &Element) -> &str {
-    text_of(element, "containerId").unwrap_or(&element.id)
+    let id = text_of(element, "containerId").unwrap_or(&element.id);
+    id.split_once('~').map_or(id, |(shape, _)| shape)
 }
 
 /// The corners of a line, arrow or freehand stroke, where they are on the board.
@@ -200,6 +206,29 @@ impl Scene {
                 self.parents.remove(shape);
             }
         }
+    }
+
+    /// Where a thing of the person's is, by its id.
+    pub(crate) fn theirs(&self, shape: &str) -> Option<Rect> {
+        self.elements.get(shape).and_then(bounds)
+    }
+
+    /// Whether the person has taken this thing of the agent's off the board.
+    pub(crate) fn taken_away(&self, shape: &str) -> bool {
+        self.taken_away.contains(shape) && !self.elements.contains_key(shape)
+    }
+
+    /// The words written in or on one of the person's things.
+    pub(crate) fn words_of(&self, shape: &str) -> Option<String> {
+        self.elements
+            .values()
+            .find(|e| {
+                !deleted(e)
+                    && (text_of(e, "containerId") == Some(shape)
+                        || (e.id == shape && e.kind == "text"))
+            })
+            .and_then(|e| text_of(e, "originalText").or_else(|| text_of(e, "text")))
+            .map(str::to_owned)
     }
 
     /// Whether the pen is still to wipe this away.
@@ -352,6 +381,9 @@ impl Scene {
         for id in removed {
             if self.item(id).is_some() {
                 self.take_over(id);
+            }
+            if self.names.contains_key(id) && self.taken_away.len() < MOST_ELEMENTS {
+                self.taken_away.insert(id.clone());
             }
             self.seen.remove(id);
             self.forget(id);

@@ -55,12 +55,19 @@ pub(crate) enum Wanted {
         colour: Colour,
         place: Option<Place>,
     },
+    /// With no place, a diagram's part goes where its plan now has it.
     Move {
         target: String,
-        place: Place,
+        place: Option<Place>,
+        diagram: Option<String>,
     },
     Erase {
         target: String,
+    },
+    /// A part of a diagram, by its name.
+    Show {
+        target: String,
+        diagram: Option<String>,
     },
 }
 
@@ -68,6 +75,30 @@ pub(crate) enum Wanted {
 pub(crate) struct Want {
     pub(crate) wanted: Wanted,
     pub(crate) on_word: Option<String>,
+}
+
+/// A diagram the agent hands over, in the plan language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Planning {
+    pub(crate) name: String,
+    pub(crate) text: String,
+    pub(crate) title: Option<String>,
+    /// Which diagram or thing it goes below or right of.
+    pub(crate) place: Option<Place>,
+}
+
+/// What the app says of a plan.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Stock {
+    pub(crate) name: String,
+    /// The names in the order they would best be shown.
+    pub(crate) order: Vec<String>,
+    pub(crate) problems: Vec<String>,
+    /// Against the plan it replaces: what is new, drawn differently, moved, and gone.
+    pub(crate) new: Vec<String>,
+    pub(crate) changed: Vec<String>,
+    pub(crate) moved: Vec<String>,
+    pub(crate) gone: Vec<String>,
 }
 
 /// What a waiting `say`, `listen` or hook is told about the person.
@@ -116,6 +147,8 @@ pub(crate) struct Seen {
     pub(crate) connects: Option<[String; 2]>,
     /// What a drawing surrounds or touches.
     pub(crate) around: Vec<String>,
+    /// The diagram it is in, when there are several.
+    pub(crate) diagram: Option<String>,
 }
 
 /// What `look` is asked for.
@@ -126,6 +159,8 @@ pub(crate) struct Looking {
     pub(crate) at: Option<String>,
     /// Say what changed since the last look.
     pub(crate) since_last: bool,
+    /// With `at` naming a diagram, give it back in the plan language.
+    pub(crate) text: bool,
 }
 
 /// How bad a problem is; the worst come first.
@@ -187,6 +222,10 @@ impl Seen {
             let around = format!(" around {}", names.join(" "));
             line.push_str(&around);
         }
+        if let Some(diagram) = &self.diagram {
+            let inside = format!(" in {}", quoted(diagram));
+            line.push_str(&inside);
+        }
         if self.by_them {
             line.push_str(", theirs");
         }
@@ -207,4 +246,6 @@ pub(crate) struct Look {
     pub(crate) changed: Option<Vec<String>>,
     pub(crate) pictures: Vec<Picture>,
     pub(crate) note: Option<String>,
+    /// A diagram in the plan language, when that was asked for.
+    pub(crate) text: Option<String>,
 }

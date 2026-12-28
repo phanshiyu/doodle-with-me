@@ -90,6 +90,41 @@ impl Kind {
     }
 }
 
+/// A shape the page builds out of several plain ones, which move as one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Form {
+    Database,
+    Queue,
+    Cache,
+    Storage,
+    Cloud,
+    Person,
+    Phone,
+    Browser,
+    /// Fully rounded ends, for a start or an end said in words.
+    Pill,
+    /// The dot a state diagram starts at, and the ringed one it ends at.
+    Start,
+    End,
+    /// Sharp corners, for cells and frames.
+    Cell,
+}
+
+/// What an end of an arrow looks like.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Head {
+    None,
+    Arrow,
+    Dot,
+    Bar,
+    /// Exactly one, one or more, and any number, in a table's connections.
+    One,
+    OneOrMany,
+    Many,
+}
+
 /// Something of the agent's on the board, without its times.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -114,6 +149,69 @@ pub(crate) struct Mark {
     pub(crate) from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) form: Option<Form>,
+    /// Lines under the title, as a table's columns.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) rows: Vec<String>,
+    /// A broken line.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) dashed: bool,
+    /// The end an arrow starts with and the one it ends with, when not the usual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) tail: Option<Head>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) head: Option<Head>,
+    /// The size its words are written at, when not the usual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) font: Option<u16>,
+    /// Marks that are drawn with it and move with it. Each is named `shape~number`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) with: Vec<Self>,
+}
+
+impl Mark {
+    /// A plain mark with no name yet.
+    pub(crate) const fn new(kind: Kind, colour: Colour) -> Self {
+        Self {
+            shape: String::new(),
+            kind,
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+            label: String::new(),
+            colour,
+            titled: false,
+            points: Vec::new(),
+            from: None,
+            to: None,
+            form: None,
+            rows: Vec::new(),
+            dashed: false,
+            tail: None,
+            head: None,
+            font: None,
+            with: Vec::new(),
+        }
+    }
+
+    /// The same, `dx` across and `dy` down, with what is drawn with it.
+    pub(crate) fn shifted(&self, dx: i32, dy: i32) -> Self {
+        let mut new = self.clone();
+        new.x = new.x.saturating_add(dx);
+        new.y = new.y.saturating_add(dy);
+        new.with = self.with.iter().map(|m| m.shifted(dx, dy)).collect();
+        new
+    }
+
+    /// Calls it `shape`, and what is drawn with it after it.
+    pub(crate) fn name(&mut self, shape: &str) {
+        shape.clone_into(&mut self.shape);
+        for (n, mark) in (1_u32..).zip(&mut self.with) {
+            mark.shape = format!("{shape}~{n}");
+        }
+    }
 }
 
 /// One thing the pen does, timed from the start of its sentence's sound. Its `shape` is what the
@@ -280,7 +378,7 @@ const MOST_CHANGED: usize = 5_000;
 /// The longest id of a shape.
 const MOST_ID: usize = 128;
 /// The most shapes one sentence can have finished.
-const MOST_FINISHED: usize = 64;
+const MOST_FINISHED: usize = 256;
 /// The most one message from the page may hold. The other limits follow from it.
 pub(crate) const MOST_MESSAGE: usize = 4 << 20;
 /// The most the pictures of one answer may take together, in base64 characters.

@@ -66,3 +66,46 @@ Each one is judged from the picture by a model that didn't draw it, and by a per
 6. Something odd: a map of a small town, a cat, a pie cut in five.
 
 It passes when nothing overlaps or is cut off, every arrow joins the right things, the names are right, a stranger can explain it back, and Claude never went quiet for more than a few seconds to draw it.
+
+## The plan language
+
+Before it draws a diagram, your agent hands the app the whole thing with `plan`, as text. It is a part of [Mermaid](https://mermaid.js.org), which the agent already writes well, read by our own small reader. Nothing shows on the board until a sentence gets to it.
+
+| Starts with | What it takes |
+|---|---|
+| `flowchart LR` (or `TB`, `RL`, `BT`) | `subgraph id [Title]` … `end`, nested; `A[Service]`, `A(Rounded)`, `A([Start or end])`, `A[(Database)]`, `A[[Queue]]`, `A{{Cache}}`, `A[/Storage/]`, `A((Circle))`, `A{Decision}`; `A@{ shape: person, label: "User" }` for person, phone, browser, service, database, queue, cache, storage, cloud, circle, decision, text; `-->`, `---`, `-.->` dashed, `<-->`, `--o`, words as `-->\|words\|` or `-- words -->`; `A & B --> C`; `:::blue`, `green`, `yellow`, `red`, `plain` |
+| `sequenceDiagram` | `participant A as Name`, `actor`; `->>` `-->>` `->` `-->` `-x` `-)`; `+` and `-` or `activate` and `deactivate`; `Note over A,B:`, `left of`, `right of`; `alt`/`else`, `opt`, `loop`, `par`/`and`, `end` |
+| `erDiagram` | `USER { uuid id PK }`; `A \|\|--o{ B : has`, and `..` for a dashed one |
+| `stateDiagram-v2` | `[*]`, `A --> B: words`, `state "Long name" as A`, `state X { … }`, `<<choice>>` |
+| `timeline` | `title`, `section`, `2016 : event : event` |
+| `quadrantChart` | `x-axis Low --> High`, `y-axis`, `quadrant-1` to `quadrant-4`, `Name: [0.3, 0.7]` |
+| `grid` (ours) | `columns: A \| B`, then a row a line, `heading: one \| two` |
+| `screen phone` or `screen browser` (ours) | a line each: `bar`, `heading`, `text`, `image`, `field`, `button`, `buttons a \| b`, `list a \| b`, `stories a \| b`, `tabs a \| b` |
+
+Every one takes `title` and `%%` comments. A line the app can't read is skipped and told with its number, and the rest still works. Styles (`classDef`, `style`, `click`) are not used.
+
+A plan holds at most 20,000 characters, 600 lines, 120 parts and 240 connections, and labels are cut at 60 characters. A call holds 12 diagrams.
+
+## Tools and answers
+
+- `plan { name, text, title?, below? | right_of? }` draws nothing. It answers `{ planned, show_in_this_order, problems?, new?, changed?, moved?, gone? }`. Each entry is a name. Sending the same `name` again changes that diagram.
+- `say`'s `draw` takes `{ kind: "show", target, diagram? }`, where `target` is a part's name, such as `Feed service`, `API -> Queue` or `step 3`. It also takes `{ kind: "move", target }` without a place, for what the plan now has somewhere else, and `{ kind: "erase", target }`.
+- A sentence shows at most three things. What has to come first is shown first and counts. The diagram's title and frame come along and don't count.
+- `look { at: DIAGRAM }` lists one diagram, and its note names what is not shown yet and what is planned differently from how it is drawn. `look { text: true }` also gives the diagram in the plan language, with what you changed.
+
+Parts are placed by the app: a layered layout for flowcharts, states and tables, with each area laid out on its own so it holds its parts, a column for each participant in a sequence, and fixed forms for the rest. Changing a plan keeps placed things where they are and puts new ones in the nearest free room. What you moved stays where you put it.
+
+## Messages
+
+These add to [the second build's](slice-2.md#messages). A mark can now also have:
+
+| Field | What it is |
+|---|---|
+| `form` | a shape the page builds from plain ones: `database`, `queue`, `cache`, `storage`, `cloud`, `person`, `phone`, `browser`, `pill`, `start`, `end`, `cell` (sharp corners) |
+| `rows` | lines under the title, as a table's columns |
+| `dashed` | a broken line |
+| `tail`, `head` | how an arrow starts and ends: `none`, `arrow`, `dot`, `bar`, `one`, `one_or_many`, `many` |
+| `font` | the size of the words |
+| `with` | marks drawn and moved with this one, named `shape~1`, `shape~2` |
+
+Everything a mark is made of is one group on the board, so you can drag it as one, and each piece of it is an ordinary shape you can change.

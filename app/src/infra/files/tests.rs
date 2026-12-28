@@ -38,10 +38,7 @@ fn each_call_gets_its_own_folder_that_git_ignores() {
         height: 4,
         label: "API".to_owned(),
         colour: Colour::Blue,
-        titled: false,
-        points: Vec::new(),
-        from: None,
-        to: None,
+        ..Mark::new(Kind::Box, Colour::Blue)
     })]);
     let root = project.0.join(FOLDER);
     assert_eq!(read(root.join(".gitignore")), "*\n");

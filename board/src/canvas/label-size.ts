@@ -12,12 +12,13 @@ export class LabelSizes {
   }
 
   /** The size at which `label` fits in `room`. */
-  of(box: { shape: string; label: string; room: number }): number {
+  of(box: { shape: string; label: string; room: number; full?: number }): number {
+    const full = box.full ?? FULL;
     const key = `${box.shape} ${String(box.room)}`;
     const known = this.#sizes.get(key);
     if (known !== undefined) return known;
-    const wide = this.#measure(box.label, FULL);
-    const size = wide > box.room ? Math.max(SMALLEST, Math.floor((FULL * box.room) / wide)) : FULL;
+    const wide = this.#measure(box.label, full);
+    const size = wide > box.room ? Math.max(SMALLEST, Math.floor((full * box.room) / wide)) : full;
     this.#sizes.set(key, size);
     return size;
   }
