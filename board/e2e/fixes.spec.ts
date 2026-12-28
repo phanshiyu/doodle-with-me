@@ -119,6 +119,24 @@ onCall("a moved box takes its label, and so does the person's own", async (page,
   expect(told(app).has(shape)).toBe(true);
 });
 
+onCall("a box the person is pressing on is not moved from under their hand", async (page, app) => {
+  say(app, 1, 700, box("s1", 300, 260));
+  await waitFor(app, "played");
+  await settle(page);
+  await tool(page, "v");
+  await page.mouse.move(320, 280);
+  await page.mouse.down();
+  const moved = still("s1", 600, 260);
+  app.send({ type: "say", sentence: 2, text: "", rate: 24_000, words: [], length_ms: 0, strokes: [{ act: "move", shape: "m1", mark: moved, also: [], start_ms: 0, end_ms: 300 }] });
+  app.send({ type: "say_done", sentence: 2 });
+  await waitFor(app, "played", 2);
+  await page.mouse.up();
+  // It is theirs now, and where they left it.
+  await expect.poll(() => told(app).has("s1")).toBe(true);
+  expect(at(told(app).get("s1"), "x")).toBe(300);
+  await expect.poll(() => colourAt(page, 310, 270)).toBe(YELLOW);
+});
+
 onCall("a half-drawn box the person moved survives a stop, label and all", async (page, app) => {
   say(app, 1, 6000, { ...box("s1", 300, 260), label: "A rather long label", end_ms: 5000 });
   await page.waitForTimeout(4200);

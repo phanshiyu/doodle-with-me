@@ -58,6 +58,8 @@ pub(crate) struct Diagram {
     pins: BTreeMap<String, Rect>,
     /// Laid out afresh by a change, so parts move together.
     relaid: bool,
+    /// Loose shapes that were drawn onto it, beside a part or joined to one.
+    joined: BTreeSet<String>,
 }
 
 /// What has become of a piece.
@@ -76,6 +78,20 @@ pub(crate) enum Status {
 impl Diagram {
     pub(crate) fn piece(&self, key: &str) -> Option<&Piece> {
         self.pieces.iter().find(|p| p.key == key)
+    }
+
+    /// Loose shapes that have become part of it.
+    pub(crate) const fn joined(&self) -> &BTreeSet<String> {
+        &self.joined
+    }
+
+    pub(crate) fn join(&mut self, shape: &str) {
+        self.joined.insert(shape.to_owned());
+    }
+
+    /// Whether this shape shows a part of it, or has joined it.
+    pub(crate) fn holds(&self, shape: &str) -> bool {
+        self.joined.contains(shape) || self.shown.values().any(|s| s == shape)
     }
 
     /// The shapes its pieces were given on the board.
@@ -594,6 +610,7 @@ impl Book {
             shown: old.map_or_else(BTreeMap::new, |d| d.shown.clone()),
             pins,
             relaid,
+            joined: old.map_or_else(BTreeSet::new, |d| d.joined.clone()),
         };
         let mut stock = changes(old, &next, scene);
         problems.extend(next.odd());

@@ -359,9 +359,23 @@ export class Board {
     );
   }
 
+  /** A thing the person is pressing on is not moved or wiped from under their hand. */
+  #takeHeld(shapes: ReadonlySet<string>): void {
+    const { selectedElementIds, cursorButton } = this.#api.getAppState();
+    if (cursorButton !== "down") return;
+    const held = this.#scene().filter((element) => element.id in selectedElementIds && shapes.has(unitOf(element)));
+    for (const element of held) {
+      const unit = this.#unit(unitOf(element));
+      if (this.#changes.isTheirs(unit)) continue;
+      this.#changes.take(unit);
+      this.report();
+    }
+  }
+
   #move(stroke: Move, id: string, share: number): void {
     const marks = [stroke.mark, ...stroke.also];
     const shapes = new Set(marks.map((mark) => mark.shape));
+    this.#takeHeld(shapes);
     let before = this.#before.get(id);
     if (before === undefined) {
       // What the person has just done goes out before the pen changes anything.
@@ -440,6 +454,7 @@ export class Board {
 
   #erase(stroke: Erase, id: string, share: number): Area | undefined {
     const shapes = new Set(stroke.targets);
+    this.#takeHeld(shapes);
     let before = this.#before.get(id);
     if (before === undefined) {
       before = this.#scene().filter((element) => !element.isDeleted && shapes.has(unitOf(element))).map((element) => ({ ...element }));

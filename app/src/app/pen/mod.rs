@@ -85,6 +85,8 @@ struct Plan<'a, N> {
     later: &'a [Want],
     /// What the thing being placed is being put inside.
     into: Option<String>,
+    /// The diagram what is being placed belongs to, whose room it may stand in.
+    of: Option<usize>,
 }
 
 fn mark(shape: String, kind: Kind, at: Rect, label: &str, colour: Colour) -> Mark {
@@ -275,6 +277,31 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         self.notes.push(format!("\"{what}\" was not done: {why}"));
     }
 
+    /// The diagram a new thing belongs to: the one with what it is put beside, or with the other
+    /// end of an arrow this sentence draws to it.
+    fn belongs(&self, called: &[&str], beside: Option<&Place>) -> Option<usize> {
+        let same = |name: &str| called.iter().any(|c| c.eq_ignore_ascii_case(name));
+        let joined = self.later.iter().filter_map(|want| match &want.wanted {
+            Wanted::Link { from, to, .. } if same(from) => Some(to.as_str()),
+            Wanted::Link { from, to, .. } if same(to) => Some(from.as_str()),
+            _ => None,
+        });
+        beside
+            .filter(|place| place.side != Side::At)
+            .map(|place| place.of.as_str())
+            .into_iter()
+            .chain(joined)
+            .filter_map(|name| self.resolve(name))
+            .find_map(|thing| self.book.diagrams.iter().position(|d| d.holds(&thing.id)))
+    }
+
+    /// Makes a shape part of the diagram it belongs to.
+    fn join(&mut self, shape: &str) {
+        if let Some(diagram) = self.of.and_then(|i| self.book.diagrams.get_mut(i)) {
+            diagram.join(shape);
+        }
+    }
+
     /// What a name means: a part of a diagram first, the one being talked about before the
     /// others, then anything on the board.
     fn resolve(&self, name: &str) -> Option<Thing> {
@@ -354,11 +381,24 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         world
     }
 
+    /// Each diagram, and each loose thing that has joined one, with an empty cell all round it.
+    /// What belongs to a diagram is not kept off that one.
     fn diagram_rooms(&self) -> Vec<Rect> {
-        self.book
-            .diagrams
-            .iter()
+        let others = || {
+            self.book
+                .diagrams
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| Some(*i) != self.of)
+                .map(|(_, diagram)| diagram)
+        };
+        let joined = others()
+            .flat_map(Diagram::joined)
+            .filter_map(|shape| self.scene.item(shape))
+            .map(|item| Rect::of(&item.mark));
+        others()
             .filter_map(Diagram::room)
+            .chain(joined)
             .map(|room| {
                 Rect::new(
                     room.x - CELL.0,
@@ -609,11 +649,11 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         };
         // A box of the agent's with a title holds what is put within it.
         let holds = |t: &Thing, spot: Rect| t.mine && t.titled && t.rect.contains(spot);
-        let rooms = self.diagram_rooms();
+        // A cell that was asked for is where it is wanted, however near a diagram that is.
         let free = |cells: &Cells| {
             let spot = fit(*cells);
             let clear = |t: &Thing| holds(t, spot) || !t.rect.touches(spot, SHAPE_GAP - 1.0);
-            taken.iter().all(|t| clear(t)) && !rooms.iter().any(|r| r.shared(spot) > 0.0)
+            taken.iter().all(|t| clear(t))
         };
         let found = cells.near().find(free);
         let chosen = found.unwrap_or(cells);
@@ -792,8 +832,12 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         } else {
             (width, height)
         };
+        // Words beside a diagram are about it, so only an arrow makes them part of it.
+        let beside = place.filter(|_| kind != Kind::Text);
+        self.of = self.belongs(&[label, &name], beside);
         let spot = self.spot(asked, place, &name, gap);
         let shape = (self.next)();
+        self.join(&shape);
         let mut mark = mark(shape.clone(), kind, spot, label, colour);
         mark.titled = titled;
         mark.count = count.map(str::to_owned);
@@ -1093,6 +1137,10 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         let (held, but) = comes_along(&things, &thing);
         let size = (thing.rect.width, thing.rect.height);
         self.into = None;
+        self.of = self
+            .belongs(&[], Some(place))
+            .or_else(|| self.book.diagrams.iter().position(|d| d.holds(&thing.id)));
+        self.join(&thing.id);
         let spot = match place.side {
             Side::At => self.cells_for(&old, &thing, &place.of, &but),
             Side::Inside if anchor.kind == ThingKind::Box => {
@@ -1202,6 +1250,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         if let Some(other) = &beside {
             width = width.max(other.rect.width);
         }
+        self.of = self.belongs(&[heading, &name], None);
         let mut spot = self.spot((width, height), place, &name, layout_gap());
         if let Some(other) = &beside {
             let level = Rect::new(spot.x, other.rect.y, width, height);
@@ -1211,6 +1260,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             }
         }
         let shape = (self.next)();
+        self.join(&shape);
         let mut mark = mark(shape.clone(), Kind::Box, spot, heading, colour);
         mark.titled = true;
         mark.rows = rows;
@@ -1495,6 +1545,7 @@ pub(crate) fn place(
             next: &mut next_shape,
             later: wants.get(at.saturating_add(1)..).unwrap_or_default(),
             into: None,
+            of: None,
         };
         plan.want(&want.wanted);
         // A part of a plan counts what it shows; anything else is one thing. The tool already
