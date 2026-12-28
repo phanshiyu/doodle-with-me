@@ -17,7 +17,7 @@ pub(crate) const fn pixel(value: f64) -> i32 {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct Rect {
     pub(crate) x: f64,
     pub(crate) y: f64,

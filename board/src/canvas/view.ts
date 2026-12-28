@@ -1,5 +1,6 @@
 // Keeps what is being drawn where it can be seen: clear of the call bar, the captions and the
-// toolbar, zoomed out when the drawing outgrows the screen. The person's hand always wins.
+// toolbar. It glides, moves no further than it must and seldom zooms, because a view that jumps
+// about is tiring to follow. The person's hand always wins.
 import type { ExcalidrawImperativeAPI, NormalizedZoomValue } from "@excalidraw/excalidraw/types";
 import type { Link } from "../link/link";
 import { pointsOf } from "./elements";
@@ -26,8 +27,6 @@ const CAPTIONS = 90;
 const HINT = 36;
 /** Room around the drawing when it is fitted. */
 const MARGIN = 24;
-/** The smallest zoom, for a moment's look at everything. */
-const WHOLE_ZOOM = 0.1;
 /** Words are not to be shown smaller than this on screen while the pen is followed. */
 const READABLE_PX = 12;
 /** The smallest words to keep readable; smaller ones of the person's don't hold the zoom back. */
@@ -37,10 +36,13 @@ const WORDS = 20;
 const HELD_MS = 4000;
 /** An input this recent is what changed the view. */
 const CAUSED_MS = 600;
-/** The pen has been still this long: a part is finished. Then the whole drawing is shown for this
- * long. */
-const PART_MS = 1500;
-const GLANCE_MS = 2500;
+/** How long the view takes to glide to a new place. */
+const GLIDE_MS = 350;
+/** Kept around what is being drawn when the view follows it, so that the next thing is often in
+ * view already: a part of what can be seen. */
+const AHEAD = 0.15;
+/** When everything no longer fits, zoom out this much further, so that the zoom changes seldom. */
+const ROOM_TO_GROW = 0.8;
 const REPORT_AFTER_MS = 200;
 
 const isZoom = (zoom: number): zoom is NormalizedZoomValue => zoom >= 0.1 && zoom <= 30;
@@ -58,9 +60,10 @@ export class View {
   #seen: Place | undefined;
   #inputAt = Number.NEGATIVE_INFINITY;
   #heldUntil = 0;
-  #part: ReturnType<typeof setTimeout> | undefined;
-  /** While the whole drawing is being shown: the way back. */
-  #glance: { back: Place; timer: ReturnType<typeof setTimeout> } | undefined;
+  /** The person chose the zoom themselves, so it stays theirs. */
+  #theirZoom = false;
+  /** While the view glides: where to, and the frame to come. */
+  #glide: { to: Place; frame: number } | undefined;
 
   constructor(api: ExcalidrawImperativeAPI, link: Link, host: HTMLElement) {
     this.#api = api;
@@ -92,7 +95,7 @@ export class View {
 
   #hold(): void {
     this.#heldUntil = performance.now() + HELD_MS;
-    this.#endGlance(false);
+    this.#stopGlide();
   }
 
   #place(): Place {
@@ -100,11 +103,43 @@ export class View {
     return { scrollX, scrollY, zoom: zoom.value };
   }
 
-  #moveTo({ scrollX, scrollY, zoom }: Place): void {
+  #put({ scrollX, scrollY, zoom }: Place): void {
     if (!isZoom(zoom)) return;
     this.#seen = { scrollX, scrollY, zoom };
     this.#api.updateScene({ appState: { zoom: { value: zoom }, scrollX, scrollY } });
     this.report();
+  }
+
+  #glideTo(to: Place): void {
+    this.#stopGlide();
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      this.#put(to);
+      return;
+    }
+    const from = this.#place();
+    const began = performance.now();
+    const step = (): void => {
+      // A finger that comes down stops the view under it.
+      if (this.#busy()) {
+        this.#glide = undefined;
+        return;
+      }
+      const part = Math.min(1, (performance.now() - began) / GLIDE_MS);
+      const eased = 1 - (1 - part) ** 3;
+      const between = (a: number, b: number): number => a + (b - a) * eased;
+      this.#glide = part < 1 ? { to, frame: requestAnimationFrame(step) } : undefined;
+      this.#put({
+        scrollX: between(from.scrollX, to.scrollX),
+        scrollY: between(from.scrollY, to.scrollY),
+        zoom: between(from.zoom, to.zoom),
+      });
+    };
+    this.#glide = { to, frame: requestAnimationFrame(step) };
+  }
+
+  #stopGlide(): void {
+    if (this.#glide !== undefined) cancelAnimationFrame(this.#glide.frame);
+    this.#glide = undefined;
   }
 
   /** The part of the screen nothing covers, in screen pixels from the board's corner. */
@@ -128,8 +163,11 @@ export class View {
       (Math.abs(now.scrollX - this.#seen.scrollX) > 0.5 ||
         Math.abs(now.scrollY - this.#seen.scrollY) > 0.5 ||
         Math.abs(now.zoom - this.#seen.zoom) > 0.001);
+    if (moved && performance.now() - this.#inputAt < CAUSED_MS) {
+      if (this.#seen !== undefined && Math.abs(now.zoom - this.#seen.zoom) > 0.001) this.#theirZoom = true;
+      this.#hold();
+    }
     this.#seen = now;
-    if (moved && performance.now() - this.#inputAt < CAUSED_MS) this.#hold();
     this.#report ??= setTimeout(() => {
       this.#report = undefined;
       const clear = this.#clear();
@@ -216,8 +254,23 @@ export class View {
     };
   }
 
-  #sees(area: Area, clear: Area): boolean {
-    const { scrollX, scrollY, zoom } = this.#place();
+  /** The nearest place at this zoom from which `area` is seen, with some room around it. */
+  #nearest(area: Area, clear: Area, { scrollX, scrollY, zoom }: Place): Place {
+    const along = (scroll: number, start: number, size: number, from: number, room: number): number => {
+      const spare = Math.max(0, Math.min(room * AHEAD, (room - size * zoom) / 2));
+      const first = (from + spare) / zoom - start;
+      const last = (from + room - spare) / zoom - (start + size);
+      // Too large for the room: its beginning counts.
+      return size * zoom > room ? first : Math.min(Math.max(scroll, first), last);
+    };
+    return {
+      zoom,
+      scrollX: along(scrollX, area.x, area.width, clear.x, clear.width),
+      scrollY: along(scrollY, area.y, area.height, clear.y, clear.height),
+    };
+  }
+
+  #sees(area: Area, clear: Area, { scrollX, scrollY, zoom }: Place): boolean {
     const left = (area.x + scrollX) * zoom;
     const top = (area.y + scrollY) * zoom;
     return (
@@ -230,52 +283,30 @@ export class View {
 
   /** Makes sure `target` can be seen, without making words too small to read. */
   show(target: Area): void {
-    clearTimeout(this.#part);
-    this.#endGlance(true);
     if (this.#busy()) return;
     const clear = this.#clear();
-    const zoom = this.#place().zoom;
+    const now = this.#glide?.to ?? this.#place();
     const floor = this.#floor();
-    if (this.#sees(target, clear) && zoom >= floor - 0.001) return;
+    if (this.#sees(target, clear, now) && (this.#theirZoom || now.zoom >= floor - 0.001)) return;
+    if (this.#theirZoom) {
+      this.#glideTo(this.#nearest(target, clear, now));
+      return;
+    }
     const all = this.#everything(target) ?? target;
     const fit = this.#fit(all, clear);
-    const next = Math.max(floor, Math.min(zoom < 1 ? Math.max(zoom, floor) : 1, fit));
-    // Everything in the middle if it fits, otherwise what is being drawn.
-    this.#moveTo(this.#centred(fit >= next - 0.001 ? all : target, clear, next));
-  }
-
-  /** Call when the pen finishes a stroke. Once it has been still a while, the whole drawing is
-   * shown for a moment, if it doesn't all fit at a readable size. */
-  rest(): void {
-    clearTimeout(this.#part);
-    this.#part = setTimeout(() => {
-      const all = this.#everything();
-      const clear = this.#clear();
-      if (all === undefined || this.#busy() || this.#glance !== undefined || this.#sees(all, clear)) return;
-      const back = this.#place();
-      const zoom = Math.max(WHOLE_ZOOM, Math.min(1, this.#fit(all, clear)));
-      this.#moveTo(this.#centred(all, clear, zoom));
-      this.#glance = {
-        back,
-        timer: setTimeout(() => {
-          this.#endGlance(true);
-        }, GLANCE_MS),
-      };
-    }, PART_MS);
-  }
-
-  #endGlance(goBack: boolean): void {
-    const glance = this.#glance;
-    if (glance === undefined) return;
-    this.#glance = undefined;
-    clearTimeout(glance.timer);
-    if (goBack) this.#moveTo(glance.back);
+    if (fit >= now.zoom && now.zoom >= floor - 0.001) {
+      this.#glideTo(this.#centred(all, clear, now.zoom));
+    } else if (fit >= floor) {
+      this.#glideTo(this.#centred(all, clear, Math.min(1, Math.max(floor, fit * ROOM_TO_GROW))));
+    } else {
+      // It no longer fits at a size one can read. From here the zoom stays and the view follows.
+      this.#glideTo(this.#nearest(target, clear, { ...now, zoom: floor }));
+    }
   }
 
   dispose(): void {
     this.#stop.abort();
     clearTimeout(this.#report);
-    clearTimeout(this.#part);
-    this.#endGlance(false);
+    this.#stopGlide();
   }
 }

@@ -1,3 +1,4 @@
+use crate::app::layout::Book;
 use std::fmt::Write;
 
 use super::*;
@@ -36,10 +37,11 @@ fn arrow(from: &str, to: &str, label: &str) -> Want {
 fn moving(target: &str, side: Side, of: &str) -> Want {
     want(Wanted::Move {
         target: target.to_owned(),
-        place: Place {
+        place: Some(Place {
             side,
             of: of.to_owned(),
-        },
+        }),
+        diagram: None,
     })
 }
 
@@ -70,7 +72,7 @@ fn say(
     ids: &mut impl FnMut() -> String,
     wants: &[Want],
 ) -> (Vec<Planned>, Vec<String>) {
-    let out = place(scene, 1, "", wants, ids);
+    let out = place(scene, &mut Book::default(), 1, "", wants, ids);
     fake_page::draw(scene);
     out
 }
@@ -304,6 +306,7 @@ fn a_moved_thing_takes_its_arrows_and_a_stop_puts_them_back() {
     let before = scene.shapes();
     let (planned, notes) = place(
         &mut scene,
+        &mut Book::default(),
         2,
         "",
         &[moving("Cache", Side::Below, "API")],
@@ -332,7 +335,14 @@ fn erasing_takes_the_arrows_too_and_a_stop_keeps_them() {
         ],
     );
     let before = scene.shapes();
-    let (_, notes) = place(&mut scene, 2, "", &[erasing("Cache")], &mut ids);
+    let (_, notes) = place(
+        &mut scene,
+        &mut Book::default(),
+        2,
+        "",
+        &[erasing("Cache")],
+        &mut ids,
+    );
     assert!(notes.iter().any(|n| n.contains("also takes")), "{notes:?}");
     // They stay until the pen has wiped them.
     assert_eq!(scene.shapes().len(), 3);
@@ -350,6 +360,7 @@ fn strokes_follow_the_words_and_one_another() {
     second.on_word = Some("queue".to_owned());
     let (planned, notes) = place(
         &mut scene,
+        &mut Book::default(),
         1,
         "So the queue sits here.",
         &[first, second],
@@ -592,6 +603,7 @@ fn the_plan_is_put_right_before_the_pen_moves() {
         name: "C".to_owned(),
         sentence: 2,
         around: Vec::new(),
+        diagram: None,
     });
     planned.push(Planned {
         shape: "s9".to_owned(),
@@ -611,7 +623,14 @@ fn each_thing_starts_on_the_word_that_names_it() {
     let mut scene = Scene::default();
     let wants = [thing("API", None), thing("Queue", None)];
     let text = "The API puts jobs on a queue.";
-    let (planned, notes) = place(&mut scene, 1, text, &wants, numbered());
+    let (planned, notes) = place(
+        &mut scene,
+        &mut Book::default(),
+        1,
+        text,
+        &wants,
+        numbered(),
+    );
     assert_eq!(notes, Vec::<String>::new());
     let words: Vec<Word> = text
         .split_whitespace()
@@ -693,6 +712,7 @@ fn containers_in_the_same_place_do_not_grow_each_other_for_ever() {
         name: "B".to_owned(),
         sentence: 1,
         around: Vec::new(),
+        diagram: None,
     });
     scene.put_inside("twin", Some(&a.shape));
     scene.put_inside(&a.shape, Some("twin"));
@@ -735,7 +755,7 @@ fn moving_a_container_says_that_their_things_stay() {
 #[test]
 fn a_full_board_takes_no_more_and_loses_nothing() {
     let mut scene = Scene::default();
-    for n in 0..500 {
+    for n in 0..1_500 {
         scene.draw(Item {
             mark: mark(
                 format!("k{n}"),
@@ -747,6 +767,7 @@ fn a_full_board_takes_no_more_and_loses_nothing() {
             name: format!("k{n}"),
             sentence: 1,
             around: Vec::new(),
+            diagram: None,
         });
     }
     let (planned, notes) = say(&mut scene, &mut numbered(), &[thing("One more", None)]);

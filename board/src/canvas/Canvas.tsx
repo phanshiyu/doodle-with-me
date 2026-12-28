@@ -65,7 +65,6 @@ export function Canvas({ link, player, store, onReady }: Props) {
       player.onPen((pen) => {
         const working = current.draw(pen);
         if (working !== undefined) seeing.show(working);
-        if (pen.type === "finish") seeing.rest();
       }),
       link.on("message", (message) => {
         if (message.type === "board") {

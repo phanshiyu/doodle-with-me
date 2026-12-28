@@ -1,0 +1,442 @@
+//! What has to hold of any diagram, over many made at random from a seed, and of the reader
+//! whatever it is fed.
+
+use std::collections::BTreeMap;
+use std::fmt::Write;
+use std::time::Instant;
+
+use super::*;
+use crate::domain::page::Colour;
+use crate::domain::talk::Planning;
+use crate::scene::{Point, path_of};
+
+mod random;
+mod rules;
+
+use random::Random;
+
+pub(super) fn planning(name: &str, text: &str) -> Planning {
+    Planning {
+        name: name.to_owned(),
+        text: text.to_owned(),
+        title: None,
+        place: None,
+    }
+}
+
+pub(super) fn planned(text: &str) -> (Book, Stock) {
+    let mut book = Book::default();
+    let stock = book.plan(&Scene::default(), &planning("d", text));
+    assert!(stock.is_ok(), "{stock:?}");
+    (book, stock.unwrap_or_default())
+}
+
+fn pieces(book: &Book) -> &[Piece] {
+    book.diagrams.first().map_or(&[], |d| d.pieces.as_slice())
+}
+
+fn piece<'a>(book: &'a Book, name: &str) -> Option<&'a Piece> {
+    pieces(book).iter().find(|p| p.name == name)
+}
+
+/// Every graph of 5 to 60 parts keeps the rules of `rules`, however it is made.
+#[test]
+fn random_graphs_hold() {
+    let mut broken: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut edges = 0_usize;
+    for seed in 0..150_u64 {
+        let text = Random::new(seed).flowchart();
+        let (book, stock) = planned(&text);
+        edges = edges.saturating_add(pieces(&book).iter().filter(|p| p.ends.is_some()).count());
+        for (rule, what) in rules::graph(pieces(&book)) {
+            broken
+                .entry(rule)
+                .or_default()
+                .push(format!("seed {seed}: {what}"));
+        }
+        let skipped: Vec<&String> = stock
+            .problems
+            .iter()
+            .filter(|p| p.starts_with("line"))
+            .collect();
+        assert!(skipped.is_empty(), "seed {seed}: {skipped:?}\n{text}");
+    }
+    let count = |rule: &str| broken.get(rule).map_or(0, Vec::len);
+    let report: Vec<String> = broken
+        .iter()
+        .map(|(rule, list)| {
+            format!(
+                "{rule} {}: {:?}",
+                list.len(),
+                list.iter().take(3).collect::<Vec<_>>()
+            )
+        })
+        .collect();
+    assert_eq!(count("overlap"), 0, "{report:#?}");
+    assert_eq!(count("holds"), 0, "{report:#?}");
+    assert_eq!(count("ends"), 0, "{report:#?}");
+    assert_eq!(count("fits"), 0, "{report:#?}");
+    assert_eq!(count("through"), 0, "{edges} arrows; {report:#?}");
+}
+
+#[test]
+fn random_sequences_keep_their_order() {
+    for seed in 0..150_u64 {
+        let text = Random::new(seed).sequence();
+        let (book, stock) = planned(&text);
+        assert!(
+            !stock.problems.iter().any(|p| p.starts_with("line")),
+            "seed {seed}: {:?}\n{text}",
+            stock.problems
+        );
+        let broken = rules::sequence(pieces(&book));
+        assert!(broken.is_empty(), "seed {seed}: {broken:?}\n{text}");
+    }
+}
+
+#[test]
+fn random_tables_and_states_hold() {
+    for seed in 0..60_u64 {
+        for text in [Random::new(seed).tables(), Random::new(seed).states()] {
+            let (book, stock) = planned(&text);
+            assert!(
+                !stock.problems.iter().any(|p| p.starts_with("line")),
+                "seed {seed}: {:?}\n{text}",
+                stock.problems
+            );
+            let broken = rules::graph(pieces(&book));
+            assert!(broken.is_empty(), "seed {seed}: {broken:?}\n{text}");
+        }
+    }
+}
+
+/// Adding one part to a diagram leaves what is there where it is.
+#[test]
+fn one_more_part_moves_few_others() {
+    let mut moved = 0_usize;
+    let mut of = 0_usize;
+    for seed in 0..80_u64 {
+        let text = Random::new(seed).flowchart();
+        let (mut book, _) = planned(&text);
+        let before: BTreeMap<String, Rect> = pieces(&book)
+            .iter()
+            .filter(|p| p.ends.is_none() && !p.framing)
+            .map(|p| (p.key.clone(), p.rect()))
+            .collect();
+        let more = format!("{text}\n  extra[\"A new cache\"]\n  n0 --> extra\n");
+        let stock = book.plan(&Scene::default(), &planning("d", &more));
+        assert!(stock.is_ok_and(|s| s.new.contains(&"A new cache".to_owned())));
+        for (key, was) in &before {
+            // An area may grow to take the new part in.
+            if key.starts_with("area:") {
+                continue;
+            }
+            of = of.saturating_add(1);
+            let now = pieces(&book)
+                .iter()
+                .find(|p| p.key == *key)
+                .map(Piece::rect);
+            if now.is_none_or(|now| (now.x - was.x).abs() + (now.y - was.y).abs() > 1.0) {
+                moved = moved.saturating_add(1);
+            }
+        }
+        let broken = rules::graph(pieces(&book));
+        let lying: Vec<_> = broken
+            .iter()
+            .filter(|(rule, _)| *rule == "overlap")
+            .collect();
+        assert!(lying.is_empty(), "seed {seed}: {lying:?}\n{more}");
+    }
+    assert!(moved == 0, "{moved} of {of} parts moved");
+}
+
+#[test]
+fn sixty_parts_are_laid_out_in_time() {
+    let mut slowest = 0.0_f64;
+    for seed in 0..10_u64 {
+        let text = Random::new(seed).flowchart_of(60);
+        // The best of three, so that a busy computer doesn't fail it.
+        let best = (0..3)
+            .map(|_| {
+                let began = Instant::now();
+                let (book, _) = planned(&text);
+                assert!(pieces(&book).len() > 60);
+                began.elapsed().as_secs_f64() * 1_000.0
+            })
+            .fold(f64::MAX, f64::min);
+        slowest = slowest.max(best);
+    }
+    // Unoptimised test builds are about ten times slower than the program people run.
+    let allowed = if cfg!(debug_assertions) { 500.0 } else { 50.0 };
+    assert!(slowest < allowed, "{slowest:.0} ms");
+}
+
+/// The reader takes anything: it neither panics nor hangs, and says what it left out.
+#[test]
+fn the_reader_takes_anything() {
+    let seeds: Vec<String> = (0..6_u64)
+        .flat_map(|s| {
+            [
+                Random::new(s).flowchart(),
+                Random::new(s).sequence(),
+                Random::new(s).tables(),
+                Random::new(s).states(),
+            ]
+        })
+        .chain(
+            [
+                "timeline\n 2010 : Launch : Filters\n section Video\n 2013 : Video",
+                "grid\n columns: Pros | Cons\n : fast | costly",
+                "quadrantChart\n x-axis Low --> High\n A: [0.2, 0.8]",
+                "screen phone\n bar Instagram\n stories a | b\n tabs Home | Me",
+            ]
+            .map(str::to_owned),
+        )
+        .collect();
+    let scraps = [
+        "-->",
+        "|",
+        "[",
+        "]",
+        "((",
+        "{{",
+        "@{",
+        ":::",
+        "subgraph ",
+        "end\n",
+        "\n",
+        " ",
+        "\"",
+        ":",
+        "%%",
+        "---",
+        "alt ",
+        "else ",
+        "}",
+        "{",
+        "&",
+        "->>",
+        "||--o{",
+        "é",
+        "🙂",
+        "\u{0}",
+        "\t",
+        "participant ",
+        "Note over ",
+        "[*]",
+        "shape:",
+        ",",
+        "..",
+        "-.-",
+        "<",
+        ">",
+    ];
+    let began = Instant::now();
+    let mut random = Random::new(7);
+    for round in 0..4_000_usize {
+        let base = seeds.get(round % seeds.len()).map_or("", String::as_str);
+        let mut chars: Vec<char> = base.chars().take(1_500).collect();
+        for _ in 0..random.below(30).saturating_add(1) {
+            let at = random.below(chars.len().saturating_add(1));
+            match random.below(4) {
+                0 if at < chars.len() => {
+                    chars.remove(at);
+                }
+                1 => {
+                    let cut = random.below(40).saturating_add(at).min(chars.len());
+                    chars.drain(at..cut);
+                }
+                2 => {
+                    let scrap = scraps.get(random.below(scraps.len())).map_or("", |s| *s);
+                    chars.splice(at..at, scrap.chars());
+                }
+                _ => {
+                    let scrap = char::from_u32(u32::try_from(random.below(0x2fff)).unwrap_or(65));
+                    chars.insert(at, scrap.unwrap_or('?'));
+                }
+            }
+        }
+        let text: String = chars.into_iter().collect();
+        let (doc, skipped) = read::read(&text);
+        let told = skipped.told();
+        assert!(told.len() <= 13, "{told:?}");
+        // Laying out what it made of it must not fail either.
+        if round % 8 == 0 {
+            let mut book = Book::default();
+            book.plan(&Scene::default(), &planning("d", &text)).ok();
+        }
+        drop(doc);
+    }
+    assert!(began.elapsed().as_secs() < 120, "it hangs on something");
+}
+
+#[test]
+fn the_reader_survives_what_is_made_to_break_it() {
+    for hostile in [
+        "flowchart LR\n".to_owned() + &"a-->".repeat(5_000),
+        "flowchart LR\n".to_owned() + &"subgraph x\n".repeat(400),
+        "sequenceDiagram\n".to_owned() + &"alt x\n".repeat(400),
+        "x".repeat(100_000),
+        "flowchart LR\n a[".to_owned() + &"b".repeat(50_000),
+    ] {
+        let (_, skipped) = read::read(&hostile);
+        assert!(!skipped.told().is_empty(), "nothing said of {hostile:.40}");
+    }
+}
+
+#[test]
+fn unknown_lines_are_told_and_the_rest_works() {
+    let (book, stock) = planned("flowchart LR\n  A --> B\n  click A href \"x\"\n  ???\n  B --> C");
+    assert_eq!(
+        stock.order,
+        ["A", "B", "A -> B", "C", "B -> C"],
+        "{:?}",
+        stock.problems
+    );
+    assert!(
+        stock
+            .problems
+            .iter()
+            .any(|p| p.starts_with("line 3 skipped")),
+        "{:?}",
+        stock.problems
+    );
+    assert!(
+        stock
+            .problems
+            .iter()
+            .any(|p| p.starts_with("line 4 skipped")),
+        "{:?}",
+        stock.problems
+    );
+    assert_eq!(pieces(&book).len(), 6, "five parts and the title");
+}
+
+#[test]
+fn shapes_colours_and_arrows_are_read() {
+    let (book, stock) = planned(
+        "flowchart TB\n U@{ shape: person, label: \"User\" } -->|posts a photo| A[API]:::red\n \
+         subgraph back [Back end]\n  A -.-> Q[[Jobs]]\n  Q --> D[(Posts)]\n end\n A <--> C{{Cache}}",
+    );
+    assert!(stock.problems.is_empty(), "{:?}", stock.problems);
+    let form = |name: &str| piece(&book, name).and_then(|p| p.mark.form);
+    assert_eq!(form("User"), Some(crate::domain::page::Form::Person));
+    assert_eq!(form("Posts"), Some(crate::domain::page::Form::Database));
+    assert_eq!(form("Jobs"), Some(crate::domain::page::Form::Queue));
+    assert_eq!(form("Cache"), Some(crate::domain::page::Form::Cache));
+    assert_eq!(
+        piece(&book, "API").map(|p| p.mark.colour),
+        Some(Colour::Red)
+    );
+    assert!(piece(&book, "API -> Jobs").is_some_and(|p| p.mark.dashed));
+    assert_eq!(
+        piece(&book, "API -> Cache").and_then(|p| p.mark.tail),
+        Some(crate::domain::page::Head::Arrow)
+    );
+    let area = piece(&book, "Back end").map(Piece::rect);
+    for name in ["API", "Jobs", "Posts"] {
+        let inside = piece(&book, name).map(Piece::rect);
+        assert!(
+            area.zip(inside).is_some_and(|(a, b)| a.contains(b)),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_diagram_reads_back_as_itself() {
+    let plans = [
+        "flowchart LR\n  A[Start here] -->|go| B[(Store)]\n  subgraph s [Services]\n    C((Hub))\n  end\n  B -.-> C",
+        "sequenceDiagram\n  actor P as Person\n  participant S\n  P->>+S: upload\n  alt fine\n    S-->>-P: ok\n  else too big\n    S-->>P: no\n  end\n  Note over P,S: done",
+        "erDiagram\n  USER ||--o{ POST : writes\n  USER {\n    uuid id PK\n    string name\n  }",
+        "stateDiagram-v2\n  [*] --> Placed\n  Placed --> Paid: pay\n  Paid --> [*]",
+        "timeline\n  title Apps\n  2010 : Photos\n  2016 : Stories : Ranked feed",
+        "grid\n  columns: Postgres | Cassandra\n  Writes: one primary | many nodes",
+        "screen phone\n  bar Instagram\n  stories Ada | Bo\n  image Photo\n  buttons Like | Comment\n  tabs Home | Me",
+        "quadrantChart\n  x-axis Easy --> Hard\n  y-axis Low --> High\n  quadrant-1 Plan\n  Cache: [0.2, 0.8]",
+    ];
+    for plan in plans {
+        let (book, stock) = planned(plan);
+        assert!(stock.problems.is_empty(), "{plan}: {:?}", stock.problems);
+        let text = book.diagrams.first().map(|d| d.text(&Scene::default()));
+        let text = text.unwrap_or_default();
+        let (mut again, skipped) = read::read(&text);
+        let (mut first, _) = read::read(plan);
+        // The order states are first named in may differ; what they are may not.
+        for doc in [&mut again, &mut first] {
+            if let Body::State(graph) = &mut doc.body {
+                graph.nodes.sort_by(|a, b| a.id.cmp(&b.id));
+            }
+        }
+        assert!(skipped.told().is_empty(), "{text}: {:?}", skipped.told());
+        assert_eq!(again.body, first.body, "{plan}\n---\n{text}");
+    }
+}
+
+/// Where an arrow's way starts and ends.
+pub(super) fn ends(piece: &Piece) -> Option<(Point, Point)> {
+    let way = path_of(&piece.mark);
+    way.first().copied().zip(way.last().copied())
+}
+
+pub(super) fn note(into: &mut String, what: &str) {
+    assert!(writeln!(into, "{what}").is_ok());
+}
+
+/// A change as large as they come is laid out without keeping the call waiting.
+#[test]
+fn a_large_change_does_not_hang() {
+    let (mut book, _) = planned(&Random::new(3).flowchart_of(50));
+    let mut more = Random::new(4).flowchart_of(100);
+    more.push_str("  subgraph full [Full]\n  n0\n  end\n");
+    let began = Instant::now();
+    assert!(book.plan(&Scene::default(), &planning("d", &more)).is_ok());
+    assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
+}
+
+/// What the person drew is never covered by a diagram, new or changed.
+#[test]
+fn a_diagram_keeps_off_the_persons_things() {
+    for seed in 0..30_u64 {
+        let mut scene = Scene::default();
+        let drawn = serde_json::from_value(serde_json::json!({
+            "id": "theirs", "type": "rectangle", "version": 1,
+            "x": 300, "y": 200, "width": 700, "height": 500,
+        }));
+        scene.person(drawn.into_iter().collect(), &[]);
+        let theirs = Rect::new(300.0, 200.0, 700.0, 500.0);
+        let text = Random::new(seed).flowchart();
+        let mut book = Book::default();
+        for plan in [text.clone(), format!("{text}\n  extra[New] --> n0\n")] {
+            assert!(book.plan(&scene, &planning("d", &plan)).is_ok());
+            for part in pieces(&book).iter().filter(|p| p.ends.is_none()) {
+                assert!(
+                    part.rect().shared(theirs) <= 0.0,
+                    "seed {seed}: {} at {:?}",
+                    part.name,
+                    part.rect()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_box_looks_like_what_its_name_says_and_keeps_its_detail_inside() {
+    use crate::domain::page::Form;
+    let (book, stock) = planned(
+        "flowchart LR\n  A[\"Photo storage<br/>S3\"] --> B[Feed cache]\n  C[Upload queue] --> D[Queue worker]\n  E[Postgres] --> F[CDN]",
+    );
+    assert!(stock.problems.is_empty(), "{:?}", stock.problems);
+    let form = |name: &str| piece(&book, name).map(|p| p.mark.form);
+    assert_eq!(form("Photo storage"), Some(Some(Form::Storage)));
+    assert_eq!(form("Feed cache"), Some(Some(Form::Cache)));
+    assert_eq!(form("Upload queue"), Some(Some(Form::Queue)));
+    assert_eq!(form("Queue worker"), Some(None));
+    assert_eq!(form("Postgres"), Some(Some(Form::Database)));
+    assert_eq!(form("CDN"), Some(Some(Form::Cloud)));
+    let label = piece(&book, "Photo storage").map(|p| p.mark.label.clone());
+    assert_eq!(label.as_deref(), Some("Photo storage\nS3"));
+    let text = book.diagrams.first().map(|d| d.text(&Scene::default()));
+    assert!(text.is_some_and(|t| t.contains("Photo storage<br/>S3")));
+}
