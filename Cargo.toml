@@ -3,7 +3,7 @@ members = ["app", "speech", "speech/protocol"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -12,6 +12,7 @@ publish = false
 # Every version is exact: an update is a change somebody reads.
 [workspace.dependencies]
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio", "ws"] }
+futures-core = { version = "=0.3.34", default-features = false }
 getrandom = "=0.3.4"
 include_dir = "=0.7.4"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-rustls", "api-17"] }

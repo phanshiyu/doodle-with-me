@@ -9,6 +9,7 @@ mod claude;
 mod files;
 mod install;
 mod json;
+mod local;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -19,10 +20,14 @@ use std::path::PathBuf;
 use crate::domain::home::support;
 
 use claude::Claude;
+use local::Login;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Command {
-    Setup,
+    /// With `http`, Claude Code is given an address and not a program to start.
+    Setup {
+        http: bool,
+    },
     Check,
     Remove,
     Calls,
@@ -63,6 +68,7 @@ struct Machine {
     /// Our own folder.
     support: PathBuf,
     claude: Claude,
+    login: Login,
     /// This program.
     program: PathBuf,
     /// The project the person is in.
@@ -80,6 +86,11 @@ impl Machine {
 
     fn record(&self) -> PathBuf {
         self.support.join("install.json")
+    }
+
+    /// The local server's secret.
+    fn token(&self) -> PathBuf {
+        self.support.join("token")
     }
 
     fn backups(&self) -> PathBuf {
@@ -114,6 +125,7 @@ fn machine() -> Result<Machine, String> {
     Ok(Machine {
         support: support(&home),
         claude: Claude::at(&home, config_dir()),
+        login: Login::at(&home),
         program,
         project,
     })
@@ -129,7 +141,7 @@ pub(crate) fn run(command: &Command) -> bool {
         out: &mut out,
     };
     let done = machine().and_then(|machine| match command {
-        Command::Setup => install::setup(&machine, &mut talk),
+        Command::Setup { http } => install::setup(&machine, &mut talk, *http),
         Command::Check => Ok(check::run(&machine, &mut talk)),
         Command::Remove => install::remove(&machine, &mut talk),
         Command::Calls => calls::run(&machine.project, &mut talk).map(|()| true),
