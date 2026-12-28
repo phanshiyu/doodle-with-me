@@ -31,6 +31,7 @@ mod score;
 pub(crate) use nodes::words_at;
 mod sequence;
 mod snap;
+mod tidy;
 mod tracks;
 mod write;
 
