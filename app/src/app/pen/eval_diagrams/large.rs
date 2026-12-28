@@ -274,6 +274,12 @@ fn eval_diagrams_large() {
             "{name}: arrows {} of the least",
             found.detour
         );
+        assert!(
+            found.zoom >= 0.59,
+            "{name}: fits a screen only at {}",
+            found.zoom
+        );
+        assert!(found.struck <= 1, "{name}: {} words struck", found.struck);
         lines.push(format!(
             "large {name:<22} {:>8}  {:>8.0}  {:>4.0}%  {:>12.2}  {:>6}  {:>3.0}%  {:>12}",
             found.crossings,
@@ -287,4 +293,37 @@ fn eval_diagrams_large() {
     }
     let mut out = std::io::stdout();
     assert!(writeln!(out, "\n{}", lines.join("\n")).is_ok());
+}
+
+#[test]
+fn an_area_is_as_large_as_what_is_shown_in_it() {
+    let mut call = Call::new();
+    call.plan("d", PHOTOS);
+    let show = |call: &mut Call, target: &str| {
+        call.say(
+            "Here it is.",
+            &[want(Wanted::Show {
+                target: target.to_owned(),
+                diagram: None,
+            })],
+        );
+        let things = call.scene.things();
+        let of = |name: &str| things.iter().find(|t| t.name == name).map(|t| t.rect);
+        (of("Posting"), of("Post service"), of("Posts DB"))
+    };
+    let (area, ..) = show(&mut call, "Posting");
+    assert_eq!(area, None, "nothing to draw it round yet");
+    let (area, first, _) = show(&mut call, "Post service");
+    assert!(area.is_some(), "the area comes with its first part");
+    let (area, first) = (area.unwrap_or_default(), first.unwrap_or_default());
+    assert!(area.contains(first));
+    assert!(area.width < first.width + 90.0, "{area:?} round {first:?}");
+    assert!(
+        area.height < first.height + 110.0,
+        "{area:?} round {first:?}"
+    );
+    let (grown, _, second) = show(&mut call, "Posts DB");
+    let (grown, second) = (grown.unwrap_or_default(), second.unwrap_or_default());
+    assert!(grown.contains(first) && grown.contains(second), "{grown:?}");
+    assert!(grown.width > area.width, "{grown:?}");
 }

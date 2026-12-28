@@ -461,3 +461,41 @@ pub(crate) fn tidying_without_words() -> Option<()> {
     mcp.finish();
     Some(())
 }
+
+/// A change that adds a lot lays the diagram out afresh, and what is on the board goes to its new
+/// place by itself, with no sound and no words.
+pub(crate) fn a_fresh_layout_moves_without_words() -> Option<()> {
+    let scratch = Scratch::new("afresh");
+    let mut mcp = Mcp::start(scratch.app(&app(), "a"))?;
+    mcp.hello();
+    let (mut page, _, _) = call(&mut mcp, &scratch, 0)?;
+
+    let small = "flowchart LR\n subgraph a [Front]\n  W[Web]\n end\n W --> S[Service]";
+    let grown = "flowchart LR\n D[(Orders)]\n D --> W\n subgraph a [Front]\n  W[Web]\n end\n \
+                 W --> S[Service]\n S --> Q[[Mail]]\n Q --> M[Mailer]";
+    let planned = mcp.tool("plan", &json!({ "name": "d", "text": small }));
+    assert_eq!(mcp.result(planned).get("laid_out_afresh"), None);
+    let shown = mcp.tool(
+        "say",
+        &json!({ "text": "Here is the shop as it is now.",
+                 "draw": [{ "kind": "show", "target": "Web" },
+                          { "kind": "show", "target": "Service" }] }),
+    );
+    assert_eq!(mcp.result(shown).get("queued"), Some(&json!(true)));
+    let first = page.message("say");
+    draw(&page, &first);
+
+    let planned = mcp.tool("plan", &json!({ "name": "d", "text": grown }));
+    let planned = mcp.result(planned);
+    assert!(planned.get("laid_out_afresh").is_some(), "{planned}");
+    let moved = page.message("say");
+    assert_eq!(moved.get("words"), Some(&json!([])), "{moved}");
+    assert_eq!(moved.get("length_ms"), Some(&json!(0)), "{moved}");
+    let strokes = moved
+        .get("strokes")
+        .map(Value::to_string)
+        .unwrap_or_default();
+    assert!(strokes.contains("\"act\":\"move\""), "{moved}");
+    mcp.finish();
+    Some(())
+}

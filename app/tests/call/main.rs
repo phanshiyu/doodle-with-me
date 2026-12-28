@@ -23,6 +23,10 @@ const TESTS: &[Test] = &[
     ("what_a_stop_takes_back", looking::what_a_stop_takes_back),
     ("tidying_without_words", looking::tidying_without_words),
     (
+        "a_fresh_layout_moves_without_words",
+        looking::a_fresh_layout_moves_without_words,
+    ),
+    (
         "speech_dies_and_a_new_call_follows",
         scenes::speech_dies_and_a_new_call_follows,
     ),
