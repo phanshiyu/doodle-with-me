@@ -19,6 +19,9 @@ pub(super) struct Record {
     /// The settings around our change, while nobody else has touched them since.
     #[serde(default)]
     pub(super) restore: Option<Restore>,
+    /// The port of the local server, when Claude Code was given an address.
+    #[serde(default)]
+    pub(super) http: Option<u16>,
     /// The skill as we wrote it.
     #[serde(default)]
     pub(super) skill: Option<String>,

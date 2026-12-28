@@ -10,6 +10,7 @@ mod edge {
     pub(crate) mod page;
 }
 mod alone {
+    pub(crate) mod bridge;
     pub(crate) mod hook;
     pub(crate) mod setup;
 }
@@ -36,7 +37,7 @@ use std::time::Duration;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 
-use crate::alone::{hook, setup};
+use crate::alone::{bridge, hook, setup};
 use crate::app::session::{self, Call, Handle, Outside};
 use crate::domain::hook::Greeting;
 use crate::domain::ports::{Later, Running};
@@ -50,7 +51,8 @@ const MOST_LINE: u64 = 1 << 20;
 #[error(
     "usage: doodle-with-me [--models PATH] [--speech PATH] [--ears NAME] [--words NAME] \
      [--voice NAME] [--browser PROGRAM | --no-browser] [--port NUMBER], \
-     or doodle-with-me setup | check | remove | calls | hook"
+     or doodle-with-me setup [--http] | check | remove | calls | hook, \
+     or doodle-with-me serve --port NUMBER --token FILE [what each app is started with]"
 )]
 struct Usage;
 
@@ -65,11 +67,14 @@ struct Options {
     no_browser: bool,
     /// A fixed port for the page. The computer picks one otherwise.
     port: u16,
+    /// The agent's process, when somebody else started us for it.
+    agent: Option<u32>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Mode {
     Hook,
+    Bridge(bridge::Options),
     Tend(setup::Command),
     Serve(Options),
 }
@@ -80,7 +85,12 @@ fn arguments(mut given: impl Iterator<Item = OsString>) -> Option<Mode> {
     while let Some(argument) = given.next() {
         match argument.to_str()? {
             "hook" if first => return given.next().is_none().then_some(Mode::Hook),
-            "setup" if first => return alone(given, setup::Command::Setup),
+            "serve" if first => return serving(given).map(Mode::Bridge),
+            "setup" if first => {
+                let mut given = given.peekable();
+                let http = given.next_if(|next| next == "--http").is_some();
+                return alone(given, setup::Command::Setup { http });
+            }
             "check" if first => return alone(given, setup::Command::Check),
             "remove" if first => return alone(given, setup::Command::Remove),
             "calls" if first => return alone(given, setup::Command::Calls),
@@ -89,6 +99,7 @@ fn arguments(mut given: impl Iterator<Item = OsString>) -> Option<Mode> {
             "--browser" => options.browser = Some(given.next()?),
             "--no-browser" => options.no_browser = true,
             "--port" => options.port = given.next()?.to_str()?.parse().ok()?,
+            "--agent" => options.agent = Some(given.next()?.to_str()?.parse().ok()?),
             "--ears" | "--words" | "--voice" => {
                 options.picks.push(argument);
                 options.picks.push(given.next()?);
@@ -98,6 +109,20 @@ fn arguments(mut given: impl Iterator<Item = OsString>) -> Option<Mode> {
         first = false;
     }
     Some(Mode::Serve(options))
+}
+
+/// The port, the file with the secret, and the rest for each app.
+fn serving(mut given: impl Iterator<Item = OsString>) -> Option<bridge::Options> {
+    let port = (given.next()? == "--port").then(|| given.next())??;
+    let token = (given.next()? == "--token").then(|| given.next())??;
+    let app: Vec<OsString> = given.collect();
+    // Refused here, not each time an agent comes.
+    matches!(arguments(app.iter().cloned()), Some(Mode::Serve(_))).then_some(())?;
+    Some(bridge::Options {
+        port: port.to_str()?.parse().ok()?,
+        token: token.into(),
+        app,
+    })
 }
 
 /// A command that takes nothing more.
@@ -180,7 +205,10 @@ impl Outside for World {
         let (page, link) = page::open(session.clone(), self.options.port, browser)?;
         let greeting = Greeting {
             session: self.session_id.clone(),
-            agent: std::os::unix::process::parent_id(),
+            agent: self
+                .options
+                .agent
+                .unwrap_or_else(std::os::unix::process::parent_id),
         };
         let hooks: Box<dyn Running> = match cut_in::listen(session, greeting) {
             Ok((door, socket)) => {
@@ -221,6 +249,17 @@ fn lines() -> mpsc::Receiver<String> {
         }
     });
     receiver
+}
+
+async fn serve_http(options: bridge::Options) -> std::io::Result<()> {
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    // The apps end by themselves once their input does.
+    tokio::select! {
+        served = bridge::run(options) => served,
+        _ = terminate.recv() => Ok(()),
+        _ = interrupt.recv() => Ok(()),
+    }
 }
 
 async fn serve(world: World) -> std::io::Result<()> {
@@ -267,9 +306,13 @@ fn main() -> ExitCode {
         .with_max_level(tracing::Level::INFO)
         .with_ansi(false)
         .init();
-    let Some(Mode::Serve(options)) = mode else {
-        tracing::error!(error = %Usage, "stopping");
-        return ExitCode::FAILURE;
+    let options = match mode {
+        Some(Mode::Bridge(options)) => return ended(run(serve_http(options))),
+        Some(Mode::Serve(options)) => options,
+        _ => {
+            tracing::error!(error = %Usage, "stopping");
+            return ExitCode::FAILURE;
+        }
     };
     let print = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {
@@ -280,15 +323,20 @@ fn main() -> ExitCode {
         options,
         session_id: session_id(),
     };
-    let served = tokio::runtime::Builder::new_current_thread()
+    ended(run(serve(world)))
+}
+
+fn run(work: impl Future<Output = std::io::Result<()>>) -> std::io::Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
-        .build()
-        .and_then(|runtime| {
-            let served = runtime.block_on(serve(world));
-            // The thread reading stdin may still be waiting.
-            runtime.shutdown_timeout(Duration::from_millis(200));
-            served
-        });
+        .build()?;
+    let done = runtime.block_on(work);
+    // The thread reading stdin may still be waiting.
+    runtime.shutdown_timeout(Duration::from_millis(200));
+    done
+}
+
+fn ended(served: std::io::Result<()>) -> ExitCode {
     match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -317,9 +365,37 @@ mod tests {
     fn the_commands_for_a_person_stand_alone_too() {
         assert_eq!(parse(&["check"]), Some(Mode::Tend(setup::Command::Check)));
         assert_eq!(parse(&["remove", "--all"]), None);
-        assert_eq!(parse(&["setup"]), Some(Mode::Tend(setup::Command::Setup)));
+        assert_eq!(
+            parse(&["setup"]),
+            Some(Mode::Tend(setup::Command::Setup { http: false }))
+        );
+        assert_eq!(
+            parse(&["setup", "--http"]),
+            Some(Mode::Tend(setup::Command::Setup { http: true }))
+        );
+        assert_eq!(parse(&["setup", "--http", "--http"]), None);
         assert_eq!(parse(&["setup", "--shout"]), None);
         assert_eq!(parse(&["--port", "1", "setup"]), None);
+    }
+
+    #[test]
+    fn the_door_needs_a_port_a_secret_and_good_options_for_its_apps() {
+        let good = parse(&["serve", "--port", "7", "--token", "t", "--models", "m"]);
+        let options = bridge::Options {
+            port: 7,
+            token: "t".into(),
+            app: vec!["--models".into(), "m".into()],
+        };
+        assert_eq!(good, Some(Mode::Bridge(options)));
+        assert_eq!(parse(&["serve", "--port", "7"]), None);
+        assert_eq!(
+            parse(&["serve", "--port", "7", "--token", "t", "hook"]),
+            None
+        );
+        assert_eq!(
+            parse(&["serve", "--port", "7", "--token", "t", "--odd"]),
+            None
+        );
     }
 
     #[test]

@@ -8,6 +8,7 @@ use crate::infra::speech;
 
 use super::claude::{Server, on_path};
 use super::files::{self, Record, Restore};
+use super::local;
 use super::settings::{self, Ours};
 use super::{Machine, Talk, calls, claude};
 
@@ -39,9 +40,24 @@ pub(super) fn ours(machine: &Machine, record: Option<&Record>) -> Ours {
     }
 }
 
-/// Whether this server is one we added.
-fn our_server(server: &Server, ours: &Ours) -> bool {
-    ours.is(&server.command)
+/// Whether this server is one we added: our program, or the address with our secret.
+pub(super) fn our_server(machine: &Machine, server: &Server, record: Option<&Record>) -> bool {
+    if server.url.is_empty() {
+        return ours(machine, record).is(&server.command);
+    }
+    let Some(port) = record.and_then(|record| record.http) else {
+        return false;
+    };
+    local::token(&machine.token()).is_ok_and(|token| *server == local::server(port, &token))
+}
+
+/// The local server, when Claude Code is to be given an address.
+struct Local {
+    port: u16,
+    token: String,
+    /// What macOS is told, and what it was told before.
+    description: String,
+    before: Option<String>,
 }
 
 /// The server Claude Code should start.
@@ -50,6 +66,7 @@ fn server(machine: &Machine) -> Result<Server, String> {
     Ok(Server {
         command: text(&machine.program)?.to_owned(),
         args,
+        ..Server::default()
     })
 }
 
@@ -59,6 +76,8 @@ struct Plan {
     before: Option<String>,
     added: settings::Added,
     server: Server,
+    local: Option<Local>,
+    program: String,
     /// The server Claude Code has under our name now.
     has: Option<Server>,
     skill: Option<String>,
@@ -77,18 +96,50 @@ impl Plan {
         self.skill.as_deref() != Some(SKILL)
     }
 
+    fn local_changes(&self) -> bool {
+        self.local
+            .as_ref()
+            .is_some_and(|local| local.before.as_ref() != Some(&local.description))
+    }
+
     fn changes(&self) -> bool {
-        self.settings_change() || self.server_changes() || self.skill_changes()
+        self.local_changes()
+            || self.settings_change()
+            || self.server_changes()
+            || self.skill_changes()
     }
 }
 
-fn plan(machine: &Machine, record: Option<&Record>) -> Result<Plan, String> {
+fn plan(machine: &Machine, record: Option<&Record>, http: bool) -> Result<Plan, String> {
     let settings = machine.claude.settings();
     let before = files::read(&settings).map_err(cannot(&settings))?;
     let ours = ours(machine, record);
-    let server = server(machine)?;
-    let added = settings::add(before.as_deref().unwrap_or("{}\n"), &server.command, &ours)
-        .map_err(|why| {
+    let program = text(&machine.program)?.to_owned();
+    let used = record.and_then(|record| record.http);
+    // Once chosen it stays: an update doesn't have to be told again.
+    let local = (http || used.is_some())
+        .then(|| {
+            let port = local::port(used)?;
+            let file = machine.login.file();
+            Ok::<_, String>(Local {
+                port,
+                token: local::token(&machine.token())?,
+                description: local::description(
+                    &program,
+                    port,
+                    &machine.token(),
+                    &machine.models(),
+                )?,
+                before: files::read(&file).map_err(cannot(&file))?,
+            })
+        })
+        .transpose()?;
+    let server = match &local {
+        Some(local) => local::server(local.port, &local.token),
+        None => server(machine)?,
+    };
+    let added =
+        settings::add(before.as_deref().unwrap_or("{}\n"), &program, &ours).map_err(|why| {
             format!(
                 "{}: {why}. Fix it, or move it aside, and run setup again.",
                 settings.display()
@@ -97,7 +148,7 @@ fn plan(machine: &Machine, record: Option<&Record>) -> Result<Plan, String> {
     let has = machine.claude.server()?;
     if has
         .as_ref()
-        .is_some_and(|has| !our_server(has, &ours) && *has != server)
+        .is_some_and(|has| !our_server(machine, has, record) && *has != server)
     {
         return Err(format!(
             "Claude Code already has a server called {} that isn't ours, so nothing was changed. \
@@ -113,19 +164,31 @@ fn plan(machine: &Machine, record: Option<&Record>) -> Result<Plan, String> {
         before,
         added,
         server,
+        local,
+        program,
         has,
         skill,
     })
 }
 
 fn show(machine: &Machine, plan: &Plan, talk: &mut Talk<'_>) {
-    let program = &plan.server.command;
+    let program = &plan.program;
     talk.say("Setup will:");
-    talk.say(&format!(
+    if let Some(local) = &plan.local {
+        talk.say(&format!(
+            "\n1. Start a small server when you log in. It listens on this computer only, on port {}\n   (this adds {}).\n   Give Claude Code its address and a secret, for all your projects\n   (claude mcp add --scope user, which writes {}):\n   {}",
+            local.port,
+            machine.login.file().display(),
+            machine.claude.state.display(),
+            plan.server.url
+        ));
+    } else {
+        talk.say(&format!(
         "\n1. Add the whiteboard's tools to Claude Code, for all your projects\n   (claude mcp add --scope user, which writes {}):\n   {program} {}",
         machine.claude.state.display(),
         plan.server.args.join(" ")
-    ));
+        ));
+    }
     talk.say(&format!(
         "\n2. Add to {}:\n   - a hook before each tool call, so you can cut in, and when a session is\n     compacted or resumed: {program} hook\n   - permission for the call's own tools (\"{}\"), so they don't stop to ask",
         plan.settings.display(),
@@ -154,7 +217,7 @@ fn apply(machine: &Machine, record: Option<&Record>, plan: &Plan) -> Result<(), 
         None if !plan
             .before
             .as_deref()
-            .is_some_and(|text| settings::installed(text, &plan.server.command)) =>
+            .is_some_and(|text| settings::installed(text, &plan.program)) =>
         {
             Some(Restore {
                 before: plan.before.clone(),
@@ -164,13 +227,20 @@ fn apply(machine: &Machine, record: Option<&Record>, plan: &Plan) -> Result<(), 
         _ => None,
     };
     let next = Record {
-        program: plan.server.command.clone(),
+        program: plan.program.clone(),
         permission: plan.added.permission || record.is_some_and(|r| r.permission),
         restore,
+        http: plan.local.as_ref().map(|local| local.port),
         skill: Some(SKILL.to_owned()),
     };
     // First, so that whatever happens next can be undone.
     files::save(&machine.record(), &next).map_err(cannot(&machine.record()))?;
+    if let Some(local) = &plan.local {
+        let (token, file) = (machine.token(), machine.login.file());
+        files::write(&token, &local.token).map_err(cannot(&token))?;
+        files::write(&file, &local.description).map_err(cannot(&file))?;
+        machine.login.start(local.port)?;
+    }
     if plan.server_changes() {
         files::backup(&machine.claude.state, &machine.backups())
             .map_err(cannot(&machine.claude.state))?;
@@ -241,7 +311,7 @@ fn voice(talk: &mut Talk<'_>) {
     });
 }
 
-pub(super) fn setup(machine: &Machine, talk: &mut Talk<'_>) -> Result<bool, String> {
+pub(super) fn setup(machine: &Machine, talk: &mut Talk<'_>, http: bool) -> Result<bool, String> {
     let version = machine.claude.version().map_err(|why| {
         format!("Claude Code is needed and wasn't found ({why}). Install it, then run setup again.")
     })?;
@@ -249,7 +319,7 @@ pub(super) fn setup(machine: &Machine, talk: &mut Talk<'_>) -> Result<bool, Stri
         return Err(format!("{} is missing", machine.speech().display()));
     }
     let record = files::load(&machine.record()).map_err(cannot(&machine.record()))?;
-    let plan = plan(machine, record.as_ref())?;
+    let plan = plan(machine, record.as_ref(), http)?;
     talk.say(&format!(
         "doodle-with-me {}, Claude Code {version}\n",
         env!("CARGO_PKG_VERSION")
@@ -355,11 +425,10 @@ pub(super) fn remove(machine: &Machine, talk: &mut Talk<'_>) -> Result<bool, Str
         talk.say("Nothing was changed.");
         return Ok(false);
     }
-    let ours = ours(machine, record.as_ref());
     let exact = leave_settings(machine, record.as_ref(), talk)?;
     let mut clean = true;
     match machine.claude.server()? {
-        Some(server) if our_server(&server, &ours) => {
+        Some(server) if our_server(machine, &server, record.as_ref()) => {
             files::backup(&machine.claude.state, &machine.backups())
                 .map_err(cannot(&machine.claude.state))?;
             if let Err(why) = machine.claude.remove_server() {
@@ -372,6 +441,12 @@ pub(super) fn remove(machine: &Machine, talk: &mut Talk<'_>) -> Result<bool, Str
         }
         _ => {}
     }
+    let login = machine.login.file();
+    if login.exists() {
+        machine.login.stop();
+        std::fs::remove_file(&login).map_err(cannot(&login))?;
+    }
+    std::fs::remove_file(machine.token()).ok();
     leave_skill(machine, record.as_ref(), talk)?;
 
     let kept = machine.models();

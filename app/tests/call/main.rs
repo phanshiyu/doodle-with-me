@@ -4,6 +4,7 @@
 //! agent (`agent`), so that two agents can be told apart by their processes.
 
 mod agent;
+mod door;
 mod looking;
 mod mcp;
 mod page;
@@ -29,6 +30,7 @@ const TESTS: &[Test] = &[
     ("a_stop_without_words", looking::a_stop_without_words),
     ("a_signal_leaves_nothing_behind", scenes::a_signal),
     ("what_is_not_built_or_given_is_said", scenes::refusals),
+    ("the_door_lets_only_an_agent_in", door::only_an_agent),
 ];
 
 fn main() -> ExitCode {

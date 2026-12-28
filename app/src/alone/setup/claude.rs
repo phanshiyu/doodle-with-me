@@ -1,6 +1,7 @@
 //! Claude Code, as far as setup needs it: where it keeps things, and its own command for adding a
 //! server. Its `settings.json` is edited by hand, as there is no command for hooks.
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -20,18 +21,23 @@ pub(super) struct Claude {
 }
 
 /// The server Claude Code has under our name.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub(super) struct Server {
     #[serde(default)]
     pub(super) command: String,
     #[serde(default)]
     pub(super) args: Vec<String>,
+    /// Set instead of a command for a server that has an address.
+    #[serde(default)]
+    pub(super) url: String,
+    #[serde(default)]
+    pub(super) headers: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
 struct State {
     #[serde(default, rename = "mcpServers")]
-    servers: std::collections::BTreeMap<String, serde_json::Value>,
+    servers: BTreeMap<String, serde_json::Value>,
 }
 
 impl Claude {
@@ -88,15 +94,29 @@ impl Claude {
         let Some(text) = text else { return Ok(None) };
         let mut state: State = serde_json::from_str(&text)
             .map_err(|_| format!("{} is not whole JSON", self.state.display()))?;
-        Ok(state.servers.remove(SERVER).map(|value| {
-            serde_json::from_value(value).unwrap_or(Server {
-                command: String::new(),
-                args: Vec::new(),
-            })
-        }))
+        Ok(state
+            .servers
+            .remove(SERVER)
+            .map(|value| serde_json::from_value(value).unwrap_or_default()))
     }
 
     pub(super) fn add_server(&self, server: &Server) -> Result<(), String> {
+        if !server.url.is_empty() {
+            let headers: Vec<String> = server
+                .headers
+                .iter()
+                .map(|(name, value)| format!("{name}: {value}"))
+                .collect();
+            let mut arguments = vec!["mcp", "add", "--scope", "user", "--transport", "http"];
+            arguments.extend([SERVER, server.url.as_str()]);
+            arguments.extend(
+                headers
+                    .iter()
+                    .flat_map(|header| ["--header", header.as_str()]),
+            );
+            let arguments: Vec<&OsStr> = arguments.into_iter().map(OsStr::new).collect();
+            return self.run(&arguments).map(drop);
+        }
         let mut arguments: Vec<&OsStr> = ["mcp", "add", "--scope", "user", SERVER, "--"]
             .iter()
             .map(OsStr::new)
