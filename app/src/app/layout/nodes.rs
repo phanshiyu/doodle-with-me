@@ -178,6 +178,7 @@ fn input(graph: &Graph, most: usize) -> Input {
                 width,
                 height,
                 area: node.area,
+                counted: node.count.is_some(),
             })
             .collect(),
         frames: graph
@@ -253,7 +254,8 @@ pub(super) fn labelled(
     let mut best: Option<(f64, usize, f64)> = None;
     for (i, &part) in parts.iter().enumerate() {
         for at in [
-            0.5_f64, 0.42, 0.58, 0.35, 0.65, 0.28, 0.72, 0.22, 0.78, 0.15, 0.85, 0.08, 0.92,
+            0.5_f64, 0.46, 0.54, 0.42, 0.58, 0.35, 0.65, 0.28, 0.72, 0.22, 0.78, 0.15, 0.85, 0.08,
+            0.92,
         ] {
             let spot = rect(middle(part, at));
             // Lying on anything at all is far worse than any way of being clear of it.
@@ -489,14 +491,19 @@ fn edge_pieces(
             *way = before;
         }
     }
-    // Words keep off the parts, and off the edges of the areas.
+    // Words keep off the parts and their numbers, and off the edges and names of the areas.
     let mut taken: Vec<Rect> = placed.parts.clone();
-    let mut edges_of: Vec<Rect> = placed.frames.iter().flat_map(|f| borders(*f)).collect();
-    edges_of.extend(
-        placed.frames.iter().zip(&input.frames).map(|(f, named)| {
-            Rect::new(f.x + (f.width - named.title) / 2.0, f.y, named.title, 40.0)
-        }),
+    taken.extend(
+        placed
+            .parts
+            .iter()
+            .zip(&input.parts)
+            .filter(|(_, part)| part.counted)
+            .map(|(at, _)| count_at(*at)),
     );
+    for (frame, named) in placed.frames.iter().zip(&input.frames) {
+        taken.extend(lines_of(*frame, named.title));
+    }
     // And off the other arrows.
     let drawn: Vec<Vec<Rect>> = routes.iter().map(|way| strips(way)).collect();
     let mut seen: BTreeMap<(End, End), u32> = BTreeMap::new();
@@ -511,14 +518,12 @@ fn edge_pieces(
         let way = if edge.label.is_empty() {
             way
         } else {
-            let mut off = edges_of.clone();
-            off.extend(
-                drawn
-                    .iter()
-                    .enumerate()
-                    .filter(|(other, _)| *other != i)
-                    .flat_map(|(_, strips)| strips.iter().copied()),
-            );
+            let off: Vec<Rect> = drawn
+                .iter()
+                .enumerate()
+                .filter(|(other, _)| *other != i)
+                .flat_map(|(_, strips)| strips.iter().copied())
+                .collect();
             let (way, words) = labelled(&way, edge_room(edge, input.most), &taken, &off);
             taken.push(words);
             way
@@ -555,6 +560,18 @@ fn strips(way: &[Point]) -> Vec<Rect> {
         .filter_map(Rect::around)
         .map(|r| r.grown(6.0))
         .collect()
+}
+
+/// Where the number of a stack is written.
+fn count_at(part: Rect) -> Rect {
+    Rect::new(part.right() - 8.0, part.y - 41.0, 56.0, 28.0)
+}
+
+/// What words must keep off round an area: its four edges and its name.
+pub(super) fn lines_of(area: Rect, title: f64) -> [Rect; 5] {
+    let [top, bottom, left, right] = borders(area);
+    let name = Rect::new(area.x + (area.width - title) / 2.0, area.y, title, 40.0);
+    [top, bottom, left, right, name]
 }
 
 /// The thin strips along the four edges of an area.
@@ -672,52 +689,70 @@ fn lane_ways(
             );
         }
     }
-    let mut used: Vec<(Point, Point)> = Vec::new();
-    edges
-        .iter()
-        .zip(sides)
-        .enumerate()
-        .map(|(i, (&(_, from, to), (leaving, entering)))| {
-            let (a, b) = (end_rect(placed, from), end_rect(placed, to));
-            let way = if from == to {
-                round(a)
-            } else {
-                let (mut solid, mut soft) = obstacles(input, placed, (from, to), &was.theirs);
-                let open = solid.clone();
-                solid.extend([a, b]);
-                soft.extend(placed.frames.iter().flat_map(|f| borders(*f)));
-                let minding = Minding {
-                    solid: &solid,
-                    soft: &soft,
-                    used: &used,
-                };
-                route::lanes(
-                    (a, b),
-                    (at.get(&(i, true)).copied().unwrap_or_default(), leaving),
-                    (at.get(&(i, false)).copied().unwrap_or_default(), entering),
-                    minding,
-                )
-                // Where no square way gets through, any clear way will do.
-                .unwrap_or_else(|| {
-                    let end = |rect| route::End {
-                        rect,
-                        kind: ThingKind::Box,
-                    };
-                    let minding = Minding {
-                        solid: &open,
-                        soft: &soft,
-                        used: &used,
-                    };
-                    route::route_minding(end(a), end(b), minding, false)
-                })
+    let way = |i: usize, used: &[(Point, Point)]| -> Option<Vec<Point>> {
+        let (&(_, from, to), &(leaving, entering)) = (edges.get(i)?, sides.get(i)?);
+        let (a, b) = (end_rect(placed, from), end_rect(placed, to));
+        if from == to {
+            return Some(round(a));
+        }
+        let (mut solid, mut soft) = obstacles(input, placed, (from, to), &was.theirs);
+        let open = solid.clone();
+        solid.extend([a, b]);
+        soft.extend(placed.frames.iter().flat_map(|f| borders(*f)));
+        let minding = Minding {
+            solid: &solid,
+            soft: &soft,
+            used,
+        };
+        let square = route::lanes(
+            (a, b),
+            (at.get(&(i, true)).copied().unwrap_or_default(), leaving),
+            (at.get(&(i, false)).copied().unwrap_or_default(), entering),
+            minding,
+        );
+        // Where no square way gets through, any clear way will do.
+        Some(square.unwrap_or_else(|| {
+            let end = |rect| route::End {
+                rect,
+                kind: ThingKind::Box,
             };
-            used.extend(way.windows(2).filter_map(|w| match w {
+            let minding = Minding {
+                solid: &open,
+                soft: &soft,
+                used,
+            };
+            route::route_minding(end(a), end(b), minding, false)
+        }))
+    };
+    let parts_of = |path: &[Point]| -> Vec<(Point, Point)> {
+        path.windows(2)
+            .filter_map(|w| match w {
                 [a, b] => Some((*a, *b)),
                 _ => None,
-            }));
-            way
-        })
-        .collect()
+            })
+            .collect()
+    };
+    let mut used: Vec<(Point, Point)> = Vec::new();
+    let mut routes: Vec<Vec<Point>> = Vec::new();
+    for i in 0..edges.len() {
+        let found = way(i, &used).unwrap_or_default();
+        used.extend(parts_of(&found));
+        routes.push(found);
+    }
+    // Once more, each knowing all the others: an arrow laid early could not keep out of the way
+    // of one laid after it.
+    for i in 0..edges.len() {
+        let others: Vec<(Point, Point)> = routes
+            .iter()
+            .enumerate()
+            .filter(|(other, _)| *other != i)
+            .flat_map(|(_, path)| parts_of(path))
+            .collect();
+        if let (Some(found), Some(slot)) = (way(i, &others), routes.get_mut(i)) {
+            *slot = found;
+        }
+    }
+    routes
 }
 
 /// The order things would be told in: the order of the arrows as written, each end before its

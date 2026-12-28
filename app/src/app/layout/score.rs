@@ -3,7 +3,9 @@
 
 use crate::scene::{Rect, crossings, length, path_of};
 
-use super::{Piece, sketch};
+use super::geometry::{FONT, room};
+use super::nodes::lines_of;
+use super::{Piece, is_area, sketch};
 
 /// The screen a whole diagram should fit, about 16 to 10.
 const SCREEN: (f64, f64) = (1440.0, 900.0);
@@ -47,11 +49,18 @@ pub(super) fn of<'a>(pieces: impl Iterator<Item = &'a Piece>) -> Score {
         .clone()
         .filter(|(_, words)| parts.iter().any(|part| part.shared(*words) > 60.0))
         .count();
+    let edges: Vec<Rect> = pieces
+        .iter()
+        .filter(|p| is_area(&p.key))
+        .flat_map(|p| lines_of(p.rect(), room(&p.mark.label, FONT).0))
+        .collect();
     let struck = words
         .filter(|(i, words)| {
-            ways.iter()
-                .enumerate()
-                .any(|(j, (_, other))| *i != j && words.crossed(other))
+            edges.iter().any(|edge| edge.shared(*words) > 0.0)
+                || ways
+                    .iter()
+                    .enumerate()
+                    .any(|(j, (_, other))| *i != j && words.crossed(other))
         })
         .count();
     let crossed = crossings(&sketch(&pieces).things(), &[]).len();
@@ -84,14 +93,29 @@ pub(super) fn best(of: &[(bool, Score)]) -> usize {
         .map(|(i, (_, s))| (i, *s))
         .collect();
     let top = worth.iter().map(|(_, s)| s.zoom).fold(0.0, f64::max);
-    let enough = (top * 0.9).min(0.65);
-    worth
-        .iter()
-        .filter(|(_, s)| s.zoom >= enough)
-        .min_by(|(_, a), (_, b)| {
-            a.tangles
-                .cmp(&b.tangles)
-                .then(a.arrows.total_cmp(&b.arrows))
-        })
-        .map_or(0, |(i, _)| *i)
+    let cleanest = |enough: f64| {
+        worth
+            .iter()
+            .filter(|(_, s)| s.zoom >= enough)
+            .min_by(|(_, a), (_, b)| {
+                a.tangles
+                    .cmp(&b.tangles)
+                    .then(a.arrows.total_cmp(&b.arrows))
+            })
+    };
+    // From here up the words are read without zooming in: the page shows 60%, as it keeps a
+    // margin and rounds down.
+    let large = cleanest(top.min(0.635));
+    // A little smaller is worth it for two arrows or more that no longer cross.
+    let smaller = cleanest(top.min(0.6));
+    match (large, smaller) {
+        (Some((i, a)), Some((j, b))) => {
+            if b.tangles.saturating_add(2) <= a.tangles {
+                *j
+            } else {
+                *i
+            }
+        }
+        _ => 0,
+    }
 }

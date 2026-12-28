@@ -29,6 +29,20 @@ fn within(input: &Input, inner: Option<usize>, outer: usize) -> bool {
     inner.is_some_and(|a| input.chain(End::Area(a)).contains(&End::Area(outer)))
 }
 
+/// How far the number of a stack reaches above it, and past its right side.
+pub(super) const COUNT: (f64, f64) = (20.0, 36.0);
+
+/// A stack with the room its number takes.
+pub(super) fn with_count(part: Rect) -> Rect {
+    let (beside, above) = COUNT;
+    Rect::new(
+        part.x,
+        part.y - above,
+        part.width + beside,
+        part.height + above,
+    )
+}
+
 /// An area round what it holds, no narrower than its name.
 pub(super) fn around(held: Rect, title: f64) -> Rect {
     let width = 2.0_f64
@@ -59,7 +73,7 @@ pub(super) fn frames(
             .iter()
             .zip(parts)
             .filter(|(p, _)| p.area == Some(a))
-            .filter_map(|(_, r)| *r);
+            .filter_map(|(p, r)| r.map(|r| if p.counted { with_count(r) } else { r }));
         let nested = input
             .frames
             .iter()
@@ -122,6 +136,7 @@ impl Board<'_> {
             width: spot.width,
             height: spot.height,
             area: Some(area),
+            counted: false,
         });
         let with = Input {
             most: self.input.most,

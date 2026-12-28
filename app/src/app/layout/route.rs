@@ -585,7 +585,7 @@ pub(crate) fn port(rect: Rect, face: Face, slot: usize, of: usize) -> Point {
         rect.width
     };
     let number = |n: usize| f64::from(u32::try_from(n).unwrap_or(0));
-    let apart = ((length - 12.0) / (number(of) - 1.0).max(1.0)).clamp(0.0, 32.0);
+    let apart = ((length - 12.0) / (number(of) - 1.0).max(1.0)).clamp(0.0, 60.0);
     let off = (number(slot) - (number(of) - 1.0) / 2.0) * apart;
     match face {
         Face::Left => (rect.x - GAP, cy + off),
@@ -633,7 +633,13 @@ pub(crate) fn lanes(
     } else {
         ways.push(vec![from, (from.0, to.1), to]);
     }
-    let clear = |path: &[Point]| !minding.solid.iter().any(|r| r.grown(-1.0).crossed(path));
+    // Not even along the edge of anything else: an arrow there looks like part of its outline.
+    let clear = |path: &[Point]| {
+        !minding.solid.iter().any(|&r| {
+            let own = r == a || r == b;
+            r.grown(if own { -1.0 } else { 8.0 }).crossed(path)
+        })
+    };
     // The first and last parts must go the way their side faces.
     let faces_right = |path: &[Point]| {
         let heads = |a: Option<&Point>, b: Option<&Point>, face: Face| {
