@@ -157,6 +157,13 @@ fn listen(call: u64) -> Input {
     }
 }
 
+fn never_heard(told: Told, sentence: &str) -> Told {
+    Told {
+        not_said: vec![sentence.to_owned()],
+        ..told
+    }
+}
+
 fn said(text: &str, heard: &str) -> Told {
     Told {
         said: Some(text.to_owned()),
@@ -440,12 +447,10 @@ fn after_a_stop_the_queue_is_dropped_and_listen_waits_for_the_end() {
     sim.give(listen(3));
     assert_eq!(listened(&sim.pass(2_000)), None, "they are still talking");
     sim.quiet("Wait, stop.");
+    let told = said("Wait, stop.", "one");
     assert_eq!(
         listened(&sim.pass(600)),
-        Some(Told {
-            not_said: vec!["four five".to_owned()],
-            ..said("Wait, stop.", "one")
-        })
+        Some(never_heard(told, "four five"))
     );
 }
 
@@ -458,13 +463,8 @@ fn a_say_after_a_cut_in_says_nothing_and_tells_what_was_said() {
         call: 2,
         text: "and".to_owned(),
     });
-    assert_eq!(
-        cut_in(&out),
-        Some(Told {
-            not_said: vec!["one two three".to_owned()],
-            ..said("No, the other one.", "")
-        })
-    );
+    let told = said("No, the other one.", "");
+    assert_eq!(cut_in(&out), Some(never_heard(told, "one two three")));
     assert!(!out.iter().any(|o| matches!(o, Output::Queued { .. })));
     // Listening now finds nothing left.
     sim.give(listen(3));
