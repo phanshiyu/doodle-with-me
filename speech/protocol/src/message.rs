@@ -43,6 +43,9 @@ pub enum ToApp {
         /// The words were heard after the speaker went quiet and will not change.
         settled: bool,
     },
+    /// There was real speech up to here, and no model could make out a word of it. Comes after
+    /// the settled `heard` that was empty.
+    Unclear { until_ms: u64 },
     /// The words of a sentence and their estimated times. Comes before its first sound.
     Voice {
         sentence: u64,
@@ -149,7 +152,7 @@ mod tests {
         assert!(examples.is_ok());
         if let Ok(examples) = examples {
             assert_eq!(examples.to_speech.len(), 3);
-            assert_eq!(examples.to_app.len(), 9);
+            assert_eq!(examples.to_app.len(), 10);
             round_trips::<ToSpeech>(&examples.to_speech);
             round_trips::<ToApp>(&examples.to_app);
         }

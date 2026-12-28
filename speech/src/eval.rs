@@ -26,15 +26,28 @@ struct Heard {
     first_partial_ms: Option<u128>,
 }
 
-fn read(words: &mut dyn Recogniser, listening: &Listening, job: &Job) -> Option<(String, u128)> {
+/// The models that read: the one scored, and the one it falls back on.
+struct Readers {
+    first: Box<dyn Recogniser>,
+    backup: Option<Box<dyn Recogniser>>,
+}
+
+fn read(words: &mut Readers, listening: &Listening, job: &Job) -> Option<(String, u128)> {
     let started = Instant::now();
-    let heard = words.transcribe(listening.samples(job)).ok()?;
+    let spoken_ms = if job.settled {
+        job.until_ms.saturating_sub(job.from_ms)
+    } else {
+        0
+    };
+    let other = words.backup.as_deref_mut();
+    let samples = listening.samples(job);
+    let heard = words::read(words.first.as_mut(), other, samples, spoken_ms).ok()?;
     Some((heard.text, started.elapsed().as_millis()))
 }
 
 /// Plays a clip to the ears. With `whole`, the sound is kept to the end of the clip, as the app
 /// does for one remark; without it, each pause's words are taken at once.
-fn play(words: &mut dyn Recogniser, samples: &[i16], whole: bool) -> Option<Heard> {
+fn play(words: &mut Readers, samples: &[i16], whole: bool) -> Option<Heard> {
     let mut ear = ears::load("silero").ok()?;
     let mut listening = Listening::default();
     let mut result = Heard::default();
@@ -119,10 +132,15 @@ fn every_model_hears_every_clip() {
         let Ok(chosen) = chosen else { return };
         let loaded = words::load(&runtime, &chosen.words.adapter, &chosen.words.files);
         assert!(loaded.is_ok(), "{:?}", loaded.err());
-        let Ok(mut words) = loaded else { return };
+        let Ok(first) = loaded else { return };
+        // As the speech process does it: SenseVoice has nothing to fall back on.
+        let backup = chosen
+            .backup
+            .and_then(|model| words::load(&runtime, &model.adapter, &model.files).ok());
+        let mut words = Readers { first, backup };
         for whole in [false, true] {
             for (clip, samples) in &clips {
-                let Some(result) = play(words.as_mut(), samples, whole) else {
+                let Some(result) = play(&mut words, samples, whole) else {
                     continue;
                 };
                 let text: Vec<&str> = result.segments.iter().map(|(_, t)| t.as_str()).collect();

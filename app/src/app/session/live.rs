@@ -521,6 +521,7 @@ impl<O: Outside> Session<O> {
                 sure,
                 settled,
             }),
+            SpeechEvent::Unclear { .. } => self.turn(Input::Unclear),
             SpeechEvent::Voice {
                 sentence,
                 rate,

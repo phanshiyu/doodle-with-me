@@ -49,6 +49,10 @@ pub(crate) enum SpeechEvent {
         sure: bool,
         settled: bool,
     },
+    /// Real speech that no words could be made out of.
+    Unclear {
+        until_ms: u64,
+    },
     Voice {
         sentence: u64,
         rate: u32,
