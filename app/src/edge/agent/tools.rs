@@ -76,7 +76,7 @@ A@{ shape: procs, label: \"API server\", count: 3 }; draw them apart, inside an 
 show how work or data is split between them, such as shards or a primary and its replicas.
 
 The board has a grid: columns are letters, rows are numbers, and look gives each thing's cell. \
-Use cells (at, move with at) for a few things and for lining them up, and plan for a whole \
+Neighbouring cells already leave room between things, so put them side by side. Use cells (at, move with at) for a few things and for lining them up, and plan for a whole \
 diagram. A part of a plan can be moved or resized by cell afterwards.
 
 Draw while you talk, and only what you are saying: one or two things in a sentence, three at \
