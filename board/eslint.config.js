@@ -22,6 +22,13 @@ export default defineConfig(
       "@typescript-eslint/switch-exhaustiveness-check": "error",
       "@typescript-eslint/strict-boolean-expressions": "error",
       eqeqeq: "error",
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "MemberExpression[property.name='createMediaStreamDestination']",
+          message: "Chrome changes the pitch and pace of sound played through a MediaStream. Connect to context.destination.",
+        },
+      ],
     },
   },
 );

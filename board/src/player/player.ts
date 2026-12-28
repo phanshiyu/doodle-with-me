@@ -14,7 +14,6 @@ const TICK_MS = 33;
 interface Sound {
   context: AudioContext;
   gain: GainNode;
-  element: HTMLAudioElement;
 }
 
 export class Player {
@@ -62,8 +61,6 @@ export class Player {
     this.hush();
     this.#closed = true;
     if (this.#sound === undefined) return;
-    this.#sound.element.pause();
-    this.#sound.element.srcObject = null;
     void this.#sound.context.close();
     this.#sound = undefined;
   }
@@ -71,15 +68,10 @@ export class Player {
   // A suspended sound card stops the clock, and `played` would never go out.
   #wake(): void {
     if (!this.#unlocked || this.#sound === undefined) return;
-    const { context, element } = this.#sound;
+    const { context } = this.#sound;
     if (context.state !== "running" && context.state !== "closed") {
       void context.resume().catch(() => {
         console.warn("The browser would not resume the sound.");
-      });
-    }
-    if (element.paused) {
-      void element.play().catch(() => {
-        console.warn("The browser would not play sound.");
       });
     }
   }
@@ -119,19 +111,18 @@ export class Player {
     }
   }
 
-  // Sound goes through an <audio> element so that the browser's echo cancelling hears it.
+  // Straight to the speakers. Never through a MediaStream: Chrome stretches and shrinks a stream's
+  // sound to keep it in time, which changes the pitch and pace of the voice. Chrome cancels the
+  // echo of everything it plays.
   #open(): Sound {
     if (this.#sound !== undefined) return this.#sound;
     const context = new AudioContext();
     const gain = context.createGain();
-    const out = context.createMediaStreamDestination();
-    gain.connect(out);
-    const element = new Audio();
-    element.srcObject = out.stream;
+    gain.connect(context.destination);
     context.addEventListener("statechange", () => {
       this.#wake();
     });
-    this.#sound = { context, gain, element };
+    this.#sound = { context, gain };
     return this.#sound;
   }
 

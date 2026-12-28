@@ -13,7 +13,6 @@ mkdirSync(SHOTS, { recursive: true });
 declare global {
   interface Window {
     loudest: () => number;
-    listening: () => void;
     violations: string[];
     /** Every AudioContext the page made, and every microphone stream it got. */
     contexts: AudioContext[];
@@ -51,24 +50,22 @@ const tap = (): void => {
     peak = 0;
     return heard;
   };
-  window.listening = () => undefined;
-  const original = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "srcObject");
-  Object.defineProperty(HTMLMediaElement.prototype, "srcObject", {
-    set(this: HTMLMediaElement, stream: MediaStream | null) {
-      original?.set?.call(this, stream);
-      // Hanging up lets go of the stream.
-      if (stream === null) return;
-      const context = new Real();
-      const analyser = context.createAnalyser();
-      context.createMediaStreamSource(stream).connect(analyser);
-      const samples = new Float32Array(analyser.fftSize);
-      setInterval(() => {
-        analyser.getFloatTimeDomainData(samples);
-        peak = samples.reduce((max, sample) => Math.max(max, Math.abs(sample)), peak);
-      }, 10);
-      window.listening = () => {
-        void context.resume();
-      };
+  // Everything on its way to the speakers is listened to as well.
+  const join: unknown = Reflect.get(AudioNode.prototype, "connect");
+  if (typeof join !== "function") throw new Error("This browser can't join sounds.");
+  Object.defineProperty(AudioNode.prototype, "connect", {
+    value: function (this: AudioNode, ...to: unknown[]): unknown {
+      if (to[0] instanceof AudioDestinationNode) {
+        const analyser = this.context.createAnalyser();
+        Reflect.apply(join, this, [analyser]);
+        const samples = new Float32Array(analyser.fftSize);
+        setInterval(() => {
+          analyser.getFloatTimeDomainData(samples);
+          peak = samples.reduce((max, sample) => Math.max(max, Math.abs(sample)), peak);
+        }, 10);
+      }
+      const joined: unknown = Reflect.apply(join, this, to);
+      return joined;
     },
   });
 };
@@ -176,9 +173,6 @@ export const say = (
 export const joinCall = async (page: Page, app: FakeApp): Promise<void> => {
   await page.getByRole("button", { name: "Join" }).click();
   await waitFor(app, "join");
-  await page.evaluate(() => {
-    window.listening();
-  });
   app.send({ type: "call", state: "open" });
 };
 

@@ -149,5 +149,5 @@ Each call gets a folder in `.doodle-with-me/` in the project: `board.json` and `
 - Before joining, one panel says who is calling and has a **Join** button. If the microphone is refused, it says so and how to fix it.
 - The agent's box is dragged out from its corner, then its label is typed, as in the film.
 - A half-drawn box disappears on `stop`.
-- Voice goes through an `<audio>` element fed by a `MediaStream`, so the browser's echo cancelling sees it.
+- The voice goes straight to the speakers (`AudioContext.destination`), never through a `MediaStream`. Chrome stretches and shrinks a stream's sound to keep it in time (`media/base/audio_shifter.h`), and people heard that as a second, deeper voice. Chrome cancels the echo of everything it plays to a speaker, so the way round isn't needed.
 - The agent's strokes use `CaptureUpdateAction.NEVER`.
