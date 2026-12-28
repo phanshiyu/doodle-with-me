@@ -13,6 +13,7 @@ use crate::domain::page::{Stroke, ToPage, Word};
 use crate::domain::talk::{Planning, Want, Wanted};
 use crate::scene::fake_page;
 
+mod counts;
 mod large;
 mod plans;
 

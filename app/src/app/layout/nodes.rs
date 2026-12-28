@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::page::{Colour, Head, Kind};
-use crate::scene::{Cell, Cells, Point, Rect, ThingKind, pixel};
+use crate::scene::{CELL, Cell, Cells, Point, Rect, ThingKind, pixel};
 
 use super::areas::{self, Variant};
 use super::doc::{Body, Doc, Edge, Graph, Node, NodeShape};
@@ -145,6 +145,21 @@ const fn kind_of(shape: NodeShape) -> Kind {
     }
 }
 
+/// What an arrow with words has to show of itself on top of them, so that its line and head are
+/// seen, with a stack at either end.
+pub(super) const LINE_SHOWS: f64 = 48.0;
+
+/// The most letters on a line of one arrow's words: fewer where the two things it joins would
+/// stand as neighbours with too little room between them.
+fn letters_for(edge: &Edge, wide: (f64, f64), most: usize) -> usize {
+    let room_between = CELL.0 - f64::midpoint(wide.0, wide.1);
+    if room(&wrap(&edge.label, most), FONT).0 + LINE_SHOWS > room_between {
+        most.min(NARROW_WORDS)
+    } else {
+        most
+    }
+}
+
 /// The room an edge's words need.
 fn edge_room(edge: &Edge, most: usize) -> (f64, f64) {
     if edge.label.is_empty() {
@@ -163,6 +178,11 @@ fn input(graph: &Graph, most: usize) -> Input {
             .map(End::Node)
             .or_else(|| graph.areas.iter().position(|a| a.id == id).map(End::Area))
     };
+    let sizes = sizes(graph);
+    let width = |end: Option<End>| match end {
+        Some(End::Node(n)) => sizes.get(n).map_or(0.0, |s| s.0),
+        _ => 0.0,
+    };
     Input {
         most,
         across: graph.direction.across(),
@@ -173,8 +193,8 @@ fn input(graph: &Graph, most: usize) -> Input {
         parts: graph
             .nodes
             .iter()
-            .zip(sizes(graph))
-            .map(|(node, (width, height))| Part {
+            .zip(&sizes)
+            .map(|(node, &(width, height))| Part {
                 width,
                 height,
                 area: node.area,
@@ -197,7 +217,14 @@ fn input(graph: &Graph, most: usize) -> Input {
                 Some(Link {
                     from: index(&edge.from)?,
                     to: index(&edge.to)?,
-                    words: edge_room(edge, most),
+                    words: edge_room(
+                        edge,
+                        letters_for(
+                            edge,
+                            (width(index(&edge.from)), width(index(&edge.to))),
+                            most,
+                        ),
+                    ),
                     back: takes_from_queue(graph, edge),
                 })
             })
@@ -238,6 +265,7 @@ pub(super) fn labelled(
     words: (f64, f64),
     taken: &[Rect],
     lines: &[Rect],
+    later: &[Rect],
 ) -> (Vec<Point>, Rect) {
     let parts: Vec<(Point, Point)> = path
         .windows(2)
@@ -262,7 +290,12 @@ pub(super) fn labelled(
             // A part under the words is far worse than a line or an area's edge.
             let covered = |those: &[Rect]| those.iter().map(|t| t.shared(spot)).sum::<f64>();
             let under = covered(taken).mul_add(100.0, covered(lines));
-            let on = if under > 0.0 { 10_000.0 + under } else { 0.0 };
+            // Where something may come later is only kept clear of when that costs nothing.
+            let on = if under > 0.0 {
+                10_000.0 + under
+            } else {
+                covered(later) / 100.0
+            };
             let short = (words.0.min(words.1) + 10.0 - long(part)).max(0.0);
             let off_centre = (count(i) - (count(parts.len()) - 1.0) / 2.0).abs();
             let score = (at - 0.5)
@@ -491,19 +524,7 @@ fn edge_pieces(
             *way = before;
         }
     }
-    // Words keep off the parts and their numbers, and off the edges and names of the areas.
-    let mut taken: Vec<Rect> = placed.parts.clone();
-    taken.extend(
-        placed
-            .parts
-            .iter()
-            .zip(&input.parts)
-            .filter(|(_, part)| part.counted)
-            .map(|(at, _)| count_at(*at)),
-    );
-    for (frame, named) in placed.frames.iter().zip(&input.frames) {
-        taken.extend(lines_of(*frame, named.title));
-    }
+    let (mut taken, later) = in_the_way(input, placed);
     // And off the other arrows.
     let drawn: Vec<Vec<Rect>> = routes.iter().map(|way| strips(way)).collect();
     let mut seen: BTreeMap<(End, End), u32> = BTreeMap::new();
@@ -515,6 +536,14 @@ fn edge_pieces(
         let pair = if from <= to { (from, to) } else { (to, from) };
         let nth = seen.entry(pair).or_insert(0);
         *nth = nth.saturating_add(1);
+        // Only an arrow along a row has its words and its line in the same short stretch.
+        let (a, b) = (end_rect(placed, from), end_rect(placed, to));
+        let level = (a.centre().1 - b.centre().1).abs() < 1.0;
+        let most = if level {
+            letters_for(edge, (a.width, b.width), input.most)
+        } else {
+            input.most
+        };
         let way = if edge.label.is_empty() {
             way
         } else {
@@ -524,12 +553,12 @@ fn edge_pieces(
                 .filter(|(other, _)| *other != i)
                 .flat_map(|(_, strips)| strips.iter().copied())
                 .collect();
-            let (way, words) = labelled(&way, edge_room(edge, input.most), &taken, &off);
+            let (way, words) = labelled(&way, edge_room(edge, most), &taken, &off, &later);
             taken.push(words);
             way
         };
         let mut mark = piece::path(Kind::Arrow, &way, Colour::Plain);
-        mark.label = wrap(&edge.label, input.most);
+        mark.label = wrap(&edge.label, most);
         mark.dashed = edge.dashed;
         mark.tail = Some(edge.tail);
         mark.head = Some(edge.head);
@@ -554,6 +583,30 @@ fn edge_pieces(
     made
 }
 
+/// What the words of arrows must keep off: the parts, the numbers of stacks, and the edges and
+/// names of areas. And what they had better keep off: where the stack of a part and its number
+/// would be, as a count may be given later.
+fn in_the_way(input: &Input, placed: &Placed) -> (Vec<Rect>, Vec<Rect>) {
+    let mut taken: Vec<Rect> = placed.parts.clone();
+    for (at, part) in placed.parts.iter().zip(&input.parts) {
+        if part.counted {
+            taken.push(count_at(*at));
+        }
+    }
+    for (frame, named) in placed.frames.iter().zip(&input.frames) {
+        taken.extend(lines_of(*frame, named.title));
+    }
+    let later = placed
+        .parts
+        .iter()
+        .flat_map(|p| {
+            let stack = Rect::new(p.x, p.y - STACK, p.width + STACK, p.height + STACK);
+            [stack, count_at(*p)]
+        })
+        .collect();
+    (taken, later)
+}
+
 /// A way as thin strips, one for each of its parts.
 fn strips(way: &[Point]) -> Vec<Rect> {
     way.windows(2)
@@ -561,6 +614,9 @@ fn strips(way: &[Point]) -> Vec<Rect> {
         .map(|r| r.grown(6.0))
         .collect()
 }
+
+/// How far the copies of a stack reach past it.
+const STACK: f64 = 16.0;
 
 /// Where the number of a stack is written.
 fn count_at(part: Rect) -> Rect {
@@ -617,7 +673,9 @@ fn straight_ways(
             let way = if from == to {
                 round(a)
             } else {
-                let (solid, soft) = obstacles(input, placed, (from, to), &was.theirs);
+                let (solid, mut soft) = obstacles(input, placed, (from, to), &was.theirs);
+                // Where the number of a stack would be, as a count may be given later.
+                soft.extend(placed.parts.iter().map(|at| count_at(*at)));
                 route::route_minding(
                     route::End {
                         rect: a,
