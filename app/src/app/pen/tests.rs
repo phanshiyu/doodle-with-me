@@ -1590,3 +1590,34 @@ fn an_undone_change_puts_the_agents_part_back_and_the_plan_goes_on() {
     let changed = book.plan(&scene, &plan);
     assert!(changed.is_ok_and(|s| s.problems.iter().all(|p| p.starts_with("mild:"))));
 }
+
+#[test]
+fn tidied_things_with_a_loose_arrow_between_them_leave_it_room_for_its_words() {
+    for (words, least) in [
+        ("", spots::GAP_X),
+        ("asks for every post", 19.0_f64.mul_add(11.0, 36.0)),
+    ] {
+        let mut scene = Scene::default();
+        their_box(&mut scene, "a", Rect::new(100.0, 100.0, 160.0, 90.0));
+        their_box(&mut scene, "b", Rect::new(300.0, 110.0, 160.0, 90.0));
+        let mut made = vec![serde_json::json!({
+            "id": "r", "type": "arrow", "version": 1, "x": 265, "y": 145,
+            "width": 30, "height": 5, "points": [[0, 0], [30, 5]],
+        })];
+        if !words.is_empty() {
+            made.push(serde_json::json!({
+                "id": "rt", "type": "text", "version": 1, "containerId": "r", "text": words,
+                "x": 270, "y": 135, "width": 200, "height": 25,
+            }));
+        }
+        scene.person(made.into_iter().filter_map(element).collect(), &[]);
+        let tidy = asked(Wanted::Tidy {
+            targets: vec!["box 1".to_owned(), "box 2".to_owned()],
+        });
+        say(&mut scene, &mut numbered(), &[tidy]);
+        let apart = where_is(&scene, "a")
+            .zip(where_is(&scene, "b"))
+            .map(|(a, b)| b.x - a.right());
+        assert_eq!(apart, Some(least), "{words:?}");
+    }
+}

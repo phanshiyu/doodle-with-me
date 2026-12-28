@@ -25,6 +25,12 @@ mod nodes;
 mod piece;
 mod promises;
 pub(crate) use promises::SHAPE_GAP;
+
+/// The room an arrow needs to carry words that long: with them, the line before them and the
+/// line and head after them.
+pub(crate) fn room_for_words(words: f64) -> f64 {
+    promises::LINE_BEFORE + words + promises::LINE_HEAD
+}
 mod read;
 pub(crate) mod route;
 mod score;

@@ -5,9 +5,14 @@ use crate::domain::page::{Change, Colour, Mark};
 use crate::scene::{Rect, Shaped, Thing, ThingKind, pixel};
 
 use super::{Plan, SHAPE_GAP, spots};
+use crate::app::layout::room_for_words;
 
 /// How near the end of a loose arrow has to be to a thing to be tied to it.
 const TIED_WITHIN: f64 = 24.0;
+
+/// How wide a letter on an arrow is on the page, and how tall a line of them.
+const LETTER: f64 = 11.0;
+const LINE: f64 = 25.0;
 
 /// One thing being tidied: what moves as one, and the room it takes now.
 struct Unit {
@@ -316,15 +321,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 .iter()
                 .any(|u| u.thing.id == id || u.parts.iter().any(|p| p.id == id))
         };
-        let joined = things.iter().any(|t| {
-            t.kind.joins() && t.ends.iter().flatten().filter(|end| tidied(end)).count() == 2
-        });
-        let gaps = if joined {
-            (spots::GAP_X, spots::GAP_Y)
-        } else {
-            (SHAPE_GAP, SHAPE_GAP)
-        };
-        let spots = lined_up(&sized, gaps);
+        let spots = lined_up(&sized, gaps(&units, &things));
         let whole = spots.iter().copied().reduce(Rect::union);
         let under = things.iter().find(|t| {
             !tidied(&t.id)
@@ -398,11 +395,16 @@ impl<N: FnMut() -> String> Plan<'_, N> {
     }
 }
 
-/// The person's loose arrows whose ends are at two of the things being tidied: they are tied to
-/// them, and go straight from one to the other.
-fn tied(units: &[Unit], spots: &[Rect], things: &[Thing]) -> Vec<Change> {
+/// The arrows and lines that go from one of the things being tidied to another, each with the
+/// two it joins: those that are tied, and the person's loose ones with an end at each.
+fn links<'a>(units: &[Unit], things: &'a [Thing]) -> Vec<(&'a Thing, usize, usize)> {
+    let held = |id: &String| {
+        units
+            .iter()
+            .position(|u| u.thing.id == *id || u.parts.iter().any(|p| p.id == *id))
+    };
     let at = |point: (f64, f64)| {
-        units.iter().zip(spots).find(|(unit, _)| {
+        units.iter().position(|unit| {
             let near = unit.at.grown(TIED_WITHIN);
             (near.x..=near.right()).contains(&point.0)
                 && (near.y..=near.bottom()).contains(&point.1)
@@ -410,13 +412,58 @@ fn tied(units: &[Unit], spots: &[Rect], things: &[Thing]) -> Vec<Change> {
     };
     things
         .iter()
-        .filter(|t| !t.mine && t.kind == ThingKind::Arrow && t.ends.iter().all(Option::is_none))
+        .filter(|t| t.kind.joins())
         .filter_map(|arrow| {
-            let (from, a) = at(*arrow.path.first()?)?;
-            let (to, b) = at(*arrow.path.last()?)?;
-            if from.thing.id == to.thing.id {
-                return None;
+            let (from, to) = match &arrow.ends {
+                [Some(from), Some(to)] => (held(from)?, held(to)?),
+                [None, None] if !arrow.mine => {
+                    (at(*arrow.path.first()?)?, at(*arrow.path.last()?)?)
+                }
+                _ => return None,
+            };
+            (from != to).then_some((arrow, from, to))
+        })
+        .collect()
+}
+
+/// The room between columns and between rows: little when nothing joins the things, as between
+/// shapes of a plan when something does, and more where an arrow's words need it.
+fn gaps(units: &[Unit], things: &[Thing]) -> (f64, f64) {
+    let links = links(units, things);
+    if links.is_empty() {
+        return (SHAPE_GAP, SHAPE_GAP);
+    }
+    let start = (spots::GAP_X, spots::GAP_Y);
+    links
+        .iter()
+        .fold(start, |(across, down), (arrow, from, to)| {
+            let (Some(text), Some(a), Some(b)) = (&arrow.text, units.get(*from), units.get(*to))
+            else {
+                return (across, down);
+            };
+            let (ax, ay) = a.at.centre();
+            let (bx, by) = b.at.centre();
+            if (bx - ax).abs() >= (by - ay).abs() {
+                let longest = text.lines().map(|l| l.chars().count()).max().unwrap_or(0);
+                let letters = f64::from(u16::try_from(longest).unwrap_or(u16::MAX));
+                (across.max(room_for_words(letters * LETTER)), down)
+            } else {
+                let tall = f64::from(u16::try_from(text.lines().count()).unwrap_or(u16::MAX));
+                (across, down.max(room_for_words(tall * LINE)))
             }
+        })
+}
+
+/// The person's loose arrows with an end at each of two of the things being tidied: they are
+/// tied to them, and go straight from one to the other.
+fn tied(units: &[Unit], spots: &[Rect], things: &[Thing]) -> Vec<Change> {
+    links(units, things)
+        .into_iter()
+        .filter(|(t, ..)| {
+            !t.mine && t.kind == ThingKind::Arrow && t.ends.iter().all(Option::is_none)
+        })
+        .filter_map(|(arrow, from, to)| {
+            let (a, b) = (spots.get(from)?, spots.get(to)?);
             let (start, end) = (edge(*a, b.centre()), edge(*b, a.centre()));
             Some(Change {
                 id: arrow.id.clone(),
@@ -425,7 +472,10 @@ fn tied(units: &[Unit], spots: &[Rect], things: &[Thing]) -> Vec<Change> {
                     [0, 0],
                     [pixel(end.0 - start.0), pixel(end.1 - start.1)],
                 ]),
-                ends: Some([from.thing.id.clone(), to.thing.id.clone()]),
+                ends: Some([
+                    units.get(from)?.thing.id.clone(),
+                    units.get(to)?.thing.id.clone(),
+                ]),
                 ..Change::default()
             })
         })
