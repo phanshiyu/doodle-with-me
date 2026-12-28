@@ -162,6 +162,7 @@ pub(crate) fn read(text: &str) -> (Doc, Skipped) {
         "erDiagram" => Body::Tables(tables::entities(rest, &mut doc.title, &mut skipped)),
         "sequenceDiagram" => Body::Sequence(sequence::read(rest, &mut doc.title, &mut skipped)),
         "timeline" => Body::Timeline(other::timeline(rest, &mut doc.title, &mut skipped)),
+        "lists" => Body::Lists(other::lists(rest, &mut doc.title, &mut skipped)),
         "grid" => Body::Grid(other::grid(rest, &mut doc.title, &mut skipped)),
         "quadrantChart" => Body::Quadrants(other::quadrants(rest, &mut doc.title, &mut skipped)),
         "screen" => Body::Screen(other::screen(after, rest, &mut doc.title, &mut skipped)),
@@ -192,5 +193,6 @@ fn empty(body: &Body) -> bool {
         Body::Grid(g) => g.columns.is_empty() && g.rows.is_empty(),
         Body::Quadrants(q) => q.dots.is_empty() && q.names.iter().all(String::is_empty),
         Body::Screen(s) => s.elements.is_empty(),
+        Body::Lists(l) => l.is_empty(),
     }
 }

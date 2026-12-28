@@ -132,8 +132,8 @@ pub(crate) fn a_whole_call() -> Option<()> {
         "say",
         &json!({ "text": "Jobs wait in it until a worker is free." }),
     );
-    assert_eq!(mcp.result(first), json!({ "queued": true }));
-    assert_eq!(mcp.result(second), json!({ "queued": true }));
+    assert_eq!(mcp.result(first).get("queued"), Some(&json!(true)));
+    assert_eq!(mcp.result(second).get("queued"), Some(&json!(true)));
     let say = page.message("say");
     let one = number(&say, "sentence");
     let stroke = say.pointer("/strokes/0").cloned().unwrap_or_default();
@@ -269,7 +269,7 @@ pub(crate) fn a_second_tab_takes_over() -> Option<()> {
         "say",
         &json!({ "text": "One two three.", "draw": [{ "kind": "box", "label": "Left" }] }),
     );
-    assert_eq!(mcp.result(said), json!({ "queued": true }));
+    assert_eq!(mcp.result(said).get("queued"), Some(&json!(true)));
     first.message("say");
     let mut second = Page::socket(&host, &cookie)?;
     first.until("the close", |seen| seen.contains(&Got::Closed(4001)));
@@ -293,7 +293,7 @@ pub(crate) fn speech_dies_and_a_new_call_follows() -> Option<()> {
     mcp.hello();
     let (mut page, host, _) = call(&mut mcp, &scratch, 0)?;
     let said = mcp.tool("say", &json!({ "text": "One." }));
-    assert_eq!(mcp.result(said), json!({ "queued": true }));
+    assert_eq!(mcp.result(said).get("queued"), Some(&json!(true)));
     // Long enough for the process to take it for a crash and not for its first sound.
     pause(500);
     page.start_saying(CRASH);
@@ -315,7 +315,7 @@ pub(crate) fn speech_dies_and_a_new_call_follows() -> Option<()> {
     // A second call, in the same app.
     let (mut page, _, _) = call(&mut mcp, &scratch, 1)?;
     let said = mcp.tool("say", &json!({ "text": "Three." }));
-    assert_eq!(mcp.result(said), json!({ "queued": true }));
+    assert_eq!(mcp.result(said).get("queued"), Some(&json!(true)));
     assert!(
         number(&page.message("say"), "sentence") > 1,
         "numbers go on"

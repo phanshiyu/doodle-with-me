@@ -1,6 +1,8 @@
 //! `flowchart`: nodes with shapes, areas that nest, and the ways between them.
 
 use crate::domain::page::{Colour, Head};
+use crate::domain::talk::many;
+use crate::scene::Cells;
 
 use super::super::doc::{Area, Direction, Edge, Graph, Node, NodeShape};
 use super::{Line, MOST_LINKS, MOST_PARTS, Skipped, colour, detailed, label, word};
@@ -86,6 +88,8 @@ struct Named {
     label: Option<String>,
     shape: Option<NodeShape>,
     colour: Option<Colour>,
+    count: Option<String>,
+    at: Option<String>,
 }
 
 /// An id is letters, digits and `_`, or with `-` and `.` inside it.
@@ -122,10 +126,24 @@ fn properties(inside: &str, named: &mut Named) -> Result<(), &'static str> {
         };
         match key.trim().trim_start_matches(',').trim() {
             "shape" => {
-                named.shape = Some(shaped(value.trim()).ok_or("there is no shape of that name")?);
+                // Mermaid's stacked shapes: several of a thing, how many not said.
+                if matches!(value.trim(), "procs" | "processes" | "st-rect" | "docs") {
+                    named.shape = Some(NodeShape::Service);
+                    named.count = named.count.take().or_else(|| Some("N".to_owned()));
+                } else {
+                    named.shape =
+                        Some(shaped(value.trim()).ok_or("there is no shape of that name")?);
+                }
+            }
+            "count" => {
+                named.count = Some(many(value).ok_or("a count is a number from 2, or N")?);
             }
             "label" => named.label = Some(detailed(value)),
-            _ => return Err("only shape and label are known"),
+            "at" => {
+                let cells = Cells::read(value).ok_or("at is a cell, such as C2 or C2:E4")?;
+                named.at = Some(cells.name());
+            }
+            _ => return Err("only shape, label, count and at are known"),
         }
         rest = next;
     }
@@ -145,6 +163,8 @@ fn node(text: &str) -> Result<(Named, &str), &'static str> {
         label: None,
         shape: None,
         colour: None,
+        count: None,
+        at: None,
     };
     if let Some(after) = rest.strip_prefix("@{") {
         let Some((inside, next)) = after.split_once('}') else {
@@ -329,6 +349,8 @@ impl Reading {
             }
             node.shape = named.shape.unwrap_or(node.shape);
             node.colour = named.colour.or(node.colour);
+            node.count = named.count.clone().or_else(|| node.count.take());
+            node.at = named.at.clone().or_else(|| node.at.take());
             // Named inside an area later: that is where it goes.
             node.area = node.area.or(inside);
             return;
@@ -344,6 +366,8 @@ impl Reading {
             colour: named.colour,
             area: inside,
             rows: Vec::new(),
+            count: named.count.clone(),
+            at: named.at.clone(),
         });
     }
 

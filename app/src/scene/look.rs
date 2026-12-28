@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 
 use crate::domain::talk::{Problem, Seen};
 
+use super::cells::cells_of;
 use super::check::check;
 use super::gesture::{self, Meaning};
-use super::news::{called, everything, inside, region};
+use super::news::{called, inside};
 use super::things::{Thing, ThingKind};
 use super::{Act, Point, Rect, Scene};
 
@@ -62,7 +63,6 @@ fn around(things: &[Thing], rect: Rect, but: &str) -> Vec<String> {
 }
 
 fn listing(things: &[Thing]) -> Vec<Seen> {
-    let all = everything(things);
     let name_of = |id: &Option<String>| {
         id.as_ref()
             .and_then(|id| things.iter().find(|thing| thing.id == *id))
@@ -82,9 +82,20 @@ fn listing(things: &[Thing]) -> Vec<Seen> {
             name: thing.name.clone(),
             kind: thing.kind.word(),
             by_them: !thing.mine,
-            at: region(all, thing.rect),
-            board_text: thing.text.as_ref().map(|t| t.replace('\n', " ")),
+            at: cells_of(thing.rect).name(),
+            board_text: thing.text.as_ref().map(|t| {
+                // A list reads as its heading and lines.
+                let lines = thing.rows.iter().map(|r| {
+                    r.strip_prefix('~')
+                        .map_or_else(|| r.clone(), |r| format!("struck {r}"))
+                });
+                std::iter::once(t.replace('\n', " "))
+                    .chain(lines)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            }),
             diagram: thing.diagram.clone().filter(|_| several),
+            count: thing.count.clone(),
             connects: thing.kind.joins().then(|| {
                 let [from, to] = &thing.ends;
                 [name_of(from), name_of(to)]
@@ -105,9 +116,10 @@ fn listing(things: &[Thing]) -> Vec<Seen> {
                 name: first.name.clone(),
                 kind: meaning(&gesture.meaning),
                 by_them: true,
-                at: region(all, gesture.rect),
+                at: cells_of(gesture.rect).name(),
                 board_text: None,
                 diagram: None,
+                count: None,
                 connects: None,
                 around: around(things, gesture.rect, &first.id),
             })

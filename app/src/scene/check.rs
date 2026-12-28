@@ -219,6 +219,42 @@ fn arrows(found: &mut Found<'_>) {
     }
 }
 
+/// The arrows among `things` that cross one another, by name: those that join things, not the
+/// lines a diagram is made of. With `only`, the pairs one of them is in.
+pub(crate) fn crossings(things: &[Thing], only: &[String]) -> Vec<(String, String)> {
+    let joining: Vec<&Thing> = things
+        .iter()
+        .filter(|t| t.mine && t.kind.joins() && t.ends.iter().all(Option::is_some))
+        .collect();
+    let parts = |t: &Thing| -> Vec<(Point, Point)> {
+        t.path
+            .windows(2)
+            .filter_map(|w| match w {
+                [a, b] => Some((*a, *b)),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut found = Vec::new();
+    for (i, a) in joining.iter().enumerate() {
+        for b in joining.iter().skip(i.saturating_add(1)) {
+            let asked = only.is_empty() || only.contains(&a.id) || only.contains(&b.id);
+            // Arrows that share an end meet there.
+            if !asked || a.ends.iter().any(|end| b.ends.contains(end)) {
+                continue;
+            }
+            let other = parts(b);
+            if parts(a)
+                .iter()
+                .any(|&p| other.iter().any(|&q| super::cross(p, q)))
+            {
+                found.push((a.name.clone(), b.name.clone()));
+            }
+        }
+    }
+    found
+}
+
 /// What the person can't see.
 fn unseen(found: &mut Found<'_>, view: Rect) {
     let things = found.things;

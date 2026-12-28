@@ -24,6 +24,15 @@ pub(super) fn planning(name: &str, text: &str) -> Planning {
     }
 }
 
+/// What a plan found wrong, leaving out its advice.
+fn faults(stock: &Stock) -> Vec<&String> {
+    stock
+        .problems
+        .iter()
+        .filter(|p| !p.starts_with("mild:"))
+        .collect()
+}
+
 pub(super) fn planned(text: &str) -> (Book, Stock) {
     let mut book = Book::default();
     let stock = book.plan(&Scene::default(), &planning("d", text));
@@ -318,7 +327,7 @@ fn shapes_colours_and_arrows_are_read() {
         "flowchart TB\n U@{ shape: person, label: \"User\" } -->|posts a photo| A[API]:::red\n \
          subgraph back [Back end]\n  A -.-> Q[[Jobs]]\n  Q --> D[(Posts)]\n end\n A <--> C{{Cache}}",
     );
-    assert!(stock.problems.is_empty(), "{:?}", stock.problems);
+    assert!(faults(&stock).is_empty(), "{:?}", stock.problems);
     let form = |name: &str| piece(&book, name).and_then(|p| p.mark.form);
     assert_eq!(form("User"), Some(crate::domain::page::Form::Person));
     assert_eq!(form("Posts"), Some(crate::domain::page::Form::Database));
@@ -357,7 +366,7 @@ fn a_diagram_reads_back_as_itself() {
     ];
     for plan in plans {
         let (book, stock) = planned(plan);
-        assert!(stock.problems.is_empty(), "{plan}: {:?}", stock.problems);
+        assert!(faults(&stock).is_empty(), "{plan}: {:?}", stock.problems);
         let text = book.diagrams.first().map(|d| d.text(&Scene::default()));
         let text = text.unwrap_or_default();
         let (mut again, skipped) = read::read(&text);
@@ -427,7 +436,7 @@ fn a_box_looks_like_what_its_name_says_and_keeps_its_detail_inside() {
     let (book, stock) = planned(
         "flowchart LR\n  A[\"Photo storage<br/>S3\"] --> B[Feed cache]\n  C[Upload queue] --> D[Queue worker]\n  E[Postgres] --> F[CDN]",
     );
-    assert!(stock.problems.is_empty(), "{:?}", stock.problems);
+    assert!(faults(&stock).is_empty(), "{:?}", stock.problems);
     let form = |name: &str| piece(&book, name).map(|p| p.mark.form);
     assert_eq!(form("Photo storage"), Some(Some(Form::Storage)));
     assert_eq!(form("Feed cache"), Some(Some(Form::Cache)));
@@ -439,4 +448,131 @@ fn a_box_looks_like_what_its_name_says_and_keeps_its_detail_inside() {
     assert_eq!(label.as_deref(), Some("Photo storage\nS3"));
     let text = book.diagrams.first().map(|d| d.text(&Scene::default()));
     assert!(text.is_some_and(|t| t.contains("Photo storage<br/>S3")));
+}
+
+const BALANCED: &str = "flowchart LR\n  lb[Load balancer]\n  subgraph api [API servers]\n    a1[API 1]\n    a2[API 2]\n    a3[API 3]\n  end\n  lb -->|requests| a1\n  lb -->|requests| a2\n  lb -->|requests| a3";
+const REPLICATED: &str = "flowchart LR\n  api[API]\n  subgraph db [Posts database]\n    p[(Primary)]\n    r1[(Replica 1)]\n    r2[(Replica 2)]\n  end\n  api -->|writes| p\n  p -->|copies| r1\n  p -->|copies| r2";
+const SHARDED: &str = "flowchart LR\n  api[API]\n  subgraph db [Users database]\n    s1[(Shard A to H)]\n    s2[(Shard I to P)]\n    s3[(Q to Z)]\n  end\n  api -->|A to H| s1\n  api -->|I to P| s2\n  api -->|Q to Z| s3";
+
+/// Copies drawn apart are one size, in one straight column, evenly spaced, and the arrows to them
+/// fan out without crossing.
+#[test]
+fn copies_stand_in_one_even_line() {
+    for (plan, names) in [
+        (BALANCED, ["API 1", "API 2", "API 3"].as_slice()),
+        (REPLICATED, &["Replica 1", "Replica 2"]),
+        (SHARDED, &["Shard A to H", "Shard I to P", "Q to Z"]),
+    ] {
+        let (book, stock) = planned(plan);
+        assert!(faults(&stock).is_empty(), "{:?}", stock.problems);
+        let rects: Vec<Rect> = names
+            .iter()
+            .filter_map(|n| piece(&book, n).map(Piece::rect))
+            .collect();
+        assert_eq!(rects.len(), names.len(), "{names:?}");
+        let first = rects.first().copied().unwrap_or_default();
+        assert!(
+            rects
+                .iter()
+                .all(|r| (r.width, r.height) == (first.width, first.height)
+                    && (r.centre().0 - first.centre().0).abs() < 1.0),
+            "{rects:?}"
+        );
+        let gaps: Vec<f64> = rects
+            .windows(2)
+            .filter_map(|w| match w {
+                [a, b] => Some(b.y - a.bottom()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            gaps.iter()
+                .all(|g| *g > 0.0 && gaps.first().is_some_and(|f| (f - g).abs() < 1.0)),
+            "{rects:?}"
+        );
+        let arrows: Vec<(Point, Point)> = pieces(&book).iter().filter_map(ends).collect();
+        for (i, a) in arrows.iter().enumerate() {
+            for b in arrows.iter().skip(i.saturating_add(1)) {
+                assert!(!crate::scene::cross(*a, *b), "{a:?} crosses {b:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_new_count_changes_the_badge_and_nothing_else() {
+    let plan = |count: &str| {
+        format!(
+            "flowchart LR\n  lb[Load balancer] -->|requests| api@{{ shape: procs, label: \"API server\", count: {count} }}\n  api -->|reads| db[(Posts)]"
+        )
+    };
+    let (mut book, stock) = planned(&plan("3"));
+    assert!(faults(&stock).is_empty(), "{:?}", stock.problems);
+    let before: Vec<Rect> = pieces(&book).iter().map(Piece::rect).collect();
+    assert!(piece(&book, "API server").is_some_and(|p| p.mark.count.as_deref() == Some("3")));
+    let stock = book.plan(&Scene::default(), &planning("d", &plan("10")));
+    assert_eq!(stock.map(|s| s.changed), Ok(vec!["API server".to_owned()]));
+    let after: Vec<Rect> = pieces(&book).iter().map(Piece::rect).collect();
+    assert_eq!(before, after);
+    let text = book.diagrams.first().map(|d| d.text(&Scene::default()));
+    assert!(text.is_some_and(|t| t.contains("count: 10")));
+}
+
+#[test]
+fn arrows_that_say_nothing_and_boxes_joined_to_nothing_are_told() {
+    let (_, stock) =
+        planned("flowchart LR\n  app[App] --> api[API] -->|reads| db[(Posts)]\n  likes[Like]");
+    assert!(
+        stock
+            .problems
+            .iter()
+            .any(|p| p.starts_with("mild: 1 of 2 arrows say nothing")),
+        "{:?}",
+        stock.problems
+    );
+    assert!(
+        stock
+            .problems
+            .iter()
+            .any(|p| p.starts_with("\"Like\" is joined to nothing")),
+        "{:?}",
+        stock.problems
+    );
+}
+
+/// The path of a request reads one way: each step is further along than the one before.
+#[test]
+fn the_main_path_keeps_one_direction() {
+    let (book, _) = planned(
+        "flowchart LR\n  app@{ shape: phone, label: \"App\" } --> lb[Load balancer]\n  lb --> api[API]\n  api --> store[(Photos)]\n  api --> jobs[[Jobs]]\n  jobs --> worker[Resizer]\n  worker --> store\n  store --> cdn[CDN]",
+    );
+    let at = |name: &str| piece(&book, name).map_or(0.0, |p| p.rect().x);
+    let path = [
+        "App",
+        "Load balancer",
+        "API",
+        "Jobs",
+        "Resizer",
+        "Photos",
+        "CDN",
+    ];
+    assert!(
+        path.windows(2)
+            .all(|w| matches!(w, [a, b] if at(a) < at(b))),
+        "{:?}",
+        path.map(at)
+    );
+}
+
+#[test]
+fn what_splits_a_database_sits_inside_it() {
+    let (book, _) = planned(SHARDED);
+    let area = piece(&book, "Users database").map(Piece::rect);
+    for name in ["Shard A to H", "Shard I to P", "Q to Z"] {
+        let inside = piece(&book, name).map(Piece::rect);
+        assert!(
+            area.zip(inside).is_some_and(|(a, b)| a.contains(b)),
+            "{name}"
+        );
+    }
 }

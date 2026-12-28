@@ -681,6 +681,10 @@ impl<O: Outside> Session<O> {
             },
         );
         live.seeing.changed(strokes.len());
+        let mut notes = notes;
+        let made: Vec<String> = strokes.iter().map(|s| s.shape.clone()).collect();
+        notes.extend(self.scene.cells_line(&made));
+        let Some(live) = &mut self.live else { return };
         live.call.speech.speak(sentence, &asked.text);
         step("say_received", asked.at_ms, Some(sentence));
         if live.voicing.len() >= MOST_VOICING {

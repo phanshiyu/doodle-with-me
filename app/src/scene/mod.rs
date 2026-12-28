@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::domain::page::{Element, Json, Mark, Shape};
 use crate::domain::talk::Picture;
 
+mod cells;
 mod check;
 #[cfg(test)]
 pub(crate) mod fake_page;
@@ -19,7 +20,10 @@ mod news;
 mod parts;
 mod things;
 
-pub(crate) use check::check;
+#[cfg(test)]
+pub(crate) use cells::Cell;
+pub(crate) use cells::{Cells, SPARE, cells_of};
+pub(crate) use check::{check, crossings};
 pub(crate) use geometry::{Point, Rect, cross, length, path_of, pixel};
 pub(crate) use look::Snapshot;
 pub(crate) use news::Changes;
@@ -206,6 +210,20 @@ impl Scene {
                 self.parents.remove(shape);
             }
         }
+    }
+
+    /// The cell of each of these that isn't a line, in one short note.
+    pub(crate) fn cells_line(&self, ids: &[String]) -> Option<String> {
+        let found: Vec<String> = self
+            .things()
+            .iter()
+            .filter(|t| ids.contains(&t.id) && !t.kind.joins())
+            .map(|t| {
+                let name = t.name.replace('"', "'");
+                format!("\"{name}\" {}", cells_of(t.rect).name())
+            })
+            .collect();
+        (!found.is_empty()).then(|| format!("cells: {}", found.join(", ")))
     }
 
     /// Where a thing of the person's is, by its id.
@@ -557,10 +575,12 @@ impl Scene {
                 Undo::Draw(shape) => {
                     if let Some(at) = self.items.iter().position(|i| i.mark.shape == shape) {
                         let name = self.name_of(&shape);
-                        self.items.remove(at);
+                        let item = self.items.remove(at);
                         self.parents.remove(&shape);
                         if let Some(name) = name {
                             self.take_back(name);
+                            // Asked for and not there, until it is drawn after all.
+                            self.miss(&item.name, "the person cut in before it was drawn");
                         }
                     }
                     self.seen.retain(|_, element| unit_of(element) != shape);

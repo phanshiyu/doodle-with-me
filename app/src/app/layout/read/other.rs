@@ -1,7 +1,7 @@
 //! `timeline`, `grid`, `quadrantChart` and `screen`.
 
 use super::super::doc::{
-    Device, Dot, Element, Grid, Period, Quadrants, Row, Screen, Timeline, Widget,
+    Device, Dot, Element, Grid, List, Period, Quadrants, Row, Screen, Timeline, Widget,
 };
 use super::{Line, MOST_PARTS, Skipped, label, word};
 
@@ -153,6 +153,39 @@ pub(super) fn quadrants(
         }
     }
     chart
+}
+
+/// `list Heading`, then a line each: `- words`, or `- ~~words~~` for one that is struck out.
+pub(super) fn lists(
+    lines: &[Line<'_>],
+    title: &mut Option<String>,
+    skipped: &mut Skipped,
+) -> Vec<List> {
+    let mut lists: Vec<List> = Vec::new();
+    for line in lines {
+        let (start, rest) = word(line.text);
+        if start == "title" {
+            *title = Some(label(rest));
+        } else if start == "list" && lists.len() < MOST_ACROSS {
+            lists.push(List {
+                heading: label(rest),
+                lines: Vec::new(),
+            });
+        } else if let (Some(item), Some(list)) = (line.text.strip_prefix('-'), lists.last_mut())
+            && list.lines.len() < 16
+        {
+            let item = item.trim();
+            let struck = item.strip_prefix("~~").and_then(|i| i.strip_suffix("~~"));
+            list.lines
+                .push(struck.map_or_else(|| label(item), |item| format!("~{}", label(item))));
+        } else {
+            skipped.say(
+                line.number,
+                "a list is `list Heading`, then `- words` lines",
+            );
+        }
+    }
+    lists
 }
 
 fn widget(word: &str) -> Option<Widget> {

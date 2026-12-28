@@ -8,8 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::page::Mark;
 use crate::domain::talk::{Place, Planning, Side, Stock};
-use crate::scene::{Item, Rect, Scene, check};
+use crate::scene::{Cells, Item, Rect, SPARE, Scene, cells_of, check, crossings};
 
+pub(crate) use geometry::list_size;
 pub(crate) use nodes::Was;
 pub(crate) use piece::Piece;
 pub(crate) use write::Now;
@@ -47,6 +48,8 @@ pub(crate) struct Diagram {
     pub(crate) pieces: Vec<Piece>,
     /// The shape each shown piece was given, by key.
     shown: BTreeMap<String, String>,
+    /// The parts that were put in cells: where they are whatever the layout would say.
+    pins: BTreeMap<String, Rect>,
 }
 
 /// What has become of a piece.
@@ -250,16 +253,22 @@ impl Diagram {
                     })
                     .collect()
             }
-            Body::Timeline(_) | Body::Quadrants(_) | Body::Screen(_) => Vec::new(),
+            Body::Timeline(_) | Body::Quadrants(_) | Body::Screen(_) | Body::Lists(_) => Vec::new(),
         }
     }
 
     /// The plan's faults, by the same checks as the board's, before anything is drawn.
     pub(crate) fn faults(&self) -> Vec<String> {
         let scene = sketch(&self.pieces);
-        check(&scene.things(), None, &[])
+        let things = scene.things();
+        check(&things, None, &[])
             .into_iter()
             .map(|fault| fault.problem.what)
+            .chain(
+                crossings(&things, &[])
+                    .into_iter()
+                    .map(|(a, b)| format!("mild: the arrows \"{a}\" and \"{b}\" cross")),
+            )
             .collect()
     }
 }
@@ -268,6 +277,7 @@ impl Diagram {
 fn differs(piece: &Piece, drawn: &Mark) -> bool {
     let new = &piece.mark;
     let looks = new.label != drawn.label
+        || new.count != drawn.count
         || new.rows != drawn.rows
         || new.form != drawn.form
         || new.colour != drawn.colour
@@ -317,6 +327,7 @@ fn arranged(doc: &Doc, origin: (f64, f64), was: &Was) -> Vec<Piece> {
         Body::Grid(g) => charts::grid(g, origin),
         Body::Quadrants(q) => charts::quadrants(q, origin),
         Body::Screen(s) => charts::screen(s, origin),
+        Body::Lists(l) => charts::lists(l, origin),
     };
     if let Some(title) = &doc.title
         && let Some(room) = pieces.iter().map(Piece::extent).reduce(Rect::union)
@@ -378,6 +389,8 @@ impl Book {
             if let Some(piece) = key.and_then(|k| diagram.pieces.iter_mut().find(|p| p.key == k)) {
                 piece.mark = mark.clone();
                 piece.mark.shape.clear();
+                let (key, at) = (piece.key.clone(), piece.rect());
+                diagram.pins.insert(key, at);
             }
         }
     }
@@ -456,9 +469,15 @@ impl Book {
                 .and_then(|d| d.doc.title.clone())
                 .or_else(|| Some(name.to_owned()));
         }
-        let was = old.map_or_else(Was::default, |d| was(d, scene));
+        let mut pins = old.map_or_else(BTreeMap::new, |d| d.pins.clone());
+        pins.extend(nodes::fixed(&doc));
+        let mut was = old.map_or_else(Was::default, |d| was(d, scene));
+        for (key, rect) in &pins {
+            was.rects.insert(key.clone(), *rect);
+        }
+        was.pins.clone_from(&pins);
         let mut pieces = old.map_or_else(
-            || self.fresh(scene, &doc, planning.place.as_ref()),
+            || self.fresh(scene, &doc, planning.place.as_ref(), &was),
             |old| again(old, &doc, &was),
         );
         // What the person moved stays where they put it, in the plan too.
@@ -482,6 +501,7 @@ impl Book {
             doc,
             pieces,
             shown: old.map_or_else(BTreeMap::new, |d| d.shown.clone()),
+            pins,
         };
         let mut stock = changes(old, &next, scene);
         problems.extend(next.odd());
@@ -497,6 +517,12 @@ impl Book {
             .map(|p| p.name.clone())
             .collect();
         stock.name.clone_from(&next.name);
+        stock.cells = next
+            .pieces
+            .iter()
+            .filter(|p| !p.framing && p.ends.is_none())
+            .map(|p| (p.name.clone(), cells_of(p.rect()).name()))
+            .collect();
         self.focus = if let Some(at) = existing
             && let Some(slot) = self.diagrams.get_mut(at)
         {
@@ -510,9 +536,12 @@ impl Book {
     }
 
     /// A new diagram, laid out and put where there is room for it.
-    fn fresh(&self, scene: &Scene, doc: &Doc, place: Option<&Place>) -> Vec<Piece> {
-        let mut pieces = arranged(doc, (0.0, 0.0), &Was::default());
-        if let Some(room) = pieces.iter().map(Piece::extent).reduce(Rect::union) {
+    fn fresh(&self, scene: &Scene, doc: &Doc, place: Option<&Place>, was: &Was) -> Vec<Piece> {
+        let mut pieces = arranged(doc, (0.0, 0.0), was);
+        // With parts put in cells, those say where the diagram is.
+        if was.pins.is_empty()
+            && let Some(room) = pieces.iter().map(Piece::extent).reduce(Rect::union)
+        {
             let at = self.spot(scene, place, (room.width, room.height));
             shift(&mut pieces, at.0 - room.x, at.1 - room.y);
         }
@@ -541,6 +570,14 @@ impl Book {
                 .or_else(|| scene.find(&place.of).map(|t| t.rect))?;
             Some((place.side, rect))
         });
+        // A cell is where it goes, whatever is there; the plan's problems say what it covers.
+        if let Some(cells) = place
+            .filter(|p| p.side == Side::At)
+            .and_then(|p| Cells::read(&p.of))
+        {
+            let cell = cells.rect();
+            return (cell.x + SPARE.0 / 2.0, cell.y + SPARE.1 / 2.0);
+        }
         let free = |x: f64, y: f64| {
             let room = Rect::new(x, y, need.0, need.1);
             !taken.iter().any(|t| t.touches(room, APART / 2.0))
@@ -600,7 +637,11 @@ fn was(diagram: &Diagram, scene: &Scene) -> Was {
         .filter(|t| !t.mine && !t.kind.joins() && !shapes.contains(t.id.as_str()))
         .map(|t| t.rect)
         .collect();
-    Was { rects, theirs }
+    Was {
+        rects,
+        theirs,
+        pins: BTreeMap::new(),
+    }
 }
 
 /// What a changed plan did, by name.
@@ -614,6 +655,7 @@ fn changes(old: Option<&Diagram>, new: &Diagram, scene: &Scene) -> Stock {
             None => stock.new.push(piece.name.clone()),
             Some(before) => {
                 let looks = before.mark.label != piece.mark.label
+                    || before.mark.count != piece.mark.count
                     || before.mark.rows != piece.mark.rows
                     || before.mark.form != piece.mark.form
                     || before.mark.colour != piece.mark.colour
