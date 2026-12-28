@@ -15,6 +15,7 @@ pub(crate) use nodes::Was;
 pub(crate) use piece::Piece;
 pub(crate) use write::Now;
 
+mod areas;
 mod charts;
 mod doc;
 mod geometry;
@@ -338,13 +339,7 @@ fn arranged(doc: &Doc, origin: (f64, f64), was: &Was) -> Vec<Piece> {
     {
         let words = geometry::wrap(title, 40);
         let (_, height) = geometry::room(&words, TITLE_FONT);
-        let at = was
-            .rects
-            .get(TITLE_KEY)
-            .map_or((room.x, room.y - height - 24.0), |r| {
-                (r.x, r.y.min(room.y - height - 24.0))
-            });
-        let mark = piece::words(at.0, at.1, &words, TITLE_FONT);
+        let mark = piece::words(room.x, room.y - height - 24.0, &words, TITLE_FONT);
         let mut piece = Piece::new(TITLE_KEY.to_owned(), title.clone(), mark);
         piece.framing = true;
         pieces.insert(0, piece);
@@ -489,7 +484,8 @@ impl Book {
             || self.fresh(scene, &doc, planning.place.as_ref(), &was),
             |old| again(old, &doc, &was),
         );
-        let relaid = old.is_some_and(|old| tidied(old, &doc, scene, &was, &mut pieces));
+        let fresh = old.is_some_and(|old| tidied(old, &doc, scene, &was, &mut pieces));
+        let relaid = fresh || old.is_some_and(|d| d.relaid);
         // What the person moved stays where they put it, in the plan too.
         if let Some(old) = old {
             for piece in &mut pieces {
@@ -521,6 +517,7 @@ impl Book {
         let keys: BTreeSet<String> = next.pieces.iter().map(|p| p.key.clone()).collect();
         next.shown.retain(|key, _| keys.contains(key));
         stock.problems = problems;
+        stock.relaid = fresh;
         // A changed plan lists what is new to show, not all it had.
         stock.order = next
             .pieces
@@ -638,33 +635,51 @@ fn rewired(old: &Diagram, pieces: &[Piece]) -> bool {
     })
 }
 
-/// Keeping places is only good while the picture stays clean: when the same things are joined
-/// anew and staying put would tangle the arrows, lays the diagram out afresh, keeping only what
-/// the person moved and what was put in cells. Says whether parts now move together.
+/// How many of the parts of a changed plan are new, when that is more than a third of what
+/// there was; or how many arrows cross that did not before.
+fn much_changed(old: &Diagram, pieces: &[Piece]) -> bool {
+    let part = |p: &&Piece| p.ends.is_none() && !p.framing;
+    let was = old.pieces.iter().filter(part).count();
+    let new = pieces
+        .iter()
+        .filter(part)
+        .filter(|p| old.piece(&p.key).is_none())
+        .count();
+    let crossed = |pieces: &[Piece]| crossings(&sketch(pieces).things(), &[]).len();
+    // One crossing more or two is not worth moving everything for.
+    new.saturating_mul(3) > was || crossed(pieces) > crossed(&old.pieces).saturating_add(2)
+}
+
+/// Keeping places is only good while the picture stays clean. After a change that adds a lot, or
+/// that would tangle the arrows, the diagram is laid out afresh, keeping only what the person
+/// moved and what was put in cells. Says whether it was.
 fn tidied(old: &Diagram, doc: &Doc, scene: &Scene, was: &Was, pieces: &mut Vec<Piece>) -> bool {
-    if old.in_order() && !old.relaid {
+    // Only a graph is laid out; everything else follows its order anyway.
+    if !matches!(doc.body, Body::Flow(_) | Body::State(_) | Body::Tables(_)) {
         return false;
     }
-    if !rewired(old, pieces) || tangle(pieces, doc) <= tangle(&old.pieces, doc) {
-        return old.relaid;
+    let worse = rewired(old, pieces) && tangle(pieces, doc) > tangle(&old.pieces, doc);
+    let large = much_changed(old, pieces);
+    if !large && !worse {
+        return false;
     }
     let mut held = Was {
-        rects: was.pins.clone(),
+        rects: BTreeMap::new(),
         theirs: was.theirs.clone(),
         pins: was.pins.clone(),
     };
-    held.rects.extend(
+    held.pins.extend(
         was.rects
             .iter()
             .filter(|(key, _)| old.status(key, scene) == Status::Theirs)
             .map(|(key, rect)| (key.clone(), *rect)),
     );
     let fresh = again(old, doc, &held);
-    if tangle(&fresh, doc) < tangle(pieces, doc) {
+    if large || tangle(&fresh, doc) < tangle(pieces, doc) {
         *pieces = fresh;
         return true;
     }
-    old.relaid
+    false
 }
 
 /// How tangled a graph is: arrows that cross count most, then those that go against the way it

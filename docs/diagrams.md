@@ -137,7 +137,11 @@ A plan holds at most 20,000 characters, 600 lines, 120 parts and 240 connections
 - A sentence shows at most three things. What has to come first is shown first and counts. The diagram's title and frame come along and don't count.
 - `look { at: DIAGRAM }` lists one diagram, and its note names what is not shown yet and what is planned differently from how it is drawn. `look { text: true }` also gives the diagram in the plan language, with what you changed.
 
-Parts are placed by the app: a layered layout for flowcharts, states and tables, with each area laid out on its own so it holds its parts, a column for each participant in a sequence, and fixed forms for the rest. Changing a plan keeps placed things where they are and puts new ones in the nearest free room. What you moved stays where you put it.
+Parts are placed by the app: a layered layout for flowcharts, states and tables, a column for each participant in a sequence, and fixed forms for the rest.
+
+A flowchart with areas is laid out the way you'd draw it. The areas come first, in the direction the diagram reads and close together; two areas that send as much to each other stand one above the other. Then the parts inside each area, in the order that crosses the fewest arrows. Arrows are level and upright lines that leave and enter by the sides facing each other. For a queue the arrow follows the work, from producer to queue to consumer; an arrow that says a consumer takes from the queue but points at it is called out, and the consumer is still put after the queue.
+
+Changing a plan keeps placed things where they are and puts new ones in the nearest free room. If a change adds more than a third new parts, or tangles the arrows, the diagram is laid out afresh and the pen moves everything at once, without a word. What you moved stays where you put it.
 
 ## Messages
 

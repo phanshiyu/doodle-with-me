@@ -3,8 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::page::{Colour, Head, Kind};
-use crate::scene::{Cell, Cells, Point, Rect, ThingKind};
+use crate::scene::{Cell, Cells, Point, Rect, ThingKind, pixel};
 
+use super::areas;
 use super::doc::{Body, Doc, Edge, Graph, Node, NodeShape};
 use super::geometry::{FONT, count, letters, room, step, wrap};
 use super::graph::{self, End, Frame, Input, Link, Part, Placed};
@@ -46,7 +47,12 @@ pub(super) fn fixed(doc: &Doc) -> Vec<(String, Rect)> {
 }
 
 fn words_of(node: &Node) -> String {
-    wrap(&node.label, 18)
+    // Shapes with room to spare round their words take shorter lines, to stay within a cell.
+    let most = match node.shape {
+        NodeShape::Queue | NodeShape::Cloud | NodeShape::Storage => 14,
+        _ => 18,
+    };
+    wrap(&node.label, most)
 }
 
 /// How large a node has to be for its words.
@@ -65,11 +71,11 @@ fn size(node: &Node) -> (f64, f64) {
         NodeShape::Service | NodeShape::Rounded => ((w + 36.0).max(140.0), (h + 30.0).max(60.0)),
         NodeShape::Stadium => ((w + 48.0).max(120.0), (h + 24.0).max(52.0)),
         NodeShape::Database => ((w + 36.0).max(130.0), (h + 56.0).max(96.0)),
-        NodeShape::Queue => ((w + 96.0).max(170.0), (h + 32.0).max(64.0)),
+        NodeShape::Queue => ((w + 76.0).max(170.0), (h + 32.0).max(64.0)),
         NodeShape::Cache => ((w + 48.0).max(140.0), (h + 40.0).max(70.0)),
         NodeShape::Storage => ((w + 56.0).max(130.0), (h + 52.0).max(90.0)),
         NodeShape::Cloud => (
-            w.mul_add(1.25, 76.0).max(170.0),
+            w.mul_add(1.15, 48.0).max(170.0),
             h.mul_add(1.4, 60.0).max(100.0),
         ),
         NodeShape::Person => ((w + 16.0).max(90.0), h + 76.0),
@@ -187,6 +193,7 @@ fn input(graph: &Graph) -> Input {
                     from: index(&edge.from)?,
                     to: index(&edge.to)?,
                     words: edge_room(edge),
+                    back: takes_from_queue(graph, edge),
                 })
             })
             .collect(),
@@ -300,23 +307,33 @@ fn places(graph: &Graph, input: &Input, origin: Point, was: &Was) -> Placed {
             .collect(),
         theirs: was.theirs.clone(),
     };
-    if kept.parts.iter().chain(&kept.frames).any(Option::is_some) {
-        let mut placed = keep::arrange(input, &kept);
-        if !was.pins.is_empty() {
-            for (rect, node) in placed.parts.iter_mut().zip(&graph.nodes) {
-                if let Some(pin) = was.pins.get(&node_key(&node.id)) {
-                    *rect = *pin;
-                }
+    let mut placed = if kept.parts.iter().chain(&kept.frames).any(Option::is_some) {
+        keep::arrange(input, &kept)
+    } else {
+        fresh(input, origin)
+    };
+    if !was.pins.is_empty() {
+        for (rect, node) in placed.parts.iter_mut().zip(&graph.nodes) {
+            if let Some(pin) = was.pins.get(&node_key(&node.id)) {
+                *rect = *pin;
             }
-            let parts: Vec<Option<Rect>> = placed.parts.iter().copied().map(Some).collect();
-            let areas = keep::frames(input, &parts, &kept.frames);
-            placed.frames = areas.into_iter().map(Option::unwrap_or_default).collect();
         }
-        return placed;
+        let parts: Vec<Option<Rect>> = placed.parts.iter().copied().map(Some).collect();
+        let areas = keep::frames(input, &parts, &kept.frames);
+        placed.frames = areas.into_iter().map(Option::unwrap_or_default).collect();
     }
-    let mut placed = graph::arrange(input);
-    snap::snap(input, &mut placed);
-    // The corner of a cell near the origin, so that the parts stay in cells.
+    placed
+}
+
+/// A graph laid out from nothing, in cells from the one nearest the origin.
+fn fresh(input: &Input, origin: Point) -> Placed {
+    let mut placed = if input.frames.is_empty() {
+        let mut placed = graph::arrange(input);
+        snap::snap(input, &mut placed);
+        placed
+    } else {
+        areas::arrange(input)
+    };
     let corner = Cell::of((origin.0 + 50.0, origin.1 + 45.0)).rect();
     for rect in placed.parts.iter_mut().chain(&mut placed.frames) {
         rect.x = (rect.x + corner.x).round();
@@ -403,57 +420,47 @@ fn edge_pieces(
         End::Node(n) => placed.parts.get(n).copied(),
         End::Area(a) => placed.frames.get(a).copied(),
     };
-    let mut used: Vec<(Point, Point)> = Vec::new();
+    let joined: Vec<(&Edge, End, End)> = graph
+        .edges
+        .iter()
+        .filter_map(|edge| {
+            let (from, to) = (index(&edge.from)?, index(&edge.to)?);
+            let known = pieces.contains_key(&from) && pieces.contains_key(&to);
+            (known && rect_of(from).is_some() && rect_of(to).is_some()).then_some((edge, from, to))
+        })
+        .collect();
+    let mut routes = if graph.areas.is_empty() {
+        straight_ways(graph, input, placed, &joined, was)
+    } else {
+        lane_ways(input, placed, &joined, was)
+    };
+    let straight = routes.clone();
+    route::side_by_side(&mut routes);
+    // Setting arrows side by side must not push one into a part.
+    for (way, before) in routes.iter_mut().zip(straight) {
+        let met = |path: &[Point]| {
+            placed
+                .parts
+                .iter()
+                .filter(|p| p.grown(-4.0).crossed(path))
+                .count()
+        };
+        if met(way) > met(&before) {
+            *way = before;
+        }
+    }
+    // Words keep off the parts, and off the edges of the areas.
     let mut taken: Vec<Rect> = placed.parts.clone();
+    taken.extend(placed.frames.iter().flat_map(|f| borders(*f)));
     let mut seen: BTreeMap<(End, End), u32> = BTreeMap::new();
     let mut made = Vec::new();
-    for edge in &graph.edges {
-        let (Some(from), Some(to)) = (index(&edge.from), index(&edge.to)) else {
-            continue;
-        };
-        let (Some(a), Some(b), Some(one), Some(other)) = (
-            rect_of(from),
-            rect_of(to),
-            pieces.get(&from),
-            pieces.get(&to),
-        ) else {
+    for ((edge, from, to), way) in joined.into_iter().zip(routes) {
+        let (Some(one), Some(other)) = (pieces.get(&from), pieces.get(&to)) else {
             continue;
         };
         let pair = if from <= to { (from, to) } else { (to, from) };
         let nth = seen.entry(pair).or_insert(0);
         *nth = nth.saturating_add(1);
-        let way = if from == to {
-            round(a)
-        } else {
-            let (solid, soft) = obstacles(input, placed, (from, to), &was.theirs);
-            let thing = |end: End| match end {
-                End::Node(n) => graph
-                    .nodes
-                    .get(n)
-                    .map_or(ThingKind::Box, |n| kind_of(n.shape).into()),
-                End::Area(_) => ThingKind::Box,
-            };
-            route::route_minding(
-                route::End {
-                    rect: a,
-                    kind: thing(from),
-                },
-                route::End {
-                    rect: b,
-                    kind: thing(to),
-                },
-                Minding {
-                    solid: &solid,
-                    soft: &soft,
-                    used: &used,
-                },
-                *nth > 1,
-            )
-        };
-        used.extend(way.windows(2).filter_map(|w| match w {
-            [a, b] => Some((*a, *b)),
-            _ => None,
-        }));
         let way = if edge.label.is_empty() {
             way
         } else {
@@ -485,6 +492,169 @@ fn edge_pieces(
         made.push(drawn);
     }
     made
+}
+
+/// The thin strips along the four edges of an area.
+fn borders(area: Rect) -> [Rect; 4] {
+    [
+        Rect::new(area.x, area.y - 3.0, area.width, 6.0),
+        Rect::new(area.x, area.bottom() - 3.0, area.width, 6.0),
+        Rect::new(area.x - 3.0, area.y, 6.0, area.height),
+        Rect::new(area.right() - 3.0, area.y, 6.0, area.height),
+    ]
+}
+
+fn end_rect(placed: &Placed, end: End) -> Rect {
+    match end {
+        End::Node(n) => placed.parts.get(n).copied(),
+        End::Area(a) => placed.frames.get(a).copied(),
+    }
+    .unwrap_or_default()
+}
+
+/// The ways of a graph without areas: straight where that is clear, round what is in the way.
+fn straight_ways(
+    graph: &Graph,
+    input: &Input,
+    placed: &Placed,
+    edges: &[(&Edge, End, End)],
+    was: &Was,
+) -> Vec<Vec<Point>> {
+    let thing = |end: End| match end {
+        End::Node(n) => graph
+            .nodes
+            .get(n)
+            .map_or(ThingKind::Box, |n| kind_of(n.shape).into()),
+        End::Area(_) => ThingKind::Box,
+    };
+    let mut used: Vec<(Point, Point)> = Vec::new();
+    let mut seen: BTreeSet<(End, End)> = BTreeSet::new();
+    edges
+        .iter()
+        .map(|&(_, from, to)| {
+            let (a, b) = (end_rect(placed, from), end_rect(placed, to));
+            let twin = !seen.insert(if from <= to { (from, to) } else { (to, from) });
+            let way = if from == to {
+                round(a)
+            } else {
+                let (solid, soft) = obstacles(input, placed, (from, to), &was.theirs);
+                route::route_minding(
+                    route::End {
+                        rect: a,
+                        kind: thing(from),
+                    },
+                    route::End {
+                        rect: b,
+                        kind: thing(to),
+                    },
+                    Minding {
+                        solid: &solid,
+                        soft: &soft,
+                        used: &used,
+                    },
+                    twin,
+                )
+            };
+            used.extend(way.windows(2).filter_map(|w| match w {
+                [a, b] => Some((*a, *b)),
+                _ => None,
+            }));
+            way
+        })
+        .collect()
+}
+
+/// The ends on each side of each thing: where the other end lies along that side, which arrow
+/// it is, and whether this is where it starts.
+type Ports = BTreeMap<(End, route::Face), Vec<(i32, usize, bool)>>;
+
+/// The ways of a graph with areas: square cornered, leaving and entering by the sides that face
+/// each other, the arrows on one side spread along it in the order of where they go.
+fn lane_ways(
+    input: &Input,
+    placed: &Placed,
+    edges: &[(&Edge, End, End)],
+    was: &Was,
+) -> Vec<Vec<Point>> {
+    let sides: Vec<(route::Face, route::Face)> = edges
+        .iter()
+        .map(|&(_, from, to)| {
+            route::faces(end_rect(placed, from), end_rect(placed, to), input.across)
+        })
+        .collect();
+    // Every end of an arrow: the thing and side it is on, and where its other end is along it.
+    let mut ports: Ports = BTreeMap::new();
+    for (i, (&(_, from, to), &(leaving, entering))) in edges.iter().zip(&sides).enumerate() {
+        for (end, face, other, start) in [(from, leaving, to, true), (to, entering, from, false)] {
+            let (x, y) = end_rect(placed, other).centre();
+            let along = if matches!(face, route::Face::Left | route::Face::Right) {
+                y
+            } else {
+                x
+            };
+            ports
+                .entry((end, face))
+                .or_default()
+                .push((pixel(along), i, start));
+        }
+    }
+    let mut at: BTreeMap<(usize, bool), Point> = BTreeMap::new();
+    for ((end, face), mut list) in ports {
+        list.sort_unstable();
+        let of = list.len();
+        for (slot, (_, edge, start)) in list.into_iter().enumerate() {
+            at.insert(
+                (edge, start),
+                route::port(end_rect(placed, end), face, slot, of),
+            );
+        }
+    }
+    let mut used: Vec<(Point, Point)> = Vec::new();
+    edges
+        .iter()
+        .zip(sides)
+        .enumerate()
+        .map(|(i, (&(_, from, to), (leaving, entering)))| {
+            let (a, b) = (end_rect(placed, from), end_rect(placed, to));
+            let way = if from == to {
+                round(a)
+            } else {
+                let (mut solid, mut soft) = obstacles(input, placed, (from, to), &was.theirs);
+                let open = solid.clone();
+                solid.extend([a, b]);
+                soft.extend(placed.frames.iter().flat_map(|f| borders(*f)));
+                let minding = Minding {
+                    solid: &solid,
+                    soft: &soft,
+                    used: &used,
+                };
+                route::lanes(
+                    (a, b),
+                    (at.get(&(i, true)).copied().unwrap_or_default(), leaving),
+                    (at.get(&(i, false)).copied().unwrap_or_default(), entering),
+                    minding,
+                )
+                // Where no square way gets through, any clear way will do.
+                .unwrap_or_else(|| {
+                    let end = |rect| route::End {
+                        rect,
+                        kind: ThingKind::Box,
+                    };
+                    let minding = Minding {
+                        solid: &open,
+                        soft: &soft,
+                        used: &used,
+                    };
+                    route::route_minding(end(a), end(b), minding, false)
+                })
+            };
+            used.extend(way.windows(2).filter_map(|w| match w {
+                [a, b] => Some((*a, *b)),
+                _ => None,
+            }));
+            way
+        })
+        .collect()
 }
 
 /// The order things would be told in: the order of the arrows as written, each end before its
@@ -574,6 +744,46 @@ pub(super) fn pieces(graph: &Graph, origin: Point, was: &Was) -> Vec<Piece> {
 
 /// The most names one finding lists.
 const MOST_NAMED: usize = 4;
+
+/// Whether an arrow is a consumer pointing at the queue it takes from: against the work.
+fn takes_from_queue(graph: &Graph, edge: &Edge) -> bool {
+    let takes = [
+        "take", "read", "consume", "pull", "poll", "get", "fetch", "listen", "receive",
+    ];
+    let shape = |id: &str| graph.nodes.iter().find(|n| n.id == id).map(|n| n.shape);
+    let Some(verb) = edge.label.split_whitespace().next() else {
+        return false;
+    };
+    let verb = verb.to_lowercase();
+    shape(&edge.to) == Some(NodeShape::Queue)
+        && shape(&edge.from).is_some_and(|s| s != NodeShape::Queue)
+        && takes
+            .iter()
+            .any(|t| verb == *t || verb.strip_suffix('s') == Some(t))
+}
+
+/// What to say of the arrows drawn against the work of a queue.
+fn taken_from_queues(graph: &Graph) -> Vec<String> {
+    let first = |id: &str| {
+        let node = graph.nodes.iter().find(|n| n.id == id);
+        node.and_then(|n| n.label.lines().next())
+            .unwrap_or(id)
+            .to_owned()
+    };
+    graph
+        .edges
+        .iter()
+        .filter(|edge| takes_from_queue(graph, edge))
+        .map(|edge| {
+            format!(
+                "\"{}\" takes from the queue \"{}\": draw the arrow from the queue to it, the way \
+                 the work goes",
+                first(&edge.from),
+                first(&edge.to)
+            )
+        })
+        .collect()
+}
 
 /// Arrows with no words on them.
 fn unsaid(graph: &Graph) -> Option<String> {
@@ -665,6 +875,7 @@ pub(super) fn odd(graph: &Graph, tables: bool, states: bool) -> Vec<String> {
         }
     }
     if !tables && !states {
+        found.extend(taken_from_queues(graph));
         found.extend(unsaid(graph));
         found.extend(alone(graph));
     }

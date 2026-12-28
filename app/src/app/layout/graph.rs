@@ -47,6 +47,8 @@ pub(super) struct Link {
     pub(super) to: End,
     /// The room the words on it need.
     pub(super) words: (f64, f64),
+    /// The work goes against the arrow: a consumer pointing at its queue.
+    pub(super) back: bool,
 }
 
 #[derive(Debug, Default)]

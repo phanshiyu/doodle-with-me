@@ -69,7 +69,8 @@ timeline, a comparison or a screen, call plan first with the whole diagram, then
 one at a time as you talk about them: draw with kind show and the part's name. plan draws \
 nothing and the person doesn't see it. Give each thing its shape, put its detail inside it as a \
 second line, such as A[\"Photo storage<br/>S3\"], never as loose text, and give each arrow a few \
-words saying what flows, pointing from who asks to who is asked. Data and its fields are an erDiagram, with the columns. To change a \
+words saying what flows, pointing from who asks to who is asked; for a queue, the way the work \
+goes, from the producer to the queue to the consumer. Data and its fields are an erDiagram, with the columns. To change a \
 diagram, plan it again under the same name, \
 then show what is new, move what moved and erase what is gone, one thing to a sentence. Keep \
 talking between the calls: don't plan in silence for long.
@@ -926,6 +927,12 @@ fn planned(answer: Took) -> Value {
         .collect();
     if !order.is_empty() {
         value.insert("show_in_this_order".to_owned(), json!(order));
+    }
+    if stock.relaid {
+        value.insert(
+            "laid_out_afresh".to_owned(),
+            json!("the pen moves what is on the board by itself; don't say so"),
+        );
     }
     text(&Value::Object(value), false)
 }

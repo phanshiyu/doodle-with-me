@@ -681,3 +681,49 @@ fn a_plan_says_when_its_arrows_cross() {
         stock.problems
     );
 }
+
+#[test]
+fn a_consumer_that_points_at_its_queue_is_told_and_stands_after_it() {
+    let (book, stock) = planned(
+        "flowchart LR\n subgraph s [Work]\n  P[Producer]\n  Q[[Jobs]]\n  C[Consumer]\n end\n \
+         P -->|adds| Q\n C -->|takes jobs| Q",
+    );
+    assert!(
+        stock
+            .problems
+            .iter()
+            .any(|p| p.contains("takes from the queue")),
+        "{:?}",
+        stock.problems
+    );
+    let x = |name| piece(&book, name).map(|p| p.rect().x);
+    assert!(x("Producer") < x("Jobs"), "{:?}", stock.problems);
+    assert!(x("Jobs") < x("Consumer"), "{:?}", stock.problems);
+}
+
+#[test]
+fn a_change_that_adds_a_lot_is_laid_out_afresh_with_the_title_right_above() {
+    let small = "flowchart LR\n title Shop\n subgraph a [Front]\n  W[Web]\n end\n W --> S[Service]";
+    let grown = "flowchart LR\n title Shop\n subgraph a [Front]\n  W[Web]\n end\n W --> S[Service]\n \
+                 subgraph b [Back]\n  D[(Orders)]\n  Q[[Mail]]\n  M[Mailer]\n end\n S --> D\n \
+                 S --> Q\n Q --> M";
+    let mut book = Book::default();
+    let first = book.plan(&Scene::default(), &planning("d", small));
+    assert!(first.is_ok_and(|s| !s.relaid));
+    let second = book.plan(&Scene::default(), &planning("d", grown));
+    assert!(second.is_ok_and(|s| s.relaid));
+    let title = piece(&book, "Shop").map(Piece::extent);
+    let rest = pieces(&book)
+        .iter()
+        .filter(|p| p.key != TITLE_KEY)
+        .map(Piece::extent)
+        .reduce(Rect::union);
+    assert!(
+        title.is_some() && rest.is_some(),
+        "no title or nothing under it"
+    );
+    let (title, rest) = (title.unwrap_or_default(), rest.unwrap_or_default());
+    let above = rest.y - title.bottom();
+    assert!((0.0..=40.0).contains(&above), "{above}");
+    assert!((title.x - rest.x).abs() < 1.0, "{title:?} {rest:?}");
+}
