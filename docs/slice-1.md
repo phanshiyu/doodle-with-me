@@ -39,7 +39,7 @@ Speech to app:
 - `ready { ears, words, voice }`: models are loaded, with the name of each.
 - `talking { at_ms }`: somebody started to talk. Sent within 150 ms of their first sound.
 - `quiet { at_ms }`: 200 ms without speech. `at_ms` is where the speech ended.
-- `heard { from_ms, until_ms, text, sure, settled }`: the words since the last `taken`. After each `quiet` one comes with `settled: true`. While somebody keeps talking, one with `settled: false` comes about every 300 ms. One of those can still arrive just after a `quiet`; the settled one always follows. `sure` is true or false.
+- `heard { from_ms, until_ms, text, sure, settled }`: the words since the last `taken`. After each `quiet` one comes with `settled: true`. While somebody keeps talking, one with `settled: false` comes about every 200 ms for the first 800 ms and then every 300 ms. One of those can still arrive just after a `quiet`; the settled one always follows. `sure` is true or false.
 - `voice { sentence, rate, words: [{ text, start_ms, end_ms }], length_ms }`: comes before the first sound of the sentence. `rate` is samples per second and depends on the voice model. The times and `length_ms` may be estimates.
 - `voice_done { sentence }`, `cancelled { sentence }`
 - `failed { what, sentence? }`: `what` is a fixed code, never text from the call: `models`, `recognition`, `synthesis`, `phonemes`, `too_long` or `bad_message`.
@@ -91,7 +91,7 @@ Page to app:
 ## The agent's tools
 
 - `start {}`: opens the board and waits up to 60 s for the person to join. Says whether they did.
-- `listen {}`: returns `{ said, heard_of_you }` when the person has finished, `{ nothing_yet: true }` after 90 s, or `{ ended: true }`.
+- `listen {}`: returns `{ said, heard_of_you }` when the person has finished (with `unsure: true` when `said` is a few words speech wasn't sure of), `{ nothing_yet: true }` after 90 s, or `{ ended: true }`.
 - `say { text, boxes? }`: one sentence. A box is `{ label, colour?, right_of?, on_word? }`. It returns as soon as the sentence is queued, so the agent can write the next one while the first plays. If the person cut in, it returns `{ cut_in: true, heard_of_you, said? }` and says nothing.
 - `end {}`
 
@@ -122,11 +122,11 @@ Each call gets a folder in `.doodle-with-me/` in the project: `board.json` and `
 
 [A formal model](../models/turns/Turns.tla) checks these.
 
-1. The person has finished after 600 ms of quiet. If the words end in a way that nobody ends a sentence ("and", "but", "the"), it's 1.6 s.
+1. The person has finished after 600 ms of quiet. It's 400 ms after a finished sentence of three words or more that speech is sure of, and 1.6 s if the words end in a way that nobody ends a sentence ("and", "but", "the").
 2. While the agent is talking, `talking` ducks at once.
-3. A `heard` with only listening noises ("mm-hm", "yeah", "right", "okay", "I see") or no words, followed by quiet, resumes and is dropped. If the agent's last sentence ended before that quiet, a nod is an answer and is kept. Any other words stop. "Stop", "wait", "hold on", "no" and "hello" stop at the first `heard`.
-4. After 700 ms of steady speech with no words yet, stop anyway.
-5. After a stop, queued sentences are dropped, and `listen` waits for the person to finish.
+3. Words stop the agent when speech is sure of them, or when two readings in a row begin with the same real word. Listening noises ("mm-hm", "yeah", "right", "okay", "I see") never do. If nothing stopped it by the time of the quiet, it carries on, and a nod or up to three unsure words are dropped. If its last sentence had ended before that quiet, they're an answer and are kept.
+4. Sound with no words never stops the agent. After 1.5 s of it the voice comes back up, even if the sound goes on, and nobody waits for it to end. Words that show up later still count.
+5. A remark with no words is dropped. After a stop, queued sentences are dropped, and `listen` waits for the person to finish.
 6. What the person said is given to the agent exactly once. A hook is shown the words, prints them, and then acknowledges; until then nothing else hands them over.
 7. Nothing from a stopped sentence is ever played or drawn afterwards.
 

@@ -152,6 +152,7 @@ async fn serve(stream: UnixStream, session: &Handle, greeting: &Greeting, hook: 
     });
     let answer = Answer {
         said: told.said,
+        unsure: told.unsure,
         heard_of_you: told.heard_of_you,
         on_board: news.on_board,
         note,

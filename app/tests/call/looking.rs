@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use crate::mcp::{Mcp, Scratch, pause};
 use crate::page::Page;
 use crate::scenes::{NOD, NOT_THERE, QUEUE, STOP_THAT, app, call, hook, number};
+use crate::speech::FADES;
 
 /// A PNG's first bytes, in base64: the signature and a header saying 8 by 8.
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAI";
@@ -305,6 +306,30 @@ fn stop(page: &mut Page, phrase: usize) {
     page.send(
         &json!({ "type": "stopped", "sentence": sentence, "played_ms": 200, "finished": [] }),
     );
+}
+
+/// A sound stops the agent and turns out to be no words. A `look` doesn't wait for them.
+pub(crate) fn a_stop_without_words() -> Option<()> {
+    let scratch = Scratch::new("faded");
+    let mut mcp = Mcp::start(scratch.app(&app(), "a"))?;
+    mcp.hello();
+    let (mut page, _, _) = call(&mut mcp, &scratch, 0)?;
+    drawing(&mut mcp, &mut page, "API");
+    page.start_saying(FADES);
+    let stopped = number(&page.message("stop"), "sentence");
+    page.stop_saying();
+    page.send(&json!({
+        "type": "stopped", "sentence": stopped, "played_ms": 100, "finished": [],
+    }));
+    let look = mcp.tool("look", &json!({}));
+    let look = mcp.result(look);
+    assert!(look.get("said").is_none(), "{look}");
+    // The next one sees the board, with nothing left to wait for.
+    let look = mcp.tool("look", &json!({}));
+    let look = mcp.result(look);
+    assert!(look.get("things").is_some(), "{look}");
+    mcp.finish();
+    Some(())
 }
 
 pub(crate) fn what_a_stop_takes_back() -> Option<()> {

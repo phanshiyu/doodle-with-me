@@ -11,14 +11,19 @@ use crate::domain::talk::Told;
 
 mod words;
 
-pub(crate) use words::{Words, classify, dangling};
+pub(crate) use words::{Words, classify, dangling, ends_sentence, first_real, scrap};
 
 /// Quiet after which the person has finished.
 const FINISHED_MS: u64 = 600;
+/// The same, after a finished sentence that speech is sure of.
+const FINISHED_SURE_MS: u64 = 400;
 /// The same, after words nobody ends a sentence with.
 const DANGLING_MS: u64 = 1_600;
-/// Steady speech with no words yet after which the agent stops anyway.
-const PATIENCE_MS: u64 = 700;
+/// Sound with no words for this long is noise, however long it goes on.
+const NOISE_MS: u64 = 1_500;
+/// While noise goes on, speech is told to forget all but this much of it, so that readings stay
+/// quick and words that follow are not held up.
+const NOISE_KEPT_MS: u64 = 1_500;
 /// No microphone sound for this long, and the turn ends without it.
 const STALL_MS: u64 = 1_000;
 /// How long the last words may take to arrive, after speech said quiet or the sound stalled.
@@ -60,6 +65,8 @@ pub(crate) enum Input {
         from_ms: u64,
         until_ms: u64,
         text: String,
+        /// Speech was confident of the words.
+        sure: bool,
         settled: bool,
     },
     Listen {
@@ -156,6 +163,8 @@ pub(crate) enum Output {
     },
     Settled,
     HandedOver,
+    /// They stopped the agent, and it turned out they said nothing. No words will follow.
+    Wordless,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -165,12 +174,41 @@ enum Floor {
     Ducked,
 }
 
+/// What the readings of one stretch of speech have shown.
+#[derive(Debug, Default)]
+struct Reading {
+    words: Words,
+    text: String,
+    sure: bool,
+    /// The first real word of the last reading, for the next one to agree with.
+    last_first: Option<String>,
+    /// The words have earned a stop: speech was sure, or two readings in a row agreed.
+    earned: bool,
+}
+
+impl Reading {
+    /// Takes in one more reading, and says whether it earns a stop.
+    fn take(&mut self, text: &str, sure: bool) -> bool {
+        let words = classify(text);
+        let first = first_real(text);
+        let earned =
+            words == Words::Real && (sure || (first.is_some() && first == self.last_first));
+        self.last_first = first;
+        self.words = self.words.max(words);
+        if words != Words::None {
+            text.clone_into(&mut self.text);
+            self.sure = sure;
+        }
+        self.earned |= earned;
+        earned
+    }
+}
+
 /// Speech that is still going on.
 #[derive(Debug)]
 struct Stretch {
     from_ms: u64,
-    words: Words,
-    text: String,
+    reading: Reading,
 }
 
 /// Speech that ended and whose final words are on their way.
@@ -179,8 +217,7 @@ struct Closing {
     from_ms: u64,
     quiet_ms: u64,
     since_ms: u64,
-    words: Words,
-    text: String,
+    reading: Reading,
     /// The sound stalled, so speech may never have noticed the end.
     stalled: bool,
 }
@@ -189,6 +226,7 @@ struct Closing {
 struct Segment {
     from_ms: u64,
     text: String,
+    sure: bool,
 }
 
 /// What the person is in the middle of saying.
@@ -209,6 +247,18 @@ impl Remark {
         let texts: Vec<&str> = self.segments.iter().map(|s| s.text.as_str()).collect();
         texts.join(" ")
     }
+
+    /// Speech was sure of none of it, and there is little of it.
+    fn doubtful(&self) -> bool {
+        !self.segments.iter().any(|s| s.sure) && scrap(&self.text())
+    }
+}
+
+/// A finished remark not yet handed over.
+#[derive(Debug, Clone)]
+struct Waiting {
+    text: String,
+    doubtful: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,7 +315,7 @@ struct Asking {
 #[derive(Debug)]
 struct Given {
     call: u64,
-    remarks: Vec<String>,
+    remarks: Vec<Waiting>,
     cut: bool,
 }
 
@@ -277,7 +327,7 @@ pub(crate) struct Turns {
     closing: VecDeque<Closing>,
     remark: Remark,
     /// Finished remarks not yet handed over.
-    waiting: VecDeque<String>,
+    waiting: VecDeque<Waiting>,
     given: VecDeque<Given>,
     listening: Option<Listening>,
     says: VecDeque<Asking>,
@@ -330,12 +380,13 @@ impl Turns {
                 from_ms,
                 until_ms,
                 text,
+                sure,
                 settled,
             } => {
                 if settled {
-                    self.settled(from_ms, until_ms, &text, out);
+                    self.settled(from_ms, until_ms, &text, sure, out);
                 } else {
-                    self.partial(from_ms, text, out);
+                    self.partial(from_ms, &text, sure, out);
                 }
             }
             Input::Listen { call } => {
@@ -345,10 +396,7 @@ impl Turns {
                 }) {
                     out.push(Output::Listened {
                         call: old.call,
-                        told: Told {
-                            said: None,
-                            heard_of_you: String::new(),
-                        },
+                        told: Told::default(),
                     });
                 }
             }
@@ -362,10 +410,7 @@ impl Turns {
                 } else {
                     out.push(Output::CutIn {
                         call,
-                        told: Told {
-                            said: None,
-                            heard_of_you: String::new(),
-                        },
+                        told: Told::default(),
                     });
                 }
             }
@@ -412,8 +457,7 @@ impl Turns {
                     self.quiet(clock, now, true, out);
                 }
                 while let Some(closing) = self.closing.pop_front() {
-                    let text = closing.text.clone();
-                    self.resolve(&closing, closing.from_ms, &text, out);
+                    self.give_up(&closing, out);
                 }
             }
         }
@@ -463,8 +507,7 @@ impl Turns {
         }
         self.stretch = Some(Stretch {
             from_ms: at_ms,
-            words: Words::None,
-            text: String::new(),
+            reading: Reading::default(),
         });
         out.push(Output::Talked {
             started: true,
@@ -482,7 +525,6 @@ impl Turns {
         let Some(stretch) = self.stretch.take() else {
             return;
         };
-        self.remark.quiet_ms = at_ms;
         out.push(Output::Talked {
             started: false,
             ago_ms: self.mic_ms.saturating_sub(at_ms),
@@ -491,13 +533,12 @@ impl Turns {
             from_ms: stretch.from_ms,
             quiet_ms: at_ms,
             since_ms: clock.now_ms,
-            words: stretch.words,
-            text: stretch.text,
+            reading: stretch.reading,
             stalled,
         });
     }
 
-    fn partial(&mut self, from_ms: u64, text: String, out: &mut Vec<Output>) {
+    fn partial(&mut self, from_ms: u64, text: &str, sure: bool, out: &mut Vec<Output>) {
         // One that begins before the words we took would repeat them. The next one won't.
         if from_ms < self.taken_ms {
             return;
@@ -505,21 +546,32 @@ impl Turns {
         let Some(stretch) = &mut self.stretch else {
             return;
         };
-        let words = classify(&text);
-        stretch.words = stretch.words.max(words);
-        if words != Words::None {
-            stretch.text = text;
-            let so_far = [self.remark.text(), stretch.text.clone()].join(" ");
+        let earned = stretch.reading.take(text, sure);
+        if classify(text) != Words::None {
+            let so_far = [self.remark.text().as_str(), text].join(" ");
             out.push(Output::Hearing {
                 text: so_far.trim().to_owned(),
             });
         }
-        if words == Words::Real && self.floor == Floor::Ducked {
+        if earned && self.over_the_agent() {
             self.interrupt(out);
         }
     }
 
-    fn settled(&mut self, from_ms: u64, until_ms: u64, text: &str, out: &mut Vec<Output>) {
+    /// Whether words now are said over the agent: it is ducked, or a sentence is still going,
+    /// which happens after noise gave the voice back.
+    fn over_the_agent(&self) -> bool {
+        self.floor == Floor::Ducked || self.live()
+    }
+
+    fn settled(
+        &mut self,
+        from_ms: u64,
+        until_ms: u64,
+        text: &str,
+        sure: bool,
+        out: &mut Vec<Output>,
+    ) {
         // One reading answers every stretch that ended up to where it was read.
         let mut answered: Option<Closing> = None;
         while self
@@ -532,37 +584,54 @@ impl Turns {
             };
             if let Some(earlier) = &answered {
                 next.from_ms = earlier.from_ms;
-                next.words = next.words.max(earlier.words);
+                next.reading.words = next.reading.words.max(earlier.reading.words);
+                next.reading.earned |= earlier.reading.earned;
             }
             answered = Some(next);
         }
-        if let Some(closing) = answered {
+        if let Some(mut closing) = answered {
             out.push(Output::Settled);
-            self.resolve(&closing, from_ms, text, out);
+            let earned = closing.reading.take(text, sure);
+            self.resolve(&closing, from_ms, text, sure, earned, out);
         }
     }
 
+    /// The last words never came: what was last read of them has to do.
+    fn give_up(&mut self, closing: &Closing, out: &mut Vec<Output>) {
+        let reading = &closing.reading;
+        let (text, sure, earned) = (reading.text.clone(), reading.sure, reading.earned);
+        self.resolve(closing, closing.from_ms, &text, sure, earned, out);
+    }
+
     /// A stretch of speech is over and these are its words.
-    fn resolve(&mut self, closing: &Closing, from_ms: u64, text: &str, out: &mut Vec<Output>) {
+    fn resolve(
+        &mut self,
+        closing: &Closing,
+        from_ms: u64,
+        text: &str,
+        sure: bool,
+        earned: bool,
+        out: &mut Vec<Output>,
+    ) {
         let words = classify(text);
         self.taken_ms = self.taken_ms.max(closing.quiet_ms);
         out.push(Output::Taken {
             until_ms: closing.quiet_ms,
         });
         let mut keep = words != Words::None;
-        if self.floor == Floor::Ducked {
-            if words == Words::Real || closing.words == Words::Real {
-                self.interrupt(out);
-            } else {
-                // A nod over the agent is dropped and it carries on. If it had already finished,
-                // "yeah" is an answer.
-                keep = keep && !self.live();
-                if self.stretch.is_none() && self.closing.is_empty() {
-                    self.floor = Floor::Free;
-                    out.push(Output::Resume {
-                        sentence: self.sentence,
-                    });
-                }
+        if earned && self.over_the_agent() {
+            self.interrupt(out);
+        } else {
+            // What was said over the agent without stopping it is dropped: a nod, or a few
+            // words speech wasn't sure of. If it had already finished, "yeah" is an answer.
+            if self.live() {
+                keep = keep && words == Words::Real && (sure || !scrap(text));
+            }
+            if self.floor == Floor::Ducked && self.stretch.is_none() && self.closing.is_empty() {
+                self.floor = Floor::Free;
+                out.push(Output::Resume {
+                    sentence: self.sentence,
+                });
             }
         }
         if keep {
@@ -571,7 +640,9 @@ impl Turns {
             self.remark.segments.push(Segment {
                 from_ms,
                 text: text.trim().to_owned(),
+                sure,
             });
+            self.remark.quiet_ms = closing.quiet_ms;
             out.push(Output::Hearing {
                 text: self.remark.text(),
             });
@@ -609,22 +680,22 @@ impl Turns {
         parts.join(" ")
     }
 
-    fn joined<'a>(remarks: impl Iterator<Item = &'a String>) -> String {
-        let remarks: Vec<&str> = remarks
-            .map(String::as_str)
-            .filter(|text| !text.is_empty())
-            .collect();
-        remarks.join(" ")
+    /// The remarks as one, and whether all of it is doubtful.
+    fn joined(remarks: &VecDeque<Waiting>) -> (String, bool) {
+        let texts: Vec<&str> = remarks.iter().map(|r| r.text.as_str()).collect();
+        let said = texts.join(" ");
+        let doubtful = remarks.iter().all(|r| r.doubtful) && scrap(&said);
+        (said, doubtful)
     }
 
     /// Hands every waiting remark to a `listen` or a `say`.
-    fn hand_over(&mut self, call: u64, out: &mut Vec<Output>) -> Option<String> {
+    fn hand_over(&mut self, call: u64, out: &mut Vec<Output>) -> Option<(String, bool)> {
         let cut = std::mem::take(&mut self.cut);
         if self.waiting.is_empty() {
             return None;
         }
-        let remarks: Vec<String> = self.waiting.drain(..).collect();
-        let said = Self::joined(remarks.iter());
+        let said = Self::joined(&self.waiting);
+        let remarks: Vec<Waiting> = self.waiting.drain(..).collect();
         if self.given.len() >= MOST_GIVEN {
             self.given.pop_front();
         }
@@ -633,8 +704,19 @@ impl Turns {
         Some(said)
     }
 
+    /// What a `say` or `listen` is answered with.
+    fn told(&mut self, said: Option<(String, bool)>) -> Told {
+        let heard_of_you = self.heard_of_you();
+        let (said, unsure) = said.map_or((None, false), |(said, unsure)| (Some(said), unsure));
+        Told {
+            said,
+            unsure,
+            heard_of_you,
+        }
+    }
+
     fn hook_asks(&mut self, clock: Clock, hook: u64, out: &mut Vec<Output>) {
-        let said = Self::joined(self.waiting.iter());
+        let (said, unsure) = Self::joined(&self.waiting);
         if self.listening.is_some() || self.hook.is_some() || said.is_empty() {
             out.push(Output::Hooked { hook, told: None });
             return;
@@ -654,6 +736,7 @@ impl Turns {
             hook,
             told: Some(Told {
                 said: Some(said),
+                unsure,
                 heard_of_you: parts.join(" "),
             }),
         });
@@ -674,14 +757,7 @@ impl Turns {
         if stalled && self.stretch.is_some() {
             self.quiet(clock, self.mic_ms, true, out);
         }
-        if self.floor == Floor::Ducked
-            && self.stretch.as_ref().is_some_and(|stretch| {
-                stretch.words == Words::None
-                    && self.mic_ms.saturating_sub(stretch.from_ms) >= PATIENCE_MS
-            })
-        {
-            self.interrupt(out);
-        }
+        self.noise(out);
         while self.closing.front().is_some_and(|closing| {
             let patience = if closing.stalled {
                 SETTLE_STALLED_MS
@@ -693,8 +769,7 @@ impl Turns {
             let Some(closing) = self.closing.pop_front() else {
                 break;
             };
-            let text = closing.text.clone();
-            self.resolve(&closing, closing.from_ms, &text, out);
+            self.give_up(&closing, out);
         }
         self.finish(stalled, out);
         if self
@@ -708,20 +783,65 @@ impl Turns {
         self.answer_listen(clock, out);
     }
 
+    /// Whether somebody is talking. Sound that has gone on too long without a word is noise,
+    /// and nobody has to wait for it to end.
+    fn talking_now(&self) -> bool {
+        self.stretch.as_ref().is_some_and(|stretch| {
+            stretch.reading.words != Words::None
+                || self.mic_ms.saturating_sub(stretch.from_ms) < NOISE_MS
+        })
+    }
+
+    /// Gives the voice back when what ducked it turns out to be noise.
+    fn noise(&mut self, out: &mut Vec<Output>) {
+        if self.stretch.is_none() || self.talking_now() {
+            return;
+        }
+        if self.floor == Floor::Ducked && self.closing.is_empty() {
+            self.floor = Floor::Free;
+            out.push(Output::Resume {
+                sentence: self.sentence,
+            });
+        }
+        if self.closing.is_empty()
+            && !self.remark.open()
+            && self.mic_ms.saturating_sub(self.taken_ms) >= 2 * NOISE_KEPT_MS
+        {
+            self.taken_ms = self.mic_ms.saturating_sub(NOISE_KEPT_MS);
+            out.push(Output::Taken {
+                until_ms: self.taken_ms,
+            });
+        }
+    }
+
     /// The remark is finished once it has been quiet long enough.
     fn finish(&mut self, stalled: bool, out: &mut Vec<Output>) {
-        if self.stretch.is_some() || !self.closing.is_empty() || !self.remark.open() {
+        if self.talking_now() || !self.closing.is_empty() || !self.remark.open() {
+            return;
+        }
+        if self.remark.segments.is_empty() {
+            // They stopped the agent, and then there were no words after all. There is
+            // nothing to hand over, and the agent may carry on.
+            self.remark = Remark::default();
+            self.cut = self.cut && !self.waiting.is_empty();
+            if !self.cut {
+                out.push(Output::Wordless);
+            }
             return;
         }
         let text = self.remark.text();
+        let sure = self.remark.segments.last().is_some_and(|s| s.sure);
         let wait = if dangling(&text) {
             DANGLING_MS
+        } else if sure && ends_sentence(&text) {
+            FINISHED_SURE_MS
         } else {
             FINISHED_MS
         };
         if !stalled && self.mic_ms.saturating_sub(self.remark.quiet_ms) < wait {
             return;
         }
+        let doubtful = self.remark.doubtful();
         self.remark = Remark::default();
         if self.waiting.len() >= MOST_WAITING {
             self.waiting.pop_front();
@@ -730,12 +850,12 @@ impl Turns {
             }
         }
         out.push(Output::Remark { text: text.clone() });
-        self.waiting.push_back(text);
+        self.waiting.push_back(Waiting { text, doubtful });
     }
 
     /// Somebody is talking, or their remark isn't finished.
     fn busy(&self) -> bool {
-        self.stretch.is_some() || !self.closing.is_empty() || self.remark.open()
+        self.talking_now() || !self.closing.is_empty() || self.remark.open()
     }
 
     /// Queues each waiting `say`, or tells it the person cut in. One that can't be decided yet
@@ -745,7 +865,7 @@ impl Turns {
             if self.hook.is_some() {
                 return;
             }
-            let speaking = self.stretch.is_some() || !self.closing.is_empty();
+            let speaking = self.talking_now() || !self.closing.is_empty();
             let long = clock.now_ms.saturating_sub(say.since_ms) >= SAY_MS;
             let call = say.call;
             let cut_in = if !self.waiting.is_empty() || self.cut {
@@ -754,13 +874,15 @@ impl Turns {
                 }
                 true
             } else if self.busy() {
-                let real = self
-                    .stretch
-                    .as_ref()
-                    .is_some_and(|s| s.words == Words::Real)
-                    || self.closing.iter().any(|c| c.words == Words::Real);
+                let readings = || {
+                    let stretch = self.stretch.iter().map(|s| &s.reading);
+                    stretch.chain(self.closing.iter().map(|c| &c.reading))
+                };
+                let real = readings().any(|r| r.words == Words::Real);
+                let earned = readings().any(|r| r.earned);
                 let nodding = self.floor == Floor::Ducked && !self.remark.open() && !real;
-                if !nodding && !real && !long {
+                // Unsure words hold the answer back until it is known what they are.
+                if !nodding && !earned && !long {
                     return;
                 }
                 !nodding
@@ -772,12 +894,8 @@ impl Turns {
             };
             if cut_in {
                 let said = self.hand_over(call, out);
-                let said = said.filter(|said| !said.is_empty());
-                let heard_of_you = self.heard_of_you();
-                out.push(Output::CutIn {
-                    call,
-                    told: Told { said, heard_of_you },
-                });
+                let told = self.told(said);
+                out.push(Output::CutIn { call, told });
             } else {
                 self.sentence = self.sentence.saturating_add(1);
                 if self.sentences.len() >= MOST_SENTENCES {
@@ -813,15 +931,14 @@ impl Turns {
         } else {
             None
         };
-        let heard_of_you = self.heard_of_you();
-        out.push(Output::Listened {
-            call,
-            told: Told { said, heard_of_you },
-        });
+        let told = self.told(said);
+        out.push(Output::Listened { call, told });
     }
 }
 
 #[cfg(test)]
 mod random;
+#[cfg(test)]
+mod replay;
 #[cfg(test)]
 mod tests;

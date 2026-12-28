@@ -425,11 +425,13 @@ impl<O: Outside> Session<O> {
                 from_ms,
                 until_ms,
                 text,
+                sure,
                 settled,
             } => self.turn(Input::Heard {
                 from_ms,
                 until_ms,
                 text,
+                sure,
                 settled,
             }),
             SpeechEvent::Voice {
@@ -579,9 +581,23 @@ impl<O: Outside> Session<O> {
             }
             Output::Settled => step("words_settled", now, None),
             Output::HandedOver => step("words_handed_over", now, None),
+            Output::Wordless => self.wordless(),
         }
         if !taken {
             self.page_lost();
+        }
+    }
+
+    /// What stopped the agent was no words after all, so a `look` has none to wait for.
+    fn wordless(&mut self) {
+        let Some(live) = &mut self.live else { return };
+        live.seeing.told();
+        for (call, reply) in live.seeing.all_waiting_for_words() {
+            self.turn(Input::Cancel { call });
+            let news = self.news(Asker::Call(call));
+            if reply.send(Looked::CutIn(Told::default(), news)).is_err() {
+                self.untell(Asker::Call(call));
+            }
         }
     }
 

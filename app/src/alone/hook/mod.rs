@@ -139,6 +139,12 @@ fn apps(folder: &Path) -> (Vec<Greeting>, Vec<Line>) {
 
 /// What the agent is told in place of running its tool.
 fn reason(said: &str, answer: &Answer) -> Option<String> {
+    let next = if answer.unsure {
+        "Speech was not sure of these words: if they make no sense, run the tool again and say \
+         nothing."
+    } else {
+        "Answer them with say first. Run the tool again afterwards if it still makes sense."
+    };
     let heard_of_you = &answer.heard_of_you;
     let did = if answer.on_board.is_empty() {
         String::new()
@@ -172,8 +178,7 @@ fn reason(said: &str, answer: &Answer) -> Option<String> {
     };
     Some(format!(
         "The person on the whiteboard call spoke while you were working, so this tool call was \
-         held back. The person said: {said}.{heard}{did}{board}{stopped} Answer them with say first. Run the tool \
-         again afterwards if it still makes sense."
+         held back. The person said: {said}.{heard}{did}{board}{stopped} {next}"
     ))
 }
 

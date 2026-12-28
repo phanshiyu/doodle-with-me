@@ -10,6 +10,11 @@ const IDLE_MS: u64 = 800;
 const AFTER_MS: u64 = 150;
 /// How much new sound it takes to read again while somebody talks.
 const AGAIN_MS: u64 = 300;
+/// The same while the talking is new. Stopping the agent waits for the first words, so they are
+/// asked for sooner.
+const EARLY_MS: u64 = 200;
+/// How long the talking counts as new.
+const NEW_MS: u64 = 800;
 /// The longest stretch kept. Older sound is dropped.
 const LIMIT_MS: u64 = 30_000;
 
@@ -86,7 +91,9 @@ impl Listening {
     /// A reading of speech still going on, when enough of it is new.
     pub(super) fn partial(&mut self) -> Option<Job> {
         let now = self.now_ms();
-        let due = self.talking && now.saturating_sub(self.read_at_ms) >= AGAIN_MS;
+        let age = now.saturating_sub(self.speech_from_ms.unwrap_or(now));
+        let again = if age < NEW_MS { EARLY_MS } else { AGAIN_MS };
+        let due = self.talking && now.saturating_sub(self.read_at_ms) >= again;
         due.then(|| self.job(now, false))
     }
 
@@ -135,9 +142,9 @@ mod tests {
         let mut listening = Listening::default();
         hear(&mut listening, 5_000);
         listening.talking(4_900);
-        hear(&mut listening, 100);
+        hear(&mut listening, 80);
         assert_eq!(listening.partial(), None);
-        hear(&mut listening, 200);
+        hear(&mut listening, 220);
         let partial = listening.partial();
         assert!(matches!(
             partial,
@@ -157,6 +164,20 @@ mod tests {
         );
         // From 4600 ms to 5650 ms.
         assert_eq!(listening.samples(&job).len(), 1_050 * 16);
+    }
+
+    #[test]
+    fn words_are_asked_for_sooner_while_the_talking_is_new() {
+        let mut listening = Listening::default();
+        listening.talking(0);
+        let mut read_at = Vec::new();
+        for ms in (20..=1_600).step_by(20) {
+            hear(&mut listening, 20);
+            if listening.partial().is_some() {
+                read_at.push(ms);
+            }
+        }
+        assert_eq!(read_at, [200, 400, 600, 900, 1_200, 1_500]);
     }
 
     #[test]

@@ -1,0 +1,121 @@
+# Made by scripts/eval hearing. middle, low and high are over the runs of one version.
+# 6180d14: 3 runs
+# 9046f0f: 2 runs
+version	half	group	score	middle	low	high
+6180d14	judge	speech	answer_ms	660	660	660
+6180d14	judge	speech	answer_ms_p90	700	700	700
+6180d14	judge	speech	clips	42	42	42
+6180d14	judge	speech	duck_ms	140	140	140
+6180d14	judge	speech	duck_ms_p90	240	240	240
+6180d14	judge	speech	lost	1	1	1
+6180d14	judge	speech	misheard	12	12	12
+6180d14	judge	speech	peak_mb	533	533	533
+6180d14	judge	speech	stop_ms	500	480	500
+6180d14	judge	speech	stop_ms_p90	660	640	740
+6180d14	judge	speech	voice_dropped	42	42	42
+6180d14	judge	speech	words	96	96	96
+6180d14	judge	speech	wrong_words	17	17	17
+6180d14	judge	speech over noise	clips	105	105	105
+6180d14	judge	speech over noise	cut_in_missed	5	5	5
+6180d14	judge	speech over noise	duck_ms	140	140	140
+6180d14	judge	speech over noise	duck_ms_p90	300	300	300
+6180d14	judge	speech over noise	lost	9	9	9
+6180d14	judge	speech over noise	misheard	31	31	31
+6180d14	judge	speech over noise	stop_ms	460	440	480
+6180d14	judge	speech over noise	stop_ms_p90	700	660	700
+6180d14	judge	speech over noise	voice_dropped	102	102	102
+6180d14	judge	speech over noise	words	180	180	180
+6180d14	judge	speech over noise	wrong_words	64	64	64
+6180d14	judge	traps	clips	72	72	72
+6180d14	judge	traps	made_up	6	6	6
+6180d14	judge	traps	voice_dropped	10	10	10
+6180d14	judge	traps	wrongly_stopped	6	6	6
+6180d14	practice	speech	answer_ms	660	660	660
+6180d14	practice	speech	answer_ms_p90	700	680	700
+6180d14	practice	speech	clips	42	42	42
+6180d14	practice	speech	duck_ms	140	140	140
+6180d14	practice	speech	duck_ms_p90	180	180	180
+6180d14	practice	speech	lost	4	4	4
+6180d14	practice	speech	misheard	13	13	13
+6180d14	practice	speech	stop_ms	480	460	500
+6180d14	practice	speech	stop_ms_p90	720	700	760
+6180d14	practice	speech	voice_dropped	42	42	42
+6180d14	practice	speech	words	96	96	96
+6180d14	practice	speech	wrong_words	17	17	17
+6180d14	practice	speech over noise	clips	105	105	105
+6180d14	practice	speech over noise	cut_in_missed	5	5	5
+6180d14	practice	speech over noise	duck_ms	140	140	140
+6180d14	practice	speech over noise	duck_ms_p90	280	280	280
+6180d14	practice	speech over noise	lost	15	15	15
+6180d14	practice	speech over noise	misheard	36	36	36
+6180d14	practice	speech over noise	stop_ms	520	500	560
+6180d14	practice	speech over noise	stop_ms_p90	800	800	800
+6180d14	practice	speech over noise	voice_dropped	102	102	102
+6180d14	practice	speech over noise	words	300	300	300
+6180d14	practice	speech over noise	wrong_words	65	65	65
+6180d14	practice	traps	clips	72	72	72
+6180d14	practice	traps	made_up	7	6	7
+6180d14	practice	traps	voice_dropped	11	11	11
+6180d14	practice	traps	wrongly_stopped	7	7	7
+9046f0f	judge	speech	answer_marked	2	2	2
+9046f0f	judge	speech	answer_ms	460	460	460
+9046f0f	judge	speech	answer_ms_p90	500	500	500
+9046f0f	judge	speech	clips	42	42	42
+9046f0f	judge	speech	duck_ms	140	140	140
+9046f0f	judge	speech	duck_ms_p90	240	240	240
+9046f0f	judge	speech	misheard	14	14	14
+9046f0f	judge	speech	peak_mb	530	530	530
+9046f0f	judge	speech	split	1	1	1
+9046f0f	judge	speech	stop_ms	400	380	400
+9046f0f	judge	speech	stop_ms_p90	540	540	540
+9046f0f	judge	speech	voice_dropped	42	42	42
+9046f0f	judge	speech	words	96	96	96
+9046f0f	judge	speech	wrong_words	18	18	18
+9046f0f	judge	speech over noise	answer_marked	10	9	10
+9046f0f	judge	speech over noise	clips	105	105	105
+9046f0f	judge	speech over noise	cut_in_missed	6	5	6
+9046f0f	judge	speech over noise	duck_ms	140	140	140
+9046f0f	judge	speech over noise	duck_ms_p90	300	300	300
+9046f0f	judge	speech over noise	lost	8	5	8
+9046f0f	judge	speech over noise	misheard	33	32	33
+9046f0f	judge	speech over noise	split	2	1	2
+9046f0f	judge	speech over noise	stop_ms	360	360	360
+9046f0f	judge	speech over noise	stop_ms_p90	600	560	600
+9046f0f	judge	speech over noise	voice_dropped	102	102	102
+9046f0f	judge	speech over noise	words	180	180	180
+9046f0f	judge	speech over noise	wrong_words	67	62	67
+9046f0f	judge	traps	clips	72	72	72
+9046f0f	judge	traps	made_up	4	4	4
+9046f0f	judge	traps	made_up_marked	3	3	3
+9046f0f	judge	traps	voice_dropped	10	10	10
+9046f0f	judge	traps	wrongly_stopped	6	5	6
+9046f0f	practice	speech	answer_marked	7	7	7
+9046f0f	practice	speech	answer_ms	460	460	460
+9046f0f	practice	speech	answer_ms_p90	640	640	640
+9046f0f	practice	speech	clips	42	42	42
+9046f0f	practice	speech	cut_in_missed	1	1	1
+9046f0f	practice	speech	duck_ms	140	140	140
+9046f0f	practice	speech	duck_ms_p90	180	180	180
+9046f0f	practice	speech	misheard	16	16	16
+9046f0f	practice	speech	stop_ms	420	400	420
+9046f0f	practice	speech	stop_ms_p90	620	620	620
+9046f0f	practice	speech	voice_dropped	42	42	42
+9046f0f	practice	speech	words	96	96	96
+9046f0f	practice	speech	wrong_words	16	16	16
+9046f0f	practice	speech over noise	answer_marked	17	15	17
+9046f0f	practice	speech over noise	clips	105	105	105
+9046f0f	practice	speech over noise	cut_in_missed	6	6	6
+9046f0f	practice	speech over noise	duck_ms	140	140	140
+9046f0f	practice	speech over noise	duck_ms_p90	280	280	280
+9046f0f	practice	speech over noise	lost	7	4	7
+9046f0f	practice	speech over noise	misheard	46	43	46
+9046f0f	practice	speech over noise	stop_ms	440	440	440
+9046f0f	practice	speech over noise	stop_ms_p90	840	840	840
+9046f0f	practice	speech over noise	voice_dropped	102	102	102
+9046f0f	practice	speech over noise	words	300	300	300
+9046f0f	practice	speech over noise	wrong_words	68	67	68
+9046f0f	practice	traps	clips	72	72	72
+9046f0f	practice	traps	made_up	2	2	2
+9046f0f	practice	traps	made_up_marked	4	4	4
+9046f0f	practice	traps	voice_dropped	11	11	11
+9046f0f	practice	traps	wrongly_stopped	3	2	3

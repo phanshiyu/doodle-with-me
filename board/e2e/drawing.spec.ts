@@ -434,13 +434,15 @@ test("two fingers move the board and one draws", async ({ browser, browserName }
     expect(view(app).y).toBeLessThan(before.y - 60);
     expect(theirs(app)).toEqual([]);
 
-    await page.getByTitle(/Draw/).first().tap();
-    // The tool is there a moment after the tap.
-    await expect(page.getByRole("radio", { name: "Draw" })).toBeChecked();
+    // Right after a finger has moved the board, Chrome can swallow a tap: it never becomes a click.
+    // A person taps again, and so does this.
+    await expect(async () => {
+      await page.getByTitle(/Draw/).first().tap();
+      await expect(page.getByRole("radio", { name: "Draw" })).toBeChecked({ timeout: 1000 });
+    }).toPass();
     await touch("start", [[100, 300]]);
     for (let x = 100; x <= 260; x += 20) await touch("move", [[x, 320]]);
     await touch("end", []);
-    // Seen to fail once on a slow computer. Whether it was drawn at all tells the two causes apart.
     await expect.poll(() => inked(page, 180, 320), { message: "the stroke is on the board" }).toBeGreaterThan(0);
     await expect.poll(() => received(app, "shapes").flatMap((m) => m.changed.map((e) => e.type))).toEqual(["freedraw"]);
     await page.screenshot({ path: join(SHOTS, "phone-touch.png") });
