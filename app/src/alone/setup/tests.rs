@@ -63,9 +63,8 @@ if sys.argv[1] == "bootstrap":
         sys.exit(5)
     arguments = plistlib.load(open(sys.argv[3], "rb"))["ProgramArguments"]
     port = arguments[arguments.index("--port") + 1]
-    code = "import socket,sys,time\\ns=socket.create_server(('127.0.0.1',int(sys.argv[1])))\\ntime.sleep(60)"
-    code = code.replace("\\\\n", "\\n")
-    child = subprocess.Popen([sys.executable, "-c", code, port], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    serve = [sys.executable, "-m", "http.server", port, "--bind", "127.0.0.1"]
+    child = subprocess.Popen(serve, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     open(running, "w").write(str(child.pid))
 elif sys.argv[1] == "bootout":
     if not os.path.exists(running):
