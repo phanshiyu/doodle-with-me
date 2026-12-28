@@ -4,9 +4,10 @@
 
 use std::collections::BTreeMap;
 
+use crate::domain::page::Head;
 use crate::scene::{Point, Rect, length, path_of};
 
-use super::geometry::{FONT, room};
+use super::geometry::{FONT, count, room};
 use super::nodes::words_at;
 use super::{Piece, TITLE_KEY, is_area};
 
@@ -28,6 +29,10 @@ pub(super) const LINE_HEAD: f64 = 22.0;
 pub(super) const CROSSING: f64 = 30.0;
 /// No two arrows cross this near a corner of either.
 pub(super) const CORNER: f64 = 8.0;
+/// The least of the last stretch into an end that has a mark: any less and the mark is tiny.
+pub(super) const HEAD_ROOM: f64 = 24.0;
+/// The least between the two sides of an arrow from a thing back to itself.
+pub(super) const LOOP_WIDE: f64 = 24.0;
 /// How far the copies of a stack reach past it.
 pub(super) const STACK: f64 = 16.0;
 
@@ -60,7 +65,8 @@ pub(super) fn name_at(area: Rect, label: &str) -> Rect {
 /// A promise broken, and by what, in the diagram's own names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Broken {
-    /// `shapes`, `through`, `words`, `beside`, `line` or `crossing`.
+    /// `shapes`, `through`, `words`, `beside`, `line`, `crossing`, `touching`, `edge`, `head` or
+    /// `loop`.
     pub(crate) rule: &'static str,
     pub(crate) what: String,
     /// The keys of what the arrow that broke it joins, when an arrow did.
@@ -77,6 +83,8 @@ struct Shape<'a> {
 struct Way<'a> {
     piece: &'a Piece,
     path: Vec<Point>,
+    /// The ends and the places where it turns: the points put there for the words are left out.
+    turns: Vec<Point>,
     words: Option<Rect>,
     ends: [&'a str; 2],
 }
@@ -88,9 +96,75 @@ fn parts_of(path: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
     })
 }
 
-/// How far along `a` to `b` the stretch `c` to `d` runs closer than [`APART`], the two being
+/// The ends of a way and the points where it turns.
+pub(super) fn turns_of(path: &[Point]) -> Vec<Point> {
+    let mut found: Vec<Point> = Vec::with_capacity(path.len());
+    for &next in path {
+        if let [.., before, last] = found.as_slice() {
+            let (run, rise) = (last.0 - before.0, last.1 - before.1);
+            let (over, up) = (next.0 - last.0, next.1 - last.1);
+            // On the same line, going the same way: `last` is no turn.
+            let turn = run.mul_add(up, -(rise * over));
+            if turn.abs() < run.hypot(rise).max(1.0) && run.mul_add(over, rise * up) >= 0.0 {
+                found.pop();
+            }
+        }
+        found.push(next);
+    }
+    found
+}
+
+/// How far a point is from the nearest point of a way.
+fn away(point: Point, path: &[Point]) -> f64 {
+    parts_of(path)
+        .map(|(a, b)| {
+            let (run, rise) = (b.0 - a.0, b.1 - a.1);
+            let along = (point.0 - a.0).mul_add(run, (point.1 - a.1) * rise);
+            let at = (along / run.mul_add(run, rise * rise).max(1e-9)).clamp(0.0, 1.0);
+            (run.mul_add(at, a.0) - point.0).hypot(rise.mul_add(at, a.1) - point.1)
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// `path` with points added so that `middle`, on its stretch `part`, is in the middle of them,
+/// where the page writes an arrow's words. The two points next to the words are `half` from it,
+/// and any more that are needed stand between them, so that the ends keep their length.
+pub(super) fn around(path: &[Point], part: usize, middle: Point, half: f64) -> Vec<Point> {
+    let (Some(&a), Some(&b)) = (path.get(part), path.get(part.saturating_add(1))) else {
+        return path.to_vec();
+    };
+    let toward = |p: Point, far: f64| {
+        let by = far / (p.0 - middle.0).hypot(p.1 - middle.1).max(1.0);
+        (
+            (p.0 - middle.0).mul_add(by, middle.0),
+            (p.1 - middle.1).mul_add(by, middle.1),
+        )
+    };
+    let mut before: Vec<Point> = path.iter().take(part.saturating_add(1)).copied().collect();
+    let mut after: Vec<Point> = path.iter().skip(part.saturating_add(1)).copied().collect();
+    let more = before.len().abs_diff(after.len());
+    let short_before = before.len() < after.len();
+    let step = half / count(more.saturating_add(2));
+    before.push(toward(a, half));
+    let mut near = vec![toward(b, half)];
+    for i in 1..=more {
+        let far = step.mul_add(-count(i), half);
+        if short_before {
+            before.push(toward(a, far));
+        } else {
+            near.push(toward(b, far));
+        }
+    }
+    before.push(toward(a, step));
+    near.push(toward(b, step));
+    before.extend(near.into_iter().rev());
+    before.append(&mut after);
+    before
+}
+
+/// How far along `a` to `b` the stretch `c` to `d` runs closer than `apart`, the two being
 /// nearly parallel.
-fn alongside((from, to): (Point, Point), (start, end): (Point, Point)) -> f64 {
+fn alongside((from, to): (Point, Point), (start, end): (Point, Point), apart: f64) -> f64 {
     let (run, rise) = (to.0 - from.0, to.1 - from.1);
     let long = run.hypot(rise);
     let (over, up) = (end.0 - start.0, end.1 - start.1);
@@ -101,7 +175,7 @@ fn alongside((from, to): (Point, Point), (start, end): (Point, Point)) -> f64 {
     }
     let along = |p: Point| (p.0 - from.0).mul_add(run, (p.1 - from.1) * rise) / long;
     let beside = |p: Point| (p.0 - from.0).mul_add(rise, -((p.1 - from.1) * run)).abs() / long;
-    if beside(start).min(beside(end)) >= APART - 0.5 {
+    if beside(start).min(beside(end)) >= apart - 0.5 {
         return 0.0;
     }
     let (first, last) = (along(start).min(along(end)), along(start).max(along(end)));
@@ -167,6 +241,8 @@ struct Board<'a> {
     /// The names of areas and the diagram's own: nothing goes through them.
     names: Vec<(Rect, &'a str)>,
     ways: Vec<Way<'a>>,
+    /// The one arrow to look at, when only what it has a part in is asked for.
+    only: Option<usize>,
     found: Vec<Broken>,
 }
 
@@ -217,9 +293,11 @@ impl<'a> Board<'a> {
                 let path = path_of(&piece.mark);
                 let words =
                     (!piece.mark.label.is_empty()).then(|| words_at(&path, &piece.mark.label));
+                let turns = turns_of(&path);
                 Some(Way {
                     piece,
                     path,
+                    turns,
                     words,
                     ends: [from, to],
                 })
@@ -230,8 +308,14 @@ impl<'a> Board<'a> {
             shapes,
             names,
             ways,
+            only: None,
             found: Vec::new(),
         }
+    }
+
+    /// Whether what arrow `i` does is asked for.
+    fn asked(&self, i: usize) -> bool {
+        self.only.is_none_or(|one| one == i)
     }
 
     fn broke(&mut self, rule: &'static str, what: String) {
@@ -273,9 +357,9 @@ impl<'a> Board<'a> {
 
     fn ways_clear(&mut self) {
         let mut through = Vec::new();
-        for way in &self.ways {
+        for (i, way) in self.ways.iter().enumerate() {
             let name = &way.piece.name;
-            for shape in &self.shapes {
+            for shape in self.shapes.iter().filter(|_| self.asked(i)) {
                 let number = shape.number.filter(|n| n.crossed(&way.path));
                 if number.is_some() {
                     through.push(format!("{name} through the number of {}", shape.piece.name));
@@ -286,12 +370,15 @@ impl<'a> Board<'a> {
                     through.push(format!("{name} by {}", shape.piece.name));
                 }
             }
-            for (at, of) in &self.names {
+            for (at, of) in self.names.iter().filter(|_| self.asked(i)) {
                 if at.crossed(&way.path) {
                     through.push(format!("{name} through the name of {of}"));
                 }
             }
-            for other in &self.ways {
+            for (j, other) in self.ways.iter().enumerate() {
+                if !self.asked(i) && !self.asked(j) {
+                    continue;
+                }
                 let words = other.words.filter(|w| w.crossed(&way.path));
                 if other.piece.key != way.piece.key && words.is_some() {
                     through.push(format!("{name} through the words of {}", other.piece.name));
@@ -315,21 +402,25 @@ impl<'a> Board<'a> {
             let Some(words) = way.words else { continue };
             let name = &way.piece.name;
             let around = words.grown(AIR);
-            for shape in &self.shapes {
+            for shape in self.shapes.iter().filter(|_| self.asked(i)) {
                 let number = shape.number.is_some_and(|n| n.shared(around) > 0.0);
                 if number || shape.full.shared(around) > 0.0 {
                     lies.push(format!("words of {name} on {}", shape.piece.name));
                 }
             }
-            for (at, of) in &self.names {
+            for (at, of) in self.names.iter().filter(|_| self.asked(i)) {
                 if at.shared(around) > 0.0 {
                     lies.push(format!("words of {name} on the name of {of}"));
                 }
             }
-            if let Some((_, of)) = edges.iter().find(|(edge, _)| edge.shared(words) > 0.0) {
+            let on = edges.iter().find(|(edge, _)| edge.shared(words) > 0.0);
+            if let Some((_, of)) = on.filter(|_| self.asked(i)) {
                 lies.push(format!("words of {name} on the edge of {of}"));
             }
-            for other in self.ways.iter().skip(i.saturating_add(1)) {
+            for (j, other) in self.ways.iter().enumerate().skip(i.saturating_add(1)) {
+                if !self.asked(i) && !self.asked(j) {
+                    continue;
+                }
                 if other.words.is_some_and(|o| o.shared(around) > 0.0) {
                     lies.push(format!("words of {name} on those of {}", other.piece.name));
                 }
@@ -342,7 +433,7 @@ impl<'a> Board<'a> {
 
     fn lines_seen(&mut self) {
         let mut hidden = Vec::new();
-        for way in &self.ways {
+        for (_, way) in self.ways.iter().enumerate().filter(|&(i, _)| self.asked(i)) {
             let stacks: Vec<Rect> = self
                 .shapes
                 .iter()
@@ -368,11 +459,21 @@ impl<'a> Board<'a> {
     fn pairs(&mut self) {
         let mut found = Vec::new();
         for (i, a) in self.ways.iter().enumerate() {
-            for b in self.ways.iter().skip(i.saturating_add(1)) {
+            for (j, b) in self.ways.iter().enumerate().skip(i.saturating_add(1)) {
+                if !self.asked(i) && !self.asked(j) {
+                    continue;
+                }
                 let mut beside: f64 = 0.0;
-                for one in parts_of(&a.path) {
-                    for other in parts_of(&b.path) {
-                        beside = beside.max(alongside(one, other));
+                let touches = |one: &[Point], other: &[Point]| {
+                    one.iter().any(|&p| away(p, other) < CORNER - 0.5)
+                };
+                if touches(&a.turns, &b.turns) || touches(&b.turns, &a.turns) {
+                    let what = format!("{} and {}", a.piece.name, b.piece.name);
+                    found.push(("touching", what));
+                }
+                for one in parts_of(&a.turns) {
+                    for other in parts_of(&b.turns) {
+                        beside = beside.max(alongside(one, other, APART));
                         if let Some((at, angle)) = crossing(one, other) {
                             let cornered = [&a.path, &b.path].iter().any(|path| {
                                 path.iter()
@@ -399,6 +500,91 @@ impl<'a> Board<'a> {
             self.broke(rule, what);
         }
     }
+
+    /// Arrows that run beside the edge of an area, where line and edge read as one.
+    fn edges_clear(&mut self) {
+        let areas: Vec<(&str, [(Point, Point); 4])> = self
+            .all
+            .values()
+            .filter(|p| is_area(&p.key))
+            .map(|p| (p.name.as_str(), sides(p.rect())))
+            .collect();
+        let mut found = Vec::new();
+        for (_, way) in self.ways.iter().enumerate().filter(|&(i, _)| self.asked(i)) {
+            for (of, edges) in &areas {
+                let runs = edges.iter().any(|&edge| {
+                    let along: f64 = parts_of(&way.turns)
+                        .map(|part| alongside(edge, part, APART).max(0.0))
+                        .sum();
+                    along > ALONGSIDE
+                });
+                if runs {
+                    found.push(format!("{} along the edge of {of}", way.piece.name));
+                }
+            }
+        }
+        for what in found {
+            self.broke("edge", what);
+        }
+    }
+
+    /// Marks at the ends of arrows that have no room to be drawn in full.
+    fn heads_full(&mut self) {
+        let mut found = Vec::new();
+        for (_, way) in self.ways.iter().enumerate().filter(|&(i, _)| self.asked(i)) {
+            let marked = |mark: Option<Head>| mark.is_some_and(|m| m != Head::None);
+            let long = |part: Option<(Point, Point)>| {
+                part.is_none_or(|(a, b)| (b.0 - a.0).hypot(b.1 - a.1) >= HEAD_ROOM - 0.5)
+            };
+            let first = marked(way.piece.mark.tail) && !long(parts_of(&way.path).next());
+            let last = marked(way.piece.mark.head) && !long(parts_of(&way.path).last());
+            if first || last {
+                found.push(way.piece.name.clone());
+            }
+        }
+        for what in found {
+            self.broke("head", what);
+        }
+    }
+
+    /// An arrow from a thing back to itself has to be seen as a loop: outside it, and open.
+    fn loops_open(&mut self) {
+        let mut found = Vec::new();
+        for (_, way) in self.ways.iter().enumerate().filter(|&(i, _)| self.asked(i)) {
+            if way.ends[0] != way.ends[1] {
+                continue;
+            }
+            let ends = way.turns.first().zip(way.turns.last());
+            let shut = ends.is_some_and(|(a, b)| (b.0 - a.0).hypot(b.1 - a.1) < LOOP_WIDE - 0.5);
+            let thin = parts_of(&way.turns).enumerate().any(|(i, one)| {
+                parts_of(&way.turns)
+                    .skip(i.saturating_add(2))
+                    // Sides, not the little step of a jog: as with two arrows.
+                    .any(|other| alongside(one, other, LOOP_WIDE) > ALONGSIDE)
+            });
+            let inside = self
+                .all
+                .get(way.ends[0])
+                .is_some_and(|p| p.rect().grown(-1.0).crossed(&way.path));
+            if shut || thin || inside {
+                found.push(way.piece.name.clone());
+            }
+        }
+        for what in found {
+            self.broke("loop", what);
+        }
+    }
+}
+
+/// The four sides of an area, as stretches.
+pub(super) fn sides(area: Rect) -> [(Point, Point); 4] {
+    let (left, top, right, bottom) = (area.x, area.y, area.right(), area.bottom());
+    [
+        ((left, top), (right, top)),
+        ((left, bottom), (right, bottom)),
+        ((left, top), (left, bottom)),
+        ((right, top), (right, bottom)),
+    ]
 }
 
 /// Whether the points near `at` are on a straight run of the way: points put there for the words
@@ -415,14 +601,32 @@ fn straight_at(path: &[Point], at: Point) -> bool {
     })
 }
 
+impl Board<'_> {
+    fn arrows(&mut self) {
+        self.ways_clear();
+        self.words_clear();
+        self.lines_seen();
+        self.pairs();
+        self.edges_clear();
+        self.heads_full();
+        self.loops_open();
+    }
+}
+
 /// Every promise the pieces of a graph break. `countable` for a flowchart, where any shape may
 /// be given a number later.
 pub(super) fn broken(pieces: &[Piece], countable: bool) -> Vec<Broken> {
     let mut board = Board::new(pieces, countable);
     board.shapes_apart();
-    board.ways_clear();
-    board.words_clear();
-    board.lines_seen();
-    board.pairs();
+    board.arrows();
     board.found
+}
+
+/// How many promises are broken that the arrow with this key has a part in: what changing only
+/// that arrow can change.
+pub(super) fn broken_with(pieces: &[Piece], countable: bool, key: &str) -> usize {
+    let mut board = Board::new(pieces, countable);
+    board.only = board.ways.iter().position(|w| w.piece.key == key);
+    board.arrows();
+    board.found.len()
 }

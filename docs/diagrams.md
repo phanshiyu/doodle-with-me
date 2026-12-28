@@ -163,6 +163,12 @@ Every flowchart, state diagram and tables plan is checked before anything is dra
 - No words lie on a shape, a line or other words.
 - Nothing is squeezed. Shapes stand at least 40 pixels apart, an arrow passes at least 14 from a shape it doesn't join, words have 2 pixels round them, and every arrow shows at least 14 pixels of line before its words and 22 after them, where the head is.
 - Where two arrows have to cross, they cross at more than 30 degrees, not at a corner and not under words.
+- No two arrows touch. Neither an end nor a corner of one comes within 8 pixels of another.
+- No arrow runs closer than 14 pixels beside the edge of an area for more than 20. It may cross it.
+- The last stretch into a shape is at least 24 pixels, so that the head has room. So is the first one where the start has a mark too, as between tables.
+- An arrow from a shape back to itself has its two ends at least 24 apart and its long sides too, and stays outside the shape.
+
+Last, arrows are tidied: where the two ends face each other an arrow is drawn straight, and little steps are taken out, as long as nothing above gets worse.
 
 In a flowchart, lines and words also keep off where a stack and its number would be, since a count can be given later. Shapes are not moved further apart for it, so a stack given later takes 16 of the 40 pixels between two of them.
 

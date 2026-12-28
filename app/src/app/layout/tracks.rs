@@ -4,14 +4,17 @@
 //! where two cross, both go straight on. What can't be laid is given more room and tried again.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
 
-use crate::scene::{CELL, Point, Rect};
+use crate::scene::{CELL, Point, Rect, pixel};
 
 use super::geometry::count;
 use super::graph::{End, Input, Placed};
 use super::keep;
-use super::promises::{AIR, APART, CLEAR, LINE_HEAD, SHAPE_GAP, STACK, borders, count_at, name_at};
+use super::promises::{
+    AIR, APART, CLEAR, HEAD_ROOM, LINE_HEAD, LOOP_WIDE, SHAPE_GAP, STACK, around, borders,
+    count_at, name_at, sides, turns_of,
+};
 
 /// The room between two tracks: more than two arrows side by side must have.
 const TRACK: f64 = 16.0;
@@ -33,6 +36,9 @@ const UPRIGHT: u8 = 4;
 const CORNER: u8 = 8;
 /// No words go over a point: something is there, or within a track of it.
 const WORDLESS: u8 = 16;
+/// No line runs level here, nor upright: an area's edge is just beside.
+const NO_LEVEL: u8 = 32;
+const NO_UPRIGHT: u8 = 64;
 
 /// The cost of a turn and of crossing another arrow, in steps of a track.
 const TURN: u32 = 6;
@@ -118,8 +124,10 @@ struct Grid {
     written: Vec<Rect>,
 }
 
+/// The first whole number of tracks that is at least `tracks`, and no more than [`MOST`]. Asked
+/// at every step of every search, so worked out rather than counted up to.
 fn number_of(tracks: f64) -> usize {
-    (0..MOST).find(|&n| count(n) >= tracks).unwrap_or(MOST)
+    usize::try_from(pixel(tracks.ceil())).map_or(0, |n| n.min(MOST))
 }
 
 impl Grid {
@@ -179,6 +187,18 @@ impl Grid {
         self.node(column.checked_add_signed(dx)?, row.checked_add_signed(dy)?)
     }
 
+    /// The point `steps` further on from `node`, if the grid reaches it.
+    fn further(&self, node: usize, way: usize, steps: usize) -> Option<usize> {
+        let columns = self.columns.max(1);
+        let (row, column) = (node.checked_div(columns)?, node.checked_rem(columns)?);
+        let (dx, dy) = *WAYS.get(way)?;
+        let by = isize::try_from(steps).ok()?;
+        self.node(
+            column.checked_add_signed(dx.saturating_mul(by))?,
+            row.checked_add_signed(dy.saturating_mul(by))?,
+        )
+    }
+
     /// The tracks whose points are within `from` to `to`.
     fn span(from: f64, to: f64, start: f64, most: usize) -> std::ops::Range<usize> {
         let first = number_of(((from - start) / TRACK).ceil().max(0.0));
@@ -206,13 +226,45 @@ impl Grid {
 
     /// Whether a line going `way` may come to `node`.
     fn open(&self, node: usize, way: usize) -> bool {
-        let taken = if level(way) { LEVEL } else { UPRIGHT };
+        let taken = if level(way) {
+            LEVEL | NO_LEVEL
+        } else {
+            UPRIGHT | NO_UPRIGHT
+        };
         self.mark(node) & (SHUT | CORNER | taken) == 0
     }
 
     /// Whether a line may turn here: no other arrow passes or turns here.
     fn free(&self, node: usize) -> bool {
         self.mark(node) & (LEVEL | UPRIGHT | CORNER) == 0
+    }
+
+    /// Keeps lines from running beside the edges of an area. They may still cross them.
+    fn beside(&mut self, area: Rect) {
+        for ((a, b), (from, to)) in sides(area).into_iter().map(|side| (side, side)) {
+            let near = APART - 0.5;
+            let strip = Rect::new(a.0, a.1, b.0 - a.0, b.1 - a.1);
+            let level_side = (to.1 - from.1).abs() < 1.0;
+            let (strip, flag) = if level_side {
+                (
+                    Rect::new(strip.x, strip.y - near, strip.width, near * 2.0),
+                    NO_LEVEL,
+                )
+            } else {
+                (
+                    Rect::new(strip.x - near, strip.y, near * 2.0, strip.height),
+                    NO_UPRIGHT,
+                )
+            };
+            self.mark_over(strip, flag);
+        }
+    }
+
+    /// Whether the way from a port to its first track is long enough to turn at once: a head
+    /// drawn on a shorter stretch is tiny.
+    fn roomy(&self, port: &Port) -> bool {
+        let at = self.at(port.node);
+        (at.0 - port.edge.0).hypot(at.1 - port.edge.1) >= HEAD_ROOM - 0.5
     }
 
     /// Keeps words off `rect` and a track round it, so that words reaching onto it can be told
@@ -347,6 +399,8 @@ impl Room {
     }
 }
 
+/// How hurried the search for an arrow's way is.
+const HASTE: u32 = 3;
 /// The most states one search looks at, for each point of the grid: an arrow that needs more has
 /// no good way. A long arrow across a large diagram needs most of them.
 const PATIENCE: usize = 3;
@@ -358,6 +412,9 @@ struct Search<'a> {
     words: Option<[(f64, f64); 2]>,
     room: &'a mut Room,
     goal: Rect,
+    /// How much a step towards the goal counts beyond the way so far: the more, the fewer states
+    /// are looked at, for a way hardly longer.
+    haste: u32,
 }
 
 /// A state is a node, the way the line is going there, and what has become of the words.
@@ -393,9 +450,7 @@ impl Search<'_> {
         let far = (goal.x - x).max(x - goal.right()).max(0.0)
             + (goal.y - y).max(y - goal.bottom()).max(0.0);
         let ahead = u32::try_from(number_of((far / TRACK).floor().max(0.0))).unwrap_or(0);
-        // Heading for the goal counts for a little more than the way so far: far fewer
-        // states are looked at, for a way hardly longer.
-        let heading = ahead.saturating_mul(2);
+        let heading = ahead.saturating_mul(self.haste);
         self.room
             .queue
             .push(Reverse((cost.saturating_add(heading), cost, to)));
@@ -436,6 +491,23 @@ impl Search<'_> {
             let long = if level(way) { wide } else { tall };
             let need = LINE_HEAD.mul_add(2.0, long);
             let steps = number_of((need / TRACK).ceil());
+            // Off the grid, or as cheap a way to the far end already: nothing to look for, and
+            // looking is the dear part.
+            let Some(end) = self.grid.further(start, way, steps) else {
+                continue;
+            };
+            let written = state(end, way, kind.saturating_add(1));
+            let least = cost
+                .saturating_add(u32::try_from(steps).unwrap_or(0))
+                .saturating_add(u32::try_from(kind).unwrap_or(0));
+            if self
+                .room
+                .cost
+                .get(written)
+                .is_some_and(|&best| best <= least)
+            {
+                continue;
+            }
             let mut node = start;
             let mut crossed = 0_u32;
             let mut reached = 0_usize;
@@ -455,19 +527,23 @@ impl Search<'_> {
             if reached < steps {
                 continue;
             }
+            // Short lines are read a little less easily.
+            let dear = least.saturating_add(crossed.saturating_mul(CROSS));
+            if self
+                .room
+                .cost
+                .get(written)
+                .is_some_and(|&best| best <= dear)
+            {
+                continue;
+            }
             let (a, b) = (self.grid.at(start), self.grid.at(node));
             let (x, y) = (f64::midpoint(a.0, b.0), f64::midpoint(a.1, b.1));
             let room = Rect::new(x - wide / 2.0, y - tall / 2.0, wide, tall);
             if !self.grid.clear(room) || self.passed(from, room) {
                 continue;
             }
-            let steps = u32::try_from(steps).unwrap_or(0);
-            // Short lines are read a little less easily.
-            let dear = cost
-                .saturating_add(steps)
-                .saturating_add(crossed.saturating_mul(CROSS))
-                .saturating_add(u32::try_from(kind).unwrap_or(0));
-            self.reach(state(node, way, kind.saturating_add(1)), from, dear);
+            self.reach(written, from, dear);
         }
     }
 
@@ -477,6 +553,12 @@ impl Search<'_> {
         from: &[Port],
         to: &BTreeMap<usize, Port>,
     ) -> Option<(Vec<usize>, Port, Port)> {
+        // The first stretch out of a thing has to hold a head.
+        let short: BTreeSet<(usize, usize)> = from
+            .iter()
+            .filter(|p| !self.grid.roomy(p))
+            .map(|p| (p.node, p.out))
+            .collect();
         for port in from {
             let start = state(port.node, port.out, 0);
             let cost = self.room.cost.get_mut(start)?;
@@ -498,7 +580,7 @@ impl Search<'_> {
             if let Some(&end) = to.get(&node)
                 && arrived
                 && back(end.out) != way ^ 1
-                && (back(end.out) == way || self.grid.free(node))
+                && (back(end.out) == way || self.grid.free(node) && self.grid.roomy(&end))
             {
                 let mut states = vec![at];
                 let mut now = at;
@@ -518,8 +600,9 @@ impl Search<'_> {
                     return Some((states, start, end));
                 }
             }
+            let cramped = written == 0 && short.contains(&(node, way));
             for turn in 0..4 {
-                if turn == back(way) || (turn != way && !self.grid.free(node)) {
+                if turn == back(way) || (turn != way && (cramped || !self.grid.free(node))) {
                     continue;
                 }
                 let Some(next) = self.grid.next(node, turn) else {
@@ -548,6 +631,7 @@ impl Grid {
         from: &[Port],
         to: &[Port],
         words: Option<[(f64, f64); 2]>,
+        haste: u32,
         room: &mut Room,
     ) -> Option<(Laid, Trace)> {
         let ends: BTreeMap<usize, Port> = to.iter().map(|p| (p.node, *p)).collect();
@@ -565,9 +649,44 @@ impl Grid {
             words,
             room,
             goal,
+            haste,
         };
         let (states, start, end) = search.run(from, &ends)?;
         Some(self.take(&states, start, end, words))
+    }
+
+    /// An arrow from a thing back to itself, round one of its corners: out of one side and in
+    /// by the next, so that it is seen as a loop and not as two lines side by side.
+    fn lay_loop(
+        &mut self,
+        ports: &[Port],
+        rect: Rect,
+        words: Option<[(f64, f64); 2]>,
+        room: &mut Room,
+    ) -> Option<(Laid, Trace)> {
+        // Not from right at a corner: the two ends would all but meet round it.
+        let near = |a: f64, b: f64, x: f64| (x - a).abs().min((x - b).abs()) < LOOP_WIDE * 0.7;
+        let ports: Vec<Port> = ports
+            .iter()
+            .filter(|p| {
+                if level(p.out) {
+                    !near(rect.y, rect.bottom(), p.edge.1)
+                } else {
+                    !near(rect.x, rect.right(), p.edge.0)
+                }
+            })
+            .copied()
+            .collect();
+        (0..4).find_map(|side| {
+            let from: Vec<Port> = ports.iter().filter(|p| p.out == side).copied().collect();
+            let to: Vec<Port> = ports
+                .iter()
+                .filter(|p| level(p.out) != level(side))
+                .copied()
+                .collect();
+            // Short, and easily spoiled by hurrying: a loop is looked for with care.
+            self.lay(&from, &to, words, 1, room)
+        })
     }
 
     fn take(
@@ -640,7 +759,8 @@ impl Grid {
                 self.mark_over(Rect::new(x - near, y - near, near * 2.0, near * 2.0), flag);
             }
         }
-        for corner in kept.path.iter().skip(1).rev().skip(1) {
+        // Nothing turns or passes at its ends or where it turns.
+        for corner in turns_of(&kept.path) {
             self.mark_over(
                 Rect::new(
                     corner.0 - CORNERED,
@@ -688,41 +808,16 @@ fn with_middle(path: &[Point], middle: Point) -> Vec<Point> {
     let (Some(&a), Some(&b)) = (path.get(part), path.get(part.saturating_add(1))) else {
         return path.to_vec();
     };
-    // The two points next to the words are as far from them as each other, so that the middle
-    // of the points is where the words were given room.
     let reach = |p: Point| (p.0 - middle.0).hypot(p.1 - middle.1);
-    let half = reach(a).min(reach(b)) / 2.0;
-    let toward = |p: Point| {
-        let by = half / reach(p).max(1.0);
-        (
-            (p.0 - middle.0).mul_add(by, middle.0),
-            (p.1 - middle.1).mul_add(by, middle.1),
-        )
-    };
-    let mut before: Vec<Point> = path.iter().take(part.saturating_add(1)).copied().collect();
-    let mut after: Vec<Point> = path.iter().skip(part.saturating_add(1)).copied().collect();
-    before.push(toward(a));
-    after.insert(0, toward(b));
-    while before.len() < after.len() {
-        let last = before.last().copied().unwrap_or(middle);
-        let prior = before.iter().rev().nth(1).copied().unwrap_or(last);
-        let extra = (
-            f64::midpoint(last.0, prior.0),
-            f64::midpoint(last.1, prior.1),
-        );
-        before.insert(before.len().saturating_sub(1), extra);
+    let mut half = reach(a).min(reach(b)) / 2.0;
+    // At an end of the arrow, what is left of the stretch has to hold its head.
+    if part == 0 {
+        half = half.min(reach(a) - HEAD_ROOM);
     }
-    while after.len() < before.len() {
-        let first = after.first().copied().unwrap_or(middle);
-        let next = after.get(1).copied().unwrap_or(first);
-        let extra = (
-            f64::midpoint(first.0, next.0),
-            f64::midpoint(first.1, next.1),
-        );
-        after.insert(1.min(after.len()), extra);
+    if part.saturating_add(2) == path.len() {
+        half = half.min(reach(b) - HEAD_ROOM);
     }
-    before.extend(after);
-    before
+    around(path, part, middle, half.max(1.0))
 }
 
 fn rect_of(placed: &Placed, end: End) -> Rect {
@@ -764,6 +859,44 @@ fn with_stack(solid: &Solid, n: usize, rect: Rect) -> Rect {
     }
 }
 
+impl Grid {
+    /// Lays one of the arrows asked for, between the things it joins as they stand.
+    fn lay_wanted(
+        &mut self,
+        input: &Input,
+        placed: &Placed,
+        solid: &Solid,
+        arrow: &Wanted,
+        room: &mut Room,
+    ) -> Option<(Laid, Trace)> {
+        let ports = |one: End, other: End| {
+            let inward = matches!(one, End::Area(_)) && input.chain(other).contains(&one);
+            let round = matches!(one, End::Node(n) if solid.rounded.get(n) == Some(&true));
+            self.ports(
+                rect_of(placed, one),
+                full_of(placed, solid, one),
+                inward,
+                round,
+            )
+        };
+        let (from, to) = (ports(arrow.from, arrow.to), ports(arrow.to, arrow.from));
+        if arrow.from == arrow.to {
+            self.lay_loop(&from, rect_of(placed, arrow.from), arrow.words, room)
+        } else {
+            self.lay(&from, &to, arrow.words, HASTE, room)
+        }
+    }
+}
+
+/// A thing with the copies of its stack, if it is a part.
+fn full_of(placed: &Placed, solid: &Solid, end: End) -> Rect {
+    let rect = rect_of(placed, end);
+    match end {
+        End::Node(n) => with_stack(solid, n, rect),
+        End::Area(_) => rect,
+    }
+}
+
 /// The arrows on tracks, as the parts stand. `Err` names one that could not be laid.
 fn lay_all(
     input: &Input,
@@ -773,13 +906,6 @@ fn lay_all(
     stay: &[Option<Kept>],
     rip_ups: usize,
 ) -> Result<Vec<Laid>, usize> {
-    let full = |end: End| {
-        let rect = rect_of(placed, end);
-        match end {
-            End::Node(n) => with_stack(solid, n, rect),
-            End::Area(_) => rect,
-        }
-    };
     let closed = shut_to_all(placed, solid);
     let all = placed
         .parts
@@ -804,9 +930,12 @@ fn lay_all(
     let Some(mut bare) = Grid::new(all, closed) else {
         return Err(0);
     };
-    // Lines cross the edges of areas; words don't lie on them.
-    for edge in placed.frames.iter().flat_map(|f| borders(*f)) {
-        bare.wordless(edge);
+    // Lines cross the edges of areas, but don't run beside them; words don't lie on them.
+    for frame in &placed.frames {
+        bare.beside(*frame);
+        for edge in borders(*frame) {
+            bare.wordless(edge);
+        }
     }
     for kept in stay.iter().flatten() {
         bare.keep(kept);
@@ -821,15 +950,8 @@ fn lay_all(
     let mut left = rip_ups;
     while let Some(i) = waiting.pop_front() {
         let Some(arrow) = wanted.get(i) else { continue };
-        let inside =
-            |one: End, other: End| matches!(one, End::Area(_)) && input.chain(other).contains(&one);
-        let round = |end: End| matches!(end, End::Node(n) if solid.rounded.get(n) == Some(&true));
-        let ports = |one: End, other: End| {
-            let inward = inside(one, other);
-            grid.ports(rect_of(placed, one), full(one), inward, round(one))
-        };
-        let (from, to) = (ports(arrow.from, arrow.to), ports(arrow.to, arrow.from));
-        if let Some(laid) = grid.lay(&from, &to, arrow.words, &mut room) {
+        let laid = grid.lay_wanted(input, placed, solid, arrow, &mut room);
+        if let Some(laid) = laid {
             if let Some(slot) = found.get_mut(i) {
                 *slot = Some(laid);
             }
@@ -843,7 +965,7 @@ fn lay_all(
         *times = times.saturating_add(1);
         left = left.saturating_sub(1);
         let around = count(*times).mul_add(4.0 * TRACK, CLEAR);
-        let near = [arrow.from, arrow.to].map(|end| full(end).grown(around));
+        let near = [arrow.from, arrow.to].map(|end| full_of(placed, solid, end).grown(around));
         let again = take_up(&mut found, &near);
         if again.is_empty() {
             return Err(i);

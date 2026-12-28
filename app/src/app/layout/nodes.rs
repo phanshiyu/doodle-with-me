@@ -15,6 +15,7 @@ use super::promises::{self, AIR, STACK, borders, count_at};
 use super::route::{self, Minding};
 use super::score::{self, Score};
 use super::snap;
+use super::tidy;
 use super::tracks::{self, Laid, Solid, Wanted};
 
 /// The size of the lines of a table.
@@ -320,45 +321,19 @@ pub(super) fn labelled(
         return (path.to_vec(), rect((0.0, 0.0)));
     };
     let centre = middle(part, at);
-    // The points before the words and after them have to be as many as each other.
-    let half = at.min(1.0 - at).min(0.2);
-    let (from, to) = (middle(part, at - half), middle(part, at + half));
-    let mut before: Vec<Point> = path
-        .iter()
-        .take(chosen.saturating_add(1))
-        .copied()
-        .collect();
-    let mut after: Vec<Point> = path
-        .iter()
-        .skip(chosen.saturating_add(1))
-        .copied()
-        .collect();
-    before.push(from);
-    after.insert(0, to);
-    while before.len() < after.len() {
-        let extra = before.last().copied().map(|last| {
-            let prior = before.iter().rev().nth(1).copied().unwrap_or(last);
-            (
-                f64::midpoint(last.0, prior.0),
-                f64::midpoint(last.1, prior.1),
-            )
-        });
-        let Some(extra) = extra else { break };
-        before.insert(before.len().saturating_sub(1), extra);
+    let whole = long(part);
+    let mut half = at.min(1.0 - at).min(0.2) * whole;
+    // At an end of the arrow, what is left of the stretch has to hold its head.
+    if chosen == 0 {
+        half = half.min(at.mul_add(whole, -promises::HEAD_ROOM));
     }
-    while after.len() < before.len() {
-        let first = after.first().copied().unwrap_or(centre);
-        let next = after.get(1).copied().unwrap_or(first);
-        after.insert(
-            1.min(after.len()),
-            (
-                f64::midpoint(first.0, next.0),
-                f64::midpoint(first.1, next.1),
-            ),
-        );
+    if chosen.saturating_add(1) == parts.len() {
+        half = half.min((1.0 - at).mul_add(whole, -promises::HEAD_ROOM));
     }
-    before.extend(after);
-    (before, rect(centre))
+    (
+        promises::around(path, chosen, centre, half.max(1.0)),
+        rect(centre),
+    )
 }
 
 /// The places kept from before.
@@ -1021,9 +996,29 @@ pub(super) fn pieces(graph: &Graph, origin: Point, was: &Was, countable: bool) -
             .nth(best)
             .map_or_else(|| lay(Variant::default()), |(_, made, _)| made)
     };
+    // Tidied before it is judged, so that what a small move mends is not laid again, and after.
+    // With many faults the arrows are laid again whatever is moved, and tidying first is waste.
+    let chosen = if breaks(&chosen, countable).len() <= FEW {
+        tidied(chosen, was, countable)
+    } else {
+        chosen
+    };
     let chosen = kept_promises(graph, was, countable, chosen);
+    let chosen = tidied(chosen, was, countable);
     told(chosen.nodes, chosen.edges, chosen.keys)
 }
+
+fn tidied(mut made: Built, was: &Was, countable: bool) -> Built {
+    let count = made.nodes.len();
+    let mut all: Vec<Piece> = made.nodes.values().cloned().collect();
+    all.append(&mut made.edges);
+    tidy::straighten(&mut all, countable, was);
+    made.edges = all.split_off(count);
+    made
+}
+
+/// The most faults for which small moves are tried before anything else.
+const FEW: usize = 8;
 
 /// How often a little more room is tried for the layout as it is, before it goes on tracks.
 const ROOMIER: usize = 3;
