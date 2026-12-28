@@ -232,13 +232,9 @@ fn an_arrow_runs_from_edge_to_edge_and_round_what_is_between() {
         (round.from.as_ref(), round.to.as_ref()),
         (Some(&a.shape), Some(&c.shape))
     );
-    assert!(
-        !Rect::of(&b)
-            .grown(-2.0)
-            .crossed(&crate::scene::path_of(&round))
-    );
+    assert!(!Rect::of(&b).grown(-2.0).crossed(&path_of(&round)));
     let straight = mark_of(&scene, "A to B");
-    let path = crate::scene::path_of(&straight);
+    let path = path_of(&straight);
     assert_eq!(path.len(), 2);
     for (end, shape) in path.iter().copied().zip([&a, &b]) {
         let far = Rect::of(shape).distance(end);
@@ -1041,7 +1037,7 @@ fn an_arrow_goes_through_the_cells_it_is_told_to() {
     });
     let (_, notes) = say(&mut scene, &mut ids, &[through]);
     assert!(notes.is_empty(), "{notes:?}");
-    let way = crate::scene::path_of(&mark_of(&scene, "Start to Finish"));
+    let way = path_of(&mark_of(&scene, "Start to Finish"));
     for cell in ["B4", "D4"] {
         let middle = Cells::read(cell).map(|c| c.rect().centre());
         assert!(

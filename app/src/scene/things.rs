@@ -125,6 +125,18 @@ const ON_ARROW: f64 = 20.0;
 /// How wide a letter is, as a part of the size.
 const LETTER: f64 = 0.5;
 
+/// The middle of the points of a way, as a place with no size.
+fn middle(way: &[Point]) -> Rect {
+    let at = |i: usize| way.get(i).copied().unwrap_or_default();
+    let ((left, top), (right, bottom)) = (at(way.len().saturating_sub(1) / 2), at(way.len() / 2));
+    Rect::new(
+        f64::midpoint(left, right),
+        f64::midpoint(top, bottom),
+        0.0,
+        0.0,
+    )
+}
+
 /// Where the page will write `words` on a thing it has not drawn yet, at `font` if the mark asks
 /// for a size.
 fn planned(words: &str, kind: ThingKind, rect: Rect, titled: bool, font: Option<u16>) -> Label {
@@ -276,7 +288,12 @@ impl Scene {
                     titled: mark.titled,
                     inside: self.around(&mark.shape),
                     label: (!mark.label.is_empty() && mark.kind != Kind::Text).then(|| {
-                        let at = Rect::of(mark);
+                        // An arrow's words are written in the middle of its way.
+                        let at = if mark.kind.joins() {
+                            middle(&path_of(mark))
+                        } else {
+                            Rect::of(mark)
+                        };
                         planned(&mark.label, mark.kind.into(), at, mark.titled, mark.font)
                     }),
                     diagram: item.diagram.clone(),

@@ -47,10 +47,14 @@ pub(super) struct Link {
     pub(super) to: End,
     /// The room the words on it need.
     pub(super) words: (f64, f64),
+    /// The work goes against the arrow: a consumer pointing at its queue.
+    pub(super) back: bool,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Input {
+    /// The most letters on a line of an arrow's words.
+    pub(super) most: usize,
     pub(super) across: bool,
     /// Right to left, or bottom to top.
     pub(super) backwards: bool,

@@ -43,10 +43,10 @@ fn elements(mark: &Mark) -> Vec<Element> {
         return made;
     }
     let joins = mark.kind.joins();
-    let letters = i32::try_from(mark.label.chars().count())
-        .unwrap_or(1)
-        .max(1);
-    let full = if joins { 20 } else { 28 };
+    // The longest line decides, as on the page.
+    let longest = mark.label.lines().map(|l| l.chars().count()).max();
+    let letters = i32::try_from(longest.unwrap_or(1)).unwrap_or(1).max(1);
+    let full = mark.font.map_or(if joins { 20 } else { 28 }, i32::from);
     // The page writes smaller until the words fit.
     let room = match mark.kind {
         Kind::Circle => (mark.width.saturating_mul(7) / 10).saturating_sub(10),
