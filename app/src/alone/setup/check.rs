@@ -11,7 +11,8 @@ use crate::infra::speech;
 
 use super::claude::Server;
 use super::files;
-use super::install::{espeak, ours};
+use super::install::{espeak, our_server};
+use super::local;
 use super::settings;
 use super::{Machine, Talk};
 
@@ -56,8 +57,15 @@ fn tools(machine: &Machine) -> Found {
     let server = machine
         .claude
         .server()?
-        .filter(|server| ours(machine, record.as_ref()).is(&server.command))
+        .filter(|server| our_server(machine, server, record.as_ref()))
         .ok_or("Claude Code doesn't have them. Run setup.")?;
+    if !server.url.is_empty() {
+        local::answers(&server)?;
+        return Ok(format!(
+            "Claude Code has them, and they answer at {}",
+            server.url
+        ));
+    }
     if !Path::new(&server.command).is_file() {
         return Err(format!("{} is gone. Run setup again.", server.command));
     }
