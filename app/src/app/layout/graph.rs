@@ -53,6 +53,8 @@ pub(super) struct Link {
 
 #[derive(Debug, Default)]
 pub(super) struct Input {
+    /// The most letters on a line of an arrow's words.
+    pub(super) most: usize,
     pub(super) across: bool,
     /// Right to left, or bottom to top.
     pub(super) backwards: bool,

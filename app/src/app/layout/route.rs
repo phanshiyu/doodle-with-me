@@ -585,7 +585,7 @@ pub(crate) fn port(rect: Rect, face: Face, slot: usize, of: usize) -> Point {
         rect.width
     };
     let number = |n: usize| f64::from(u32::try_from(n).unwrap_or(0));
-    let apart = (length / (number(of) + 1.0)).min(18.0);
+    let apart = ((length - 12.0) / (number(of) - 1.0).max(1.0)).clamp(0.0, 32.0);
     let off = (number(slot) - (number(of) - 1.0) / 2.0) * apart;
     match face {
         Face::Left => (rect.x - GAP, cy + off),
@@ -658,7 +658,15 @@ pub(crate) fn lanes(
             .map(|(a, b)| (b.0 - a.0).abs() + (b.1 - a.1).abs())
             .sum();
         let shared: f64 = parts().map(|p| along_used(p, minding.used)).sum();
-        bends.mul_add(60.0, soft.mul_add(1.5, shared.mul_add(2.0, length(path))))
+        // Another way round is worth a good deal if it crosses fewer arrows.
+        let crossed: f64 = parts().map(|(a, b)| crosses(a, b, minding.used)).sum();
+        bends.mul_add(
+            60.0,
+            soft.mul_add(
+                1.5,
+                shared.mul_add(2.0, crossed.mul_add(90.0, length(path))),
+            ),
+        )
     };
     let best = ways
         .iter()
@@ -672,6 +680,25 @@ pub(crate) fn lanes(
     way.extend(search((a, b), first, last, minding)?);
     way.push(to);
     Some(straighten(&way)).filter(|way| clear(way))
+}
+
+/// How many of the level or upright arrows that are there the stretch from `a` to `b` crosses.
+fn crosses(a: Point, b: Point, used: &[(Point, Point)]) -> f64 {
+    let level = (a.1 - b.1).abs() < 1.0;
+    let turned = |p: Point| if level { p } else { (p.1, p.0) };
+    let (a, b) = (turned(a), turned(b));
+    let found = used
+        .iter()
+        .filter(|&&(c, d)| {
+            let (c, d) = (turned(c), turned(d));
+            (c.0 - d.0).abs() < 1.0
+                && c.0 > a.0.min(b.0) + 1.0
+                && c.0 < a.0.max(b.0) - 1.0
+                && a.1 > c.1.min(d.1) + 1.0
+                && a.1 < c.1.max(d.1) - 1.0
+        })
+        .count();
+    f64::from(u32::try_from(found).unwrap_or(0))
 }
 
 /// A square cornered way from one thing to another, by the sides that face each other. `None`
@@ -722,7 +749,7 @@ pub(crate) fn side_by_side(ways: &mut [Vec<Point>]) {
             let mut together = vec![i];
             for (j, other) in found.iter().enumerate().skip(i.saturating_add(1)) {
                 if done.get(j) == Some(&false)
-                    && (other.0 - at).abs() < 12.0
+                    && (other.0 - at).abs() < 24.0
                     && other.1 < high
                     && low < other.2
                 {
@@ -740,7 +767,7 @@ pub(crate) fn side_by_side(ways: &mut [Vec<Point>]) {
                     continue;
                 }
                 let new =
-                    (f64::from(u32::try_from(k).unwrap_or(0)) - (n - 1.0) / 2.0).mul_add(14.0, at);
+                    (f64::from(u32::try_from(k).unwrap_or(0)) - (n - 1.0) / 2.0).mul_add(28.0, at);
                 let Some(&(_, _, _, w, seg)) = found.get(j) else {
                     continue;
                 };

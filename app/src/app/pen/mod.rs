@@ -121,6 +121,15 @@ const fn end(thing: &Thing) -> End {
     }
 }
 
+/// Whether a thing stands where the plan has it, near enough for the planned way to hold: a
+/// stack reaches a little past its place.
+fn stands(at: Option<Rect>, planned: Option<Rect>) -> bool {
+    at.zip(planned).is_some_and(|(at, planned)| {
+        let ((x, y), (px, py)) = (at.centre(), planned.centre());
+        (x - px).abs() < 24.0 && (y - py).abs() < 24.0
+    })
+}
+
 /// The way an arrow takes when what it joins has moved or grown: square cornered if it was, as
 /// the arrows of a diagram with areas are.
 fn way_between(things: &[Thing], a: &Thing, b: &Thing, old: &Mark) -> Vec<Point> {

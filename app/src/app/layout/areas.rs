@@ -4,6 +4,7 @@
 //! there is an empty lane.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use crate::scene::{CELL, Rect};
 
@@ -55,8 +56,22 @@ struct Block {
     nodes: Vec<(usize, At)>,
 }
 
+/// One way of setting a diagram out. Several are tried, and the one that looks best is kept.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Variant {
+    /// The column of the whole diagram at which a second row starts; none when zero.
+    pub(super) fold: usize,
+    /// Whether an area of more than two columns is folded in two rows.
+    pub(super) stack: bool,
+    /// Whether what stands level starts in the other order.
+    pub(super) flip: bool,
+    /// Whether the words of arrows are broken into shorter lines, so columns can stand together.
+    pub(super) tight: bool,
+}
+
 struct Work<'a> {
     input: &'a Input,
+    variant: Variant,
     /// Where each node was across the board on the round before, for ordering towards what is
     /// outside its area.
     before: BTreeMap<usize, f64>,
@@ -512,11 +527,15 @@ impl Work<'_> {
             }
         };
         for column in columns {
-            restack(column, &vec![0.0; column.len()], &mut cross);
+            let mut first = column.clone();
+            if self.variant.flip {
+                first.reverse();
+            }
+            restack(&first, &vec![0.0; first.len()], &mut cross);
         }
         let port = |i: usize, node: usize| blocks.get(i).map_or(0.0, |b| Self::port(b, node));
         for sweep in 0..SWEEPS.saturating_mul(2) {
-            let onward = sweep % 2 == 0;
+            let onward = (sweep % 2 == 0) != self.variant.flip;
             let mut order: Vec<usize> = (0..columns.len()).collect();
             if !onward {
                 order.reverse();
@@ -579,7 +598,8 @@ impl Work<'_> {
         cross
     }
 
-    /// The columns side by side, with a lane where words have to fit, as one block.
+    /// The columns side by side as one block, folded into two rows where this way of setting it
+    /// out says so.
     fn settle(
         &self,
         area: Option<usize>,
@@ -590,19 +610,70 @@ impl Work<'_> {
         cross: &[usize],
     ) -> Block {
         let cell = self.cell();
-        let top = cross.iter().copied().min().unwrap_or(0);
+        let fold = match area {
+            None => self.variant.fold,
+            Some(_) if self.variant.stack && columns.len() > 2 => columns.len().div_ceil(2),
+            Some(_) => 0,
+        };
+        let row = |from: usize, to: usize| self.row(blocks, ties, columns, layer, cross, from..to);
+        let mut found = if fold == 0 || fold >= columns.len() {
+            row(0, columns.len())
+        } else {
+            let (first, mut second) = (row(0, fold), row(fold, columns.len()));
+            let below = Self::held(cell, blocks, &first).cross_hi;
+            let above = Self::held(cell, blocks, &second).cross_lo;
+            // Arrows from one row to the other need a lane, with room for words.
+            let down = first.cross.saturating_add(gap(below, above, cell.1).max(1));
+            for (_, at) in &mut second.nodes {
+                at.cross = at.cross.saturating_add(down);
+            }
+            let mut both = first;
+            both.main = both.main.max(second.main);
+            both.cross = down.saturating_add(second.cross);
+            both.nodes.extend(second.nodes);
+            both
+        };
+        if let Some(area) = area {
+            let held = Self::held(cell, blocks, &found);
+            self.framed(area, &mut found, held);
+        }
+        found
+    }
+
+    /// Some of the columns side by side, with a lane where words have to fit.
+    fn row(
+        &self,
+        blocks: &[Block],
+        ties: &[Tie],
+        columns: &[Vec<usize>],
+        layer: &[usize],
+        cross: &[usize],
+        span: Range<usize>,
+    ) -> Block {
+        let cell = self.cell();
+        let top = columns
+            .get(span.clone())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|&i| cross.get(i).copied())
+            .min()
+            .unwrap_or(0);
         let mut found = Block::default();
         let mut start = 0_usize;
         // How far the column before sticks out past where this one starts.
         let mut before = f64::MIN;
-        for (c, column) in columns.iter().enumerate() {
+        for c in span.clone() {
+            let Some(column) = columns.get(c) else {
+                continue;
+            };
             let held = column.iter().filter_map(|&i| blocks.get(i));
             let wide = held.clone().map(|b| b.main).max().unwrap_or(0);
             let near = held
                 .clone()
                 .map(|b| b.over.main_lo)
                 .fold(f64::MIN, f64::max);
-            if c > 0 {
+            if c > span.start {
                 // Words between two neighbouring columns need the room between the two parts.
                 let crowded = ties.iter().any(|t| {
                     let (a, b) = (
@@ -611,7 +682,8 @@ impl Work<'_> {
                     );
                     let here = a.min(b).saturating_add(1) == c && a.max(b) == c;
                     let run = -(self.margins(t.source).main_lo + self.margins(t.target).main_lo);
-                    here && t.words > run
+                    // The arrow stops short of both its ends.
+                    here && t.words + 12.0 > run
                 });
                 start = start.saturating_add(usize::from(crowded).max(gap(before, near, cell.0)));
             }
@@ -635,10 +707,6 @@ impl Work<'_> {
             start = start.saturating_add(wide);
         }
         found.main = start;
-        if let Some(area) = area {
-            let held = Self::held(cell, blocks, &found);
-            self.framed(area, &mut found, held);
-        }
         found
     }
 
@@ -726,9 +794,10 @@ impl Work<'_> {
 }
 
 /// Lays the whole graph out, cell corners at whole numbers of cells from zero.
-pub(super) fn arrange(input: &Input) -> Placed {
+pub(super) fn arrange(input: &Input, variant: Variant) -> Placed {
     let mut work = Work {
         input,
+        variant,
         before: BTreeMap::new(),
     };
     let first = work.placed(&work.lay(None, 0));

@@ -2,6 +2,8 @@
 //! much of the board is empty, and how much longer the arrows are than they need be.
 
 use super::*;
+use crate::app::layout::words_at;
+use crate::scene::path_of;
 use crate::scene::{ThingKind, crossings, length};
 
 /// The system of a real call, as it was first asked for.
@@ -160,6 +162,10 @@ struct Looks {
     detour: f64,
     /// Everything wrong with it, by the board's own checks.
     faults: usize,
+    /// How large it is shown when all of it has to fit a screen of 1440 by 900.
+    zoom: f64,
+    /// Words of arrows that another arrow runs through.
+    struck: usize,
 }
 
 fn looks(scene: &Scene) -> Looks {
@@ -199,7 +205,25 @@ fn looks(scene: &Scene) -> Looks {
             least += across.hypot(down).max(20.0);
         }
     }
+    // Where the page writes each arrow's words: in the middle of the points of its way.
+    let struck = things
+        .iter()
+        .filter(|t| t.kind.joins())
+        .filter_map(|t| {
+            let mark = &scene.item(&t.id)?.mark;
+            (!mark.label.is_empty()).then(|| (&t.id, words_at(&path_of(mark), &mark.label)))
+        })
+        .filter(|(id, words)| {
+            things
+                .iter()
+                .any(|o| o.kind.joins() && o.id != **id && words.crossed(&o.path))
+        })
+        .count();
     Looks {
+        zoom: (1440.0 / all.width.max(1.0))
+            .min(900.0 / all.height.max(1.0))
+            .min(1.0),
+        struck,
         crossings: crossings(&things, &[]).len(),
         slant,
         empty: 1.0 - filled / (all.width * all.height).max(1.0),
@@ -231,7 +255,7 @@ fn run(steps: &[&str]) -> Looks {
 #[test]
 fn eval_diagrams_large() {
     let mut lines =
-        vec!["large flowchart       crossings  slant_px  empty  length/least  faults".to_owned()];
+        vec!["large flowchart       crossings  slant_px  empty  length/least  faults  zoom  words_struck".to_owned()];
     for (name, steps) in LARGE {
         let found = run(steps);
         assert!(
@@ -251,12 +275,14 @@ fn eval_diagrams_large() {
             found.detour
         );
         lines.push(format!(
-            "{name:<22} {:>8}  {:>8.0}  {:>4.0}%  {:>12.2}  {:>6}",
+            "large {name:<22} {:>8}  {:>8.0}  {:>4.0}%  {:>12.2}  {:>6}  {:>3.0}%  {:>12}",
             found.crossings,
             found.slant,
             found.empty * 100.0,
             found.detour,
-            found.faults
+            found.faults,
+            found.zoom * 100.0,
+            found.struck
         ));
     }
     let mut out = std::io::stdout();

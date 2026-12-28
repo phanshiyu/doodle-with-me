@@ -5,7 +5,7 @@ use crate::app::layout::{Diagram, Piece, Status};
 use crate::domain::page::{Kind, Mark};
 use crate::scene::{Item, Rect, Thing, pixel};
 
-use super::{MOST_SHOWN, Plan, along, way_between};
+use super::{MOST_SHOWN, Plan, along, stands, way_between};
 
 /// Whether two things lie on each other, one not being inside the other.
 fn on(a: Rect, b: Rect) -> bool {
@@ -46,6 +46,65 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         self.book.diagrams.get(diagram)?.piece(key).cloned()
     }
 
+    fn waits(&self, diagram: usize, key: &str) -> bool {
+        self.book
+            .diagrams
+            .get(diagram)
+            .is_some_and(|d| d.waits(key, self.scene, &[]))
+    }
+
+    /// Draws or stretches the areas round a part that is about to be drawn, the outermost first.
+    fn fit_areas(&mut self, diagram: usize, part: &Piece) {
+        let mut areas = Vec::new();
+        let mut holder = part.holder.clone();
+        while let Some(key) = holder.take() {
+            if areas.contains(&key) {
+                break;
+            }
+            holder = self.piece(diagram, &key).and_then(|p| p.holder);
+            areas.push(key);
+        }
+        for key in areas.iter().rev() {
+            let Some(area) = self
+                .book
+                .diagrams
+                .get(diagram)
+                .and_then(|d| d.target(key, self.scene, &[&part.key]))
+            else {
+                continue;
+            };
+            match self.status(diagram, key) {
+                Status::Hidden => self.put(diagram, &area, area.mark.clone(), Vec::new()),
+                Status::Shown | Status::Stale => self.stretch(diagram, &area),
+                Status::Theirs | Status::Removed => {}
+            }
+        }
+    }
+
+    /// Draws an area's edge again where it has to be larger.
+    fn stretch(&mut self, diagram: usize, area: &Piece) {
+        let Some(shape) = self
+            .book
+            .diagrams
+            .get(diagram)
+            .and_then(|d| d.shape(&area.key))
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        let Some(old) = self.scene.item(&shape).map(|i| i.mark.clone()) else {
+            return;
+        };
+        let mut new = area.mark.clone();
+        new.name(&shape);
+        if Rect::of(&new) == Rect::of(&old) && new.label == old.label {
+            return;
+        }
+        let id = (self.next)();
+        self.made.push(id.clone());
+        self.scene.change(id, self.sentence, new, Vec::new());
+    }
+
     /// The thing on the board that shows a piece.
     fn on_board(&self, diagram: usize, key: &str) -> Option<Thing> {
         let shape = self.book.diagrams.get(diagram)?.shape(key)?;
@@ -67,6 +126,9 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 &format!("show {target}"),
                 "new things are drawn while you explain them, so say a sentence with it",
             ),
+            Status::Hidden if self.waits(diagram, &key) => self.notes.push(format!(
+                "\"{target}\" is drawn round its parts as they appear"
+            )),
             Status::Hidden => self.reveal(diagram, &key, target),
             Status::Stale => self.update(diagram, &key),
             Status::Shown => self
@@ -120,7 +182,10 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             .pieces
             .iter()
             .filter(|p| found.status(&p.key, self.scene) == Status::Stale)
-            .filter_map(|p| Some((p.clone(), found.shape(&p.key)?.to_owned())))
+            .filter_map(|p| {
+                let target = found.target(&p.key, self.scene, &[])?;
+                Some((target, found.shape(&p.key)?.to_owned()))
+            })
             .collect();
         let tied: Vec<(Piece, String)> = found
             .pieces
@@ -169,7 +234,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                     .and_then(|d| d.piece(key))
                     .map(Piece::rect)
             };
-            let new = if after(from) == planned(a) && after(to) == planned(b) {
+            let new = if stands(after(from), planned(a)) && stands(after(to), planned(b)) {
                 let mut new = piece.mark.clone();
                 new.name(shape);
                 new.from.clone_from(&old.from);
@@ -385,7 +450,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 .map(Piece::rect)
         };
         let [a, b] = ends;
-        if planned(0) == Some(a.rect) && planned(1) == Some(b.rect) {
+        if stands(Some(a.rect), planned(0)) && stands(Some(b.rect), planned(1)) {
             return piece.mark.clone();
         }
         let things = self.scene.things();
@@ -399,10 +464,11 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         for frame in self.frames(diagram, &piece) {
             self.draw_piece(diagram, &frame);
         }
-        if self.status(diagram, key) != Status::Hidden {
+        if self.status(diagram, key) != Status::Hidden || self.waits(diagram, key) {
             return;
         }
         self.make_room(diagram, &piece);
+        self.fit_areas(diagram, &piece);
         self.clear_of_theirs(diagram, &mut piece);
         let ends = piece
             .ends
@@ -424,6 +490,18 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             }
             None => {}
         }
+        self.put(diagram, &piece, mark, around);
+        let shape = self.book.diagrams.get(diagram).and_then(|d| d.shape(key));
+        if let Some(shape) = shape.map(str::to_owned)
+            && piece.ends.is_none()
+            && !piece.framing
+        {
+            self.go_round(diagram, &shape);
+        }
+    }
+
+    /// Puts a piece on the board as a new shape.
+    fn put(&mut self, diagram: usize, piece: &Piece, mut mark: Mark, around: Vec<String>) {
         if self.scene.full() {
             self.missed(&piece.name, "the board is full; erase something first");
             return;
@@ -439,7 +517,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             .and_then(|key| found.shape(key))
             .map(str::to_owned);
         let group = found.name.clone();
-        found.show(key, &shape);
+        found.show(&piece.key, &shape);
         self.made.push(shape.clone());
         self.scene.draw(Item {
             mark,
@@ -449,9 +527,6 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             diagram: Some(group),
         });
         self.scene.put_inside(&shape, holder.as_deref());
-        if piece.ends.is_none() && !piece.framing {
-            self.go_round(diagram, &shape);
-        }
     }
 
     /// Arrows that are on the board and now run through a part that has just been drawn take
@@ -510,7 +585,10 @@ impl<N: FnMut() -> String> Plan<'_, N> {
     /// Glides a part that is on the board to what its plan now says, with the arrows on it.
     fn update(&mut self, diagram: usize, key: &str) {
         let (Some(piece), Some(shape)) = (
-            self.piece(diagram, key),
+            self.book
+                .diagrams
+                .get(diagram)
+                .and_then(|d| d.target(key, self.scene, &[])),
             self.book
                 .diagrams
                 .get(diagram)
@@ -573,7 +651,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             } else {
                 Rect::of(&self.scene.item(own)?.mark)
             };
-            Some(rect == found.piece(key)?.rect())
+            Some(stands(Some(rect), Some(found.piece(key)?.rect())))
         };
         let [from, to] = piece.ends.as_ref()?;
         if !(at(from)? && at(to)?) {

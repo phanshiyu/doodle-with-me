@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::page::Mark;
 use crate::domain::talk::{Place, Planning, Side, Stock};
-use crate::scene::{CELL, Cells, Item, Rect, SPARE, Scene, cells_of, check, crossings};
+use crate::scene::{CELL, Cells, Item, Rect, SPARE, Scene, cells_of, check, crossings, pixel};
 
 pub(crate) use geometry::list_size;
 pub(crate) use nodes::Was;
@@ -25,6 +25,9 @@ mod nodes;
 mod piece;
 mod read;
 pub(crate) mod route;
+mod score;
+#[cfg(test)]
+pub(crate) use nodes::words_at;
 mod sequence;
 mod snap;
 mod write;
@@ -99,7 +102,11 @@ impl Diagram {
             return Status::Hidden;
         }
         if let Some(item) = scene.item(shape) {
-            let stale = self.piece(key).is_some_and(|p| differs(p, &item.mark));
+            // An area with nothing shown in it stays as it was drawn.
+            let stale = !self.waits(key, scene, &[])
+                && self
+                    .target(key, scene, &[])
+                    .is_some_and(|p| differs(&p, &item.mark));
             return if stale { Status::Stale } else { Status::Shown };
         }
         if scene.theirs(shape).is_some() {
@@ -109,6 +116,51 @@ impl Diagram {
         } else {
             Status::Hidden
         }
+    }
+
+    /// A piece as it should be drawn now. An area is as large as what is shown in it, and what
+    /// is about to be.
+    pub(crate) fn target(&self, key: &str, scene: &Scene, coming: &[&str]) -> Option<Piece> {
+        let mut piece = self.piece(key)?.clone();
+        if let Some(held) = self.held(key, scene, coming, 0) {
+            let title = geometry::room(&piece.mark.label, geometry::FONT).0;
+            let rect = keep::around(held, title);
+            piece.mark.x = pixel(rect.x);
+            piece.mark.y = pixel(rect.y);
+            piece.mark.width = pixel(rect.width);
+            piece.mark.height = pixel(rect.height);
+        }
+        Some(piece)
+    }
+
+    /// Whether this is an area with parts, none of them shown or about to be: there is nothing
+    /// to draw it round yet.
+    pub(crate) fn waits(&self, key: &str, scene: &Scene, coming: &[&str]) -> bool {
+        self.pieces.iter().any(|p| p.holder.as_deref() == Some(key))
+            && self.held(key, scene, coming, 0).is_none()
+    }
+
+    /// The room taken by what an area holds, of what is on the board or about to be.
+    fn held(&self, key: &str, scene: &Scene, coming: &[&str], deep: usize) -> Option<Rect> {
+        if deep > 8 {
+            return None;
+        }
+        self.pieces
+            .iter()
+            .filter(|p| p.holder.as_deref() == Some(key))
+            .filter_map(|p| {
+                if p.key.starts_with("area:") {
+                    let inner = self.held(&p.key, scene, coming, deep.saturating_add(1))?;
+                    let title = geometry::room(&p.mark.label, geometry::FONT).0;
+                    return Some(keep::around(inner, title));
+                }
+                if coming.contains(&p.key.as_str()) {
+                    return Some(p.rect());
+                }
+                let shape = self.shown.get(&p.key).filter(|s| !scene.erasing(s))?;
+                scene.item(shape).map(|i| Rect::of(&i.mark))
+            })
+            .reduce(Rect::union)
     }
 
     /// Where a piece is on the board: where it was drawn or the person put it, else where it
@@ -348,7 +400,7 @@ fn arranged(doc: &Doc, origin: (f64, f64), was: &Was) -> Vec<Piece> {
 }
 
 fn shift(pieces: &mut [Piece], dx: f64, dy: f64) {
-    let (dx, dy) = (crate::scene::pixel(dx), crate::scene::pixel(dy));
+    let (dx, dy) = (pixel(dx), pixel(dy));
     for piece in pieces {
         piece.mark = piece.mark.shifted(dx, dy);
     }
@@ -493,10 +545,7 @@ impl Book {
                 if moved && let Some(at) = old.place(&piece.key, scene) {
                     let new = piece.rect();
                     if piece.ends.is_none() {
-                        piece.mark = piece.mark.shifted(
-                            crate::scene::pixel(at.x - new.x),
-                            crate::scene::pixel(at.y - new.y),
-                        );
+                        piece.mark = piece.mark.shifted(pixel(at.x - new.x), pixel(at.y - new.y));
                     }
                 }
             }
@@ -646,8 +695,9 @@ fn much_changed(old: &Diagram, pieces: &[Piece]) -> bool {
         .filter(|p| old.piece(&p.key).is_none())
         .count();
     let crossed = |pieces: &[Piece]| crossings(&sketch(pieces).things(), &[]).len();
-    // One crossing more or two is not worth moving everything for.
-    new.saturating_mul(3) > was || crossed(pieces) > crossed(&old.pieces).saturating_add(2)
+    // One crossing more or two, or one part more, is not worth moving everything for.
+    new.saturating_mul(3) > was
+        || (new > 1 && crossed(pieces) > crossed(&old.pieces).saturating_add(2))
 }
 
 /// Keeping places is only good while the picture stays clean. After a change that adds a lot, or
