@@ -1,5 +1,7 @@
-//! The list of models (`speech/models.json`, compiled in), the choice from it, and the check that
-//! the chosen files are the pinned ones. Nothing is downloaded yet.
+//! The list of models (`speech/models.json`, compiled in), the choice from it, fetching the chosen
+//! ones, and the check that the files are the pinned ones.
+
+pub(crate) mod fetch;
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -43,8 +45,12 @@ struct Entry {
     name: String,
     slot: Slot,
     adapter: String,
+    /// Who made it, as its licence wants it said.
+    by: String,
     /// Said here so a model cannot be listed without somebody having looked.
     licence: String,
+    /// Where that licence can be read.
+    licence_url: String,
     files: BTreeMap<String, Pinned>,
     #[serde(default)]
     settings: BTreeMap<String, String>,
@@ -55,7 +61,11 @@ struct Entry {
 #[serde(deny_unknown_fields)]
 struct Pinned {
     path: String,
+    /// In bytes.
+    size: u64,
     sha256: String,
+    /// Where it is downloaded from, at one fixed revision.
+    url: String,
 }
 
 /// The names asked for, one per slot.
@@ -85,6 +95,14 @@ pub(crate) struct Chosen {
 }
 
 #[derive(Debug, thiserror::Error)]
+pub(crate) enum DownloadError {
+    #[error(transparent)]
+    List(#[from] ModelsError),
+    #[error(transparent)]
+    Fetch(#[from] fetch::FetchError),
+}
+
+#[derive(Debug, thiserror::Error)]
 pub(crate) enum ModelsError {
     #[error("the list of models cannot be read: {0}")]
     BadList(#[from] serde_json::Error),
@@ -109,6 +127,112 @@ pub(crate) fn choose(dir: &Path, picks: &Picks) -> Result<Chosen, ModelsError> {
         words: check(dir, words)?,
         voice: check(dir, voice)?,
     })
+}
+
+fn chosen(picks: &Picks) -> Result<[Entry; 3], ModelsError> {
+    let mut list: List = serde_json::from_str(LIST)?;
+    Ok([
+        take(&mut list, Slot::Ears, picks.ears.as_deref())?,
+        take(&mut list, Slot::Words, picks.words.as_deref())?,
+        take(&mut list, Slot::Voice, picks.voice.as_deref())?,
+    ])
+}
+
+const fn megabytes(bytes: u64) -> u64 {
+    bytes.div_ceil(1_000_000)
+}
+
+/// The chosen models in words: name, maker, licence, and how much is still to be downloaded.
+pub(crate) fn describe(dir: &Path, picks: &Picks) -> Result<Vec<String>, ModelsError> {
+    let mut lines = Vec::new();
+    let mut missing = 0_u64;
+    for entry in chosen(picks)? {
+        let size: u64 = entry.files.values().map(|file| file.size).sum();
+        let need: u64 = entry
+            .files
+            .values()
+            // Only the size is looked at here. The fingerprint is checked before use.
+            .filter(|file| {
+                std::fs::metadata(dir.join(&file.path))
+                    .map_or(true, |found| found.len() != file.size)
+            })
+            .map(|file| file.size)
+            .sum();
+        missing = missing.saturating_add(need);
+        let state = if entry.files.is_empty() {
+            "inside the program".to_owned()
+        } else if need == 0 {
+            format!("{} MB, already here", megabytes(size))
+        } else {
+            format!("{} MB to download", megabytes(size))
+        };
+        lines.push(format!("{}: {state}", entry.name));
+        lines.push(format!("    {}", entry.by));
+        lines.push(format!("    {}: {}", entry.licence, entry.licence_url));
+    }
+    lines.push(format!("Still to download: {} MB", megabytes(missing)));
+    Ok(lines)
+}
+
+/// Downloads whatever of the chosen models is missing or not the pinned file.
+pub(crate) fn download(
+    curl: fetch::Curl<'_>,
+    dir: &Path,
+    picks: &Picks,
+    say: &mut dyn FnMut(&str),
+) -> Result<(), DownloadError> {
+    for entry in chosen(picks)? {
+        for file in entry.files.values() {
+            say(&format!("{}: {}", entry.name, file.path));
+            let wanted = fetch::Wanted {
+                path: &file.path,
+                url: &file.url,
+                size: file.size,
+                sha256: &file.sha256,
+            };
+            fetch::one(curl, dir, wanted)?;
+        }
+    }
+    Ok(())
+}
+
+/// Takes the model files we list out of the folder, and the folder if nothing else is in it. A
+/// folder that is only a link to somewhere else loses the link, never what it points at. Says what
+/// was left.
+pub(crate) fn remove(dir: &Path) -> Result<Option<String>, ModelsError> {
+    let list: List = serde_json::from_str(LIST)?;
+    let Ok(found) = std::fs::symlink_metadata(dir) else {
+        return Ok(None);
+    };
+    if found.is_symlink() {
+        return Ok(Some(match std::fs::remove_file(dir) {
+            Ok(()) => "the models folder was a link; the link is gone, the files it pointed at are not ours to delete".to_owned(),
+            Err(error) => format!("the link to the models could not be removed: {error}"),
+        }));
+    }
+    let mut folders = Vec::new();
+    for file in list.models.iter().flat_map(|entry| entry.files.values()) {
+        let path = dir.join(&file.path);
+        for gone in [fetch::part(&path), path.clone()] {
+            // Most are not there.
+            std::fs::remove_file(gone).ok();
+        }
+        folders.extend(
+            path.ancestors()
+                .skip(1)
+                .take_while(|folder| folder.starts_with(dir))
+                .map(Path::to_path_buf),
+        );
+    }
+    folders.push(dir.to_path_buf());
+    // Deepest first. One with something else in it stays.
+    folders.sort_by_key(|folder| std::cmp::Reverse(folder.as_os_str().len()));
+    for folder in folders {
+        std::fs::remove_dir(folder).ok();
+    }
+    Ok(dir.exists().then(|| {
+        "there is something in the models folder that we didn't put there, so it stays".to_owned()
+    }))
 }
 
 /// Every voice in the list, for the tests that try them all.
@@ -223,6 +347,68 @@ mod tests {
     }
 
     #[test]
+    fn every_file_has_one_address_at_one_revision() {
+        let list = list();
+        assert!(list.is_some());
+        let Some(list) = list else { return };
+        for entry in &list.models {
+            assert!(entry.licence_url.starts_with("https://"), "{}", entry.name);
+            for file in entry.files.values() {
+                assert!(file.size > 0);
+                // A commit, so the file behind the address can't be swapped.
+                let revision = file
+                    .url
+                    .split_once("/resolve/")
+                    .and_then(|(_, rest)| rest.split_once('/'));
+                assert!(
+                    revision.is_some_and(|(commit, _)| commit.len() == 40
+                        && commit.bytes().all(|byte| byte.is_ascii_hexdigit())),
+                    "{}",
+                    file.url
+                );
+                assert!(file.url.starts_with("https://huggingface.co/"));
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_still_to_download_is_said() {
+        let lines = describe(Path::new("/nonexistent"), &Picks::default()).unwrap_or_default();
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some("Still to download: 333 MB")
+        );
+        assert!(lines.iter().any(|line| line.contains("SenseVoiceSmall")));
+    }
+
+    #[test]
+    fn removing_takes_only_the_files_we_list() {
+        let root = std::env::temp_dir().join(format!("dwm-models-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let models = root.join("models");
+        assert!(std::fs::create_dir_all(models.join("kokoro/voices")).is_ok());
+        assert!(std::fs::write(models.join("kokoro/voices/af_heart.bin"), "x").is_ok());
+        assert!(std::fs::write(models.join("kokoro/model_quantized.onnx.part"), "x").is_ok());
+        assert_eq!(remove(&models).ok(), Some(None));
+        assert!(!models.exists());
+
+        assert!(std::fs::create_dir_all(models.join("kokoro")).is_ok());
+        assert!(std::fs::write(models.join("kokoro/mine"), "x").is_ok());
+        assert!(remove(&models).is_ok_and(|left| left.is_some()));
+        assert!(models.join("kokoro/mine").exists());
+
+        // Somebody else's folder behind a link is not ours to empty.
+        let link = root.join("link");
+        assert!(std::fs::create_dir_all(models.join("sensevoice")).is_ok());
+        assert!(std::fs::write(models.join("sensevoice/tokens.txt"), "theirs").is_ok());
+        assert!(std::os::unix::fs::symlink(&models, &link).is_ok());
+        assert!(remove(&link).is_ok_and(|left| left.is_some()));
+        assert!(!link.exists());
+        assert!(models.join("sensevoice/tokens.txt").exists());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
     fn an_unknown_name_is_refused_by_name() {
         let picks = Picks {
             voice: Some("nobody".to_owned()),
@@ -247,12 +433,16 @@ mod tests {
             name: "m".to_owned(),
             slot: Slot::Words,
             adapter: "a".to_owned(),
+            by: "b".to_owned(),
             licence: "MIT".to_owned(),
+            licence_url: "l".to_owned(),
             files: BTreeMap::from([(
                 "model".to_owned(),
                 Pinned {
                     path: "Cargo.toml".to_owned(),
+                    size: 0,
                     sha256: "00".to_owned(),
+                    url: String::new(),
                 },
             )]),
             settings: BTreeMap::new(),

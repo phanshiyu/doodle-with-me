@@ -5,22 +5,30 @@
       "name": "silero",
       "slot": "ears",
       "adapter": "silero",
+      "by": "Silero VAD by the Silero Team",
       "licence": "MIT",
+      "licence_url": "https://github.com/snakers4/silero-vad/blob/master/LICENSE",
       "files": {}
     },
     {
       "name": "sensevoice",
       "slot": "words",
       "adapter": "sensevoice",
+      "by": "SenseVoiceSmall by FunAudioLLM / FunASR, Alibaba Group",
       "licence": "FunASR Model Open Source License 1.1",
+      "licence_url": "https://github.com/QwenAudio/SenseVoice/blob/995f3f014d60436dd3f0272b1cad4daa6a46d35c/MODEL_LICENSE.md",
       "files": {
         "model": {
           "path": "sensevoice/model.int8.onnx",
-          "sha256": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"
+          "size": 239233841,
+          "sha256": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/model.int8.onnx"
         },
         "tokens": {
           "path": "sensevoice/tokens.txt",
-          "sha256": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"
+          "size": 315894,
+          "sha256": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/tokens.txt"
         }
       }
     },
@@ -28,15 +36,21 @@
       "name": "kokoro-heart",
       "slot": "voice",
       "adapter": "kokoro",
+      "by": "Kokoro-82M by hexgrad, ONNX files by onnx-community",
       "licence": "Apache-2.0",
+      "licence_url": "https://huggingface.co/hexgrad/Kokoro-82M",
       "files": {
         "model": {
           "path": "kokoro/model_quantized.onnx",
-          "sha256": "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478"
+          "size": 92361116,
+          "sha256": "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
+          "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/onnx/model_quantized.onnx"
         },
         "voice": {
           "path": "kokoro/voices/af_heart.bin",
-          "sha256": "d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b"
+          "size": 522240,
+          "sha256": "d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b",
+          "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/voices/af_heart.bin"
         }
       },
       "settings": { "language": "en-us" }
@@ -45,15 +59,21 @@
       "name": "kokoro-michael",
       "slot": "voice",
       "adapter": "kokoro",
+      "by": "Kokoro-82M by hexgrad, ONNX files by onnx-community",
       "licence": "Apache-2.0",
+      "licence_url": "https://huggingface.co/hexgrad/Kokoro-82M",
       "files": {
         "model": {
           "path": "kokoro/model_quantized.onnx",
-          "sha256": "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478"
+          "size": 92361116,
+          "sha256": "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
+          "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/onnx/model_quantized.onnx"
         },
         "voice": {
           "path": "kokoro/voices/am_michael.bin",
-          "sha256": "1d1f21dd8da39c30705cd4c75d039d265e9bc4a2a93ed09bc9e1b1225eb95ba1"
+          "size": 522240,
+          "sha256": "1d1f21dd8da39c30705cd4c75d039d265e9bc4a2a93ed09bc9e1b1225eb95ba1",
+          "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/voices/am_michael.bin"
         }
       },
       "settings": { "language": "en-us" }
