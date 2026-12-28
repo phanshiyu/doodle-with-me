@@ -1,6 +1,5 @@
 import { useEffect } from "react";
-import type { Activity } from "../protocol";
-import type { Caption, Store } from "../store/store";
+import type { Activity, Caption, Store } from "../store/store";
 
 const STAYS_MS = 8000;
 
