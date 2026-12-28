@@ -57,6 +57,8 @@ pub(super) struct Link {
 pub(super) struct Input {
     /// The most letters on a line of an arrow's words.
     pub(super) most: usize,
+    /// Whether a part may be given a count later, and so grow a stack: in a flowchart.
+    pub(super) countable: bool,
     pub(super) across: bool,
     /// Right to left, or bottom to top.
     pub(super) backwards: bool,

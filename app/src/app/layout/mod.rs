@@ -398,7 +398,8 @@ pub(crate) fn sketch(pieces: &[Piece]) -> Scene {
 
 fn arranged(doc: &Doc, origin: (f64, f64), was: &Was) -> Vec<Piece> {
     let mut pieces = match &doc.body {
-        Body::Flow(g) | Body::State(g) | Body::Tables(g) => nodes::pieces(g, origin, was),
+        Body::Flow(g) => nodes::pieces(g, origin, was, true),
+        Body::State(g) | Body::Tables(g) => nodes::pieces(g, origin, was, false),
         Body::Sequence(s) => sequence::pieces(s, origin, was),
         Body::Timeline(t) => charts::timeline(t, origin),
         Body::Grid(g) => charts::grid(g, origin),

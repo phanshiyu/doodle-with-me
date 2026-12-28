@@ -69,7 +69,12 @@ impl Way {
             .fold(0.0, f64::max);
         if words > 0.0 {
             // Along a row the line and the head have to show beside the words.
-            words + if self.across { LINE_SHOWS - AIR } else { 0.0 }
+            words
+                + if self.across && input.countable {
+                    LINE_SHOWS - AIR
+                } else {
+                    0.0
+                }
         } else {
             0.0
         }

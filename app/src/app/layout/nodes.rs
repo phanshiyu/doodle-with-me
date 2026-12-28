@@ -169,7 +169,7 @@ fn edge_room(edge: &Edge, most: usize) -> (f64, f64) {
     (w + 16.0, h + 8.0)
 }
 
-fn input(graph: &Graph, most: usize) -> Input {
+fn input(graph: &Graph, most: usize, countable: bool) -> Input {
     let index = |id: &str| {
         graph
             .nodes
@@ -185,6 +185,7 @@ fn input(graph: &Graph, most: usize) -> Input {
     };
     Input {
         most,
+        countable,
         across: graph.direction.across(),
         backwards: matches!(
             graph.direction,
@@ -219,11 +220,12 @@ fn input(graph: &Graph, most: usize) -> Input {
                     to: index(&edge.to)?,
                     words: edge_room(
                         edge,
-                        letters_for(
-                            edge,
-                            (width(index(&edge.from)), width(index(&edge.to))),
-                            most,
-                        ),
+                        if countable {
+                            let wide = (width(index(&edge.from)), width(index(&edge.to)));
+                            letters_for(edge, wide, most)
+                        } else {
+                            most
+                        },
                     ),
                     back: takes_from_queue(graph, edge),
                 })
@@ -539,7 +541,7 @@ fn edge_pieces(
         // Only an arrow along a row has its words and its line in the same short stretch.
         let (a, b) = (end_rect(placed, from), end_rect(placed, to));
         let level = (a.centre().1 - b.centre().1).abs() < 1.0;
-        let most = if level {
+        let most = if level && input.countable {
             letters_for(edge, (a.width, b.width), input.most)
         } else {
             input.most
@@ -599,6 +601,7 @@ fn in_the_way(input: &Input, placed: &Placed) -> (Vec<Rect>, Vec<Rect>) {
     let later = placed
         .parts
         .iter()
+        .filter(|_| input.countable)
         .flat_map(|p| {
             let stack = Rect::new(p.x, p.y - STACK, p.width + STACK, p.height + STACK);
             [stack, count_at(*p)]
@@ -675,7 +678,9 @@ fn straight_ways(
             } else {
                 let (solid, mut soft) = obstacles(input, placed, (from, to), &was.theirs);
                 // Where the number of a stack would be, as a count may be given later.
-                soft.extend(placed.parts.iter().map(|at| count_at(*at)));
+                if input.countable {
+                    soft.extend(placed.parts.iter().map(|at| count_at(*at)));
+                }
                 route::route_minding(
                     route::End {
                         rect: a,
@@ -927,14 +932,14 @@ fn variants(parts: usize) -> Vec<Variant> {
     found
 }
 
-pub(super) fn pieces(graph: &Graph, origin: Point, was: &Was) -> Vec<Piece> {
+pub(super) fn pieces(graph: &Graph, origin: Point, was: &Was, countable: bool) -> Vec<Piece> {
     let lay = |variant: Variant| {
         let most = if variant.tight {
             NARROW_WORDS
         } else {
             ARROW_WORDS
         };
-        let input = input(graph, most);
+        let input = input(graph, most, countable);
         let placed = places(graph, &input, origin, was, variant);
         built(graph, &input, &placed, was)
     };
