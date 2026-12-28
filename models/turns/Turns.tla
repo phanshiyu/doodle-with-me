@@ -35,6 +35,16 @@ VARIABLES
   hook,       \* remarks a running hook has been shown, not yet acknowledged
   deaths,     \* hooks that died before they printed
   sentence,   \* number of the last sentence queued
+  text,       \* what each number says: the n-th is the text of sentence n. The agent's
+              \* sentences are numbered by their text from 1; saying one again takes a
+              \* new number with the same text
+  held,       \* the app: texts of stopped sentences, until it is known whether there
+              \* were words
+  heard,      \* the texts the app knows were played to their end
+  unsaid,     \* the app: texts real words threw away, not yet named to the agent
+  named,      \* the texts the agent has been told it was never heard saying
+  real,       \* the app: somebody said real words since the stop
+  badDrop,    \* history: sentences were thrown away although there were no words
   making,     \* sentences whose sound is still being made
   dead,       \* the app: every sentence up to here was stopped
   floor,      \* the app: "free", "ducked"
@@ -52,7 +62,8 @@ VARIABLES
   wordy,      \* history: the remarks that ended with words
   talkedOver  \* history: a sentence was queued while the person had the floor
 
-vars == <<person, ticks, words, remark, open, sound, waiting, given, agent, aside, hook, deaths, sentence, making, dead, floor,
+dropped == <<text, held, heard, unsaid, named, real, badDrop>>
+vars == <<dropped, person, ticks, words, remark, open, sound, waiting, given, agent, aside, hook, deaths, sentence, making, dead, floor,
           chan, pageDead, playing, soft, line, over, told, lost, late, badStops, missed, wordy, talkedOver>>
 speech == <<person, ticks, words, remark, open, sound, waiting>>
 telling == <<given, agent, aside, hook, deaths>>
@@ -62,6 +73,7 @@ Init ==
   /\ person = "quiet" /\ ticks = 0 /\ words = "none" /\ remark = 0 /\ waiting = {}
   /\ open = {} /\ sound = {}
   /\ given = [r \in 1..MaxRemarks |-> 0] /\ agent = "away" /\ aside = "none" /\ hook = {} /\ deaths = 0
+  /\ text = <<>> /\ held = {} /\ heard = {} /\ unsaid = {} /\ named = {} /\ real = FALSE /\ badDrop = FALSE
   /\ sentence = 0 /\ making = <<>> /\ dead = 0 /\ floor = "free" /\ chan = <<>>
   /\ pageDead = 0 /\ playing = 0 /\ soft = FALSE /\ over = 0
   /\ line = <<>> /\ told = 0 /\ lost = FALSE
@@ -76,6 +88,9 @@ Noise == person = "talking" /\ ticks = Patience /\ words = "none"
 (* with the same word.                                                        *)
 Earned(w) == w = "sure" \/ (w \in Doubt /\ words = w)
 Post(m) == chan' = Append(chan, m)
+Accepted == {text[n] : n \in DOMAIN text}
+(* The sentences queued or sounding, as far as the app knows. *)
+LiveNumbers == {n \in (dead + 1)..sentence : n > told}
 Room(n) == Len(chan) + n <= MaxChannel
 
 (* ---- the person ------------------------------------------------------- *)
@@ -85,10 +100,13 @@ StartTalking ==
   /\ sound' = sound \cup {remark + 1}
   /\ IF Live THEN floor' = "ducked" /\ Post([kind |-> "duck", n |-> sentence])
              ELSE UNCHANGED <<floor, chan>>
-  /\ UNCHANGED <<open, waiting, telling, sentence, making, dead, page, badStops, missed, wordy, talkedOver>>
+  /\ UNCHANGED <<dropped, open, waiting, telling, sentence, making, dead, page, badStops, missed, wordy, talkedOver>>
 
+(* A stop keeps what it stopped: it may turn out there were no words. *)
 Stop ==
   /\ dead' = sentence /\ floor' = "free"
+  /\ held' = held \cup {text[n] : n \in LiveNumbers}
+  /\ real' = FALSE
   /\ Post([kind |-> "stop", n |-> sentence])
 
 (* More sound, perhaps with words in it. Words that have earned it stop the   *)
@@ -104,11 +122,11 @@ KeepTalking ==
        /\ IF (floor = "ducked" \/ Live) /\ (w = "sure" \/ (w \in Doubt /\ w = words))
           THEN Stop
           ELSE IF floor = "ducked" /\ w = "none" /\ ticks' = Patience
-               THEN floor' = "free" /\ Post([kind |-> "resume", n |-> sentence]) /\ UNCHANGED dead
-               ELSE UNCHANGED <<dead, floor, chan>>
+               THEN floor' = "free" /\ Post([kind |-> "resume", n |-> sentence]) /\ UNCHANGED <<dead, held, real>>
+               ELSE UNCHANGED <<dead, floor, chan, held, real>>
        /\ badStops' = IF dead' # dead /\ ~Earned(w) THEN badStops \cup {w} ELSE badStops
        /\ missed' = (missed \/ (Live /\ Earned(w) /\ dead' = dead))
-  /\ UNCHANGED <<person, remark, open, sound, waiting, telling, sentence, making, page, wordy, talkedOver>>
+  /\ UNCHANGED <<text, heard, unsaid, named, badDrop, person, remark, open, sound, waiting, telling, sentence, making, page, wordy, talkedOver>>
 
 (* A pause. The last reading may turn out to hold no words after all. A      *)
 (* stretch with no words is dropped. So is anything said over the agent that  *)
@@ -126,11 +144,12 @@ StopTalking ==
   /\ \E final \in {words, "none"} :
        LET kept == final # "none" /\ ~Live IN
        /\ words' = final
+       /\ real' = (real \/ final \in Spoken)
        /\ open' = IF kept THEN open \cup {remark} ELSE open
        /\ sound' = IF open' = {} THEN {} ELSE sound
        /\ wordy' = IF final = "none" THEN wordy ELSE wordy \cup {remark}
        /\ lost' = (lost \/ (final # "none" /\ over = sentence /\ remark \notin open'))
-  /\ UNCHANGED <<ticks, remark, waiting, telling, sentence, making, dead, pageDead, playing, soft, line, over, told, late,
+  /\ UNCHANGED <<text, held, heard, unsaid, named, badDrop, ticks, remark, waiting, telling, sentence, making, dead, pageDead, playing, soft, line, over, told, late,
                  badStops, missed, talkedOver>>
 
 (* Quiet for long enough, or only noise: the remark is finished, and the app  *)
@@ -139,7 +158,7 @@ Finish ==
   /\ (person = "quiet" \/ Noise) /\ open # {}
   /\ waiting' = waiting \cup open /\ open' = {}
   /\ sound' = IF person = "talking" THEN {remark} ELSE {}
-  /\ UNCHANGED <<person, ticks, words, remark, telling, sentence, making, dead, floor, chan, page, badStops, missed,
+  /\ UNCHANGED <<dropped, person, ticks, words, remark, telling, sentence, making, dead, floor, chan, page, badStops, missed,
                  wordy, talkedOver>>
 
 (* ---- telling the agent ------------------------------------------------- *)
@@ -147,6 +166,8 @@ Ready == waiting \ hook
 HandOver(rs) ==
   /\ given' = [r \in DOMAIN given |-> IF r \in rs THEN given[r] + 1 ELSE given[r]]
   /\ waiting' = waiting \ rs
+  (* With the words goes what they threw away. *)
+  /\ named' = named \cup unsaid /\ unsaid' = {}
 
 (* Words are owed an answer: the listen is ended at once to say so, once.    *)
 Listen ==
@@ -154,36 +175,37 @@ Listen ==
   /\ IF aside = "owed"
      THEN aside' = "told" /\ UNCHANGED agent
      ELSE agent' = "listening" /\ UNCHANGED aside
-  /\ UNCHANGED <<speech, given, hook, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
+  /\ UNCHANGED <<dropped, speech, given, hook, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
 
 (* The person pressed Esc, or 90 seconds went by. *)
 ListenEnds ==
   /\ agent = "listening" /\ agent' = "away"
-  /\ UNCHANGED <<speech, given, aside, hook, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
+  /\ UNCHANGED <<dropped, speech, given, aside, hook, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
 
 ListenReturns ==
-  /\ agent = "listening" /\ (person = "quiet" \/ Noise) /\ open = {} /\ hook = {} /\ Ready # {}
+  /\ agent = "listening" /\ (person = "quiet" \/ Noise) /\ open = {} /\ hook = {} /\ held = {} /\ Ready # {}
   /\ HandOver(Ready) /\ agent' = "away" /\ aside' = "none"
-  /\ UNCHANGED <<person, ticks, words, remark, open, sound, hook, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
+  /\ UNCHANGED <<text, held, heard, real, badDrop, person, ticks, words, remark, open, sound, hook, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
 
 (* say queues a sentence only when nobody else has the floor and the agent   *)
 (* knows everything that was said. Otherwise it returns what was said. The   *)
 (* agent may call it while its listen waits: calls overlap.                  *)
 SayQueues ==
-  /\ hook = {} /\ sentence < MaxSentences
+  /\ hook = {} /\ held = {} /\ Cardinality(Accepted) < MaxSentences
   /\ waiting = {} /\ open = {} /\ (person = "quiet" \/ floor = "ducked" \/ Noise)
   /\ sentence' = sentence + 1
   /\ making' = Append(making, sentence + 1)
+  /\ text' = Append(text, Cardinality(Accepted) + 1)
   /\ talkedOver' = (talkedOver \/ (person = "talking" /\ floor # "ducked" /\ ~Noise))
   /\ aside' = "none"
-  /\ UNCHANGED <<speech, given, agent, hook, deaths, dead, floor, chan, page, badStops, missed, wordy>>
+  /\ UNCHANGED <<held, heard, unsaid, named, real, badDrop, speech, given, agent, hook, deaths, dead, floor, chan, page, badStops, missed, wordy>>
 
 (* The sound can be ready after the sentence was stopped. Here the app sends  *)
 (* it on regardless, so the page has to be the one that refuses it.          *)
 SoundReady ==
   /\ making # <<>> /\ Room(1) /\ making' = Tail(making)
   /\ Post([kind |-> "say", n |-> Head(making)])
-  /\ UNCHANGED <<speech, telling, sentence, dead, floor, page, badStops, missed, wordy, talkedOver>>
+  /\ UNCHANGED <<dropped, speech, telling, sentence, dead, floor, page, badStops, missed, wordy, talkedOver>>
 
 (* Words that go out other than through listen are owed an answer. A listen  *)
 (* that already waits, perhaps sent along with that very call, ends at once. *)
@@ -194,20 +216,36 @@ Aside ==
 
 (* The words go out as the cut-in of a say or a look. *)
 SayReturnsWords ==
-  /\ hook = {} /\ Ready # {}
+  /\ hook = {} /\ held = {} /\ Ready # {}
   /\ HandOver(Ready) /\ Aside
-  /\ UNCHANGED <<person, ticks, words, remark, open, sound, hook, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
+  /\ UNCHANGED <<text, held, heard, real, badDrop, person, ticks, words, remark, open, sound, hook, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
 
 (* The hook is shown the words, prints them, and only then acknowledges.     *)
 HookAsks ==
-  /\ agent = "away" /\ hook = {} /\ Ready # {} /\ hook' = Ready
-  /\ UNCHANGED <<speech, given, agent, aside, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
+  /\ agent = "away" /\ hook = {} /\ held = {} /\ Ready # {} /\ hook' = Ready
+  /\ UNCHANGED <<dropped, speech, given, agent, aside, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
 HookAcks ==
   /\ hook # {} /\ HandOver(hook) /\ hook' = {} /\ Aside
-  /\ UNCHANGED <<person, ticks, words, remark, open, sound, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
+  /\ UNCHANGED <<text, held, heard, real, badDrop, person, ticks, words, remark, open, sound, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
 HookDies ==
   /\ hook # {} /\ deaths < MaxHookDeaths /\ deaths' = deaths + 1 /\ hook' = {}
-  /\ UNCHANGED <<speech, given, agent, aside, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
+  /\ UNCHANGED <<dropped, speech, given, agent, aside, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
+
+(* What became of the sentences a stop stopped, once nobody is talking and   *)
+(* the page has said what it played. Real words throw them away, and they    *)
+(* are named with the words. Without words they are said again, in order.    *)
+Again == SelectSeq([i \in 1..MaxSentences |-> i], LAMBDA t : t \in held /\ t \notin heard)
+Verdict ==
+  /\ held # {} /\ (person = "quiet" \/ Noise) /\ open = {} /\ chan = <<>> /\ told = over
+  /\ held' = {}
+  /\ IF real
+     THEN /\ unsaid' = unsaid \cup (held \ heard) /\ badDrop' = (badDrop \/ ~real)
+          /\ UNCHANGED <<sentence, text, making>>
+     ELSE /\ sentence' = sentence + Len(Again)
+          /\ text' = text \o Again
+          /\ making' = making \o [i \in 1..Len(Again) |-> sentence + i]
+          /\ UNCHANGED <<unsaid, badDrop>>
+  /\ UNCHANGED <<speech, telling, dead, floor, chan, page, heard, named, real, badStops, missed, wordy, talkedOver>>
 
 (* ---- the page ---------------------------------------------------------- *)
 (* The page never makes a message wait for a sentence to end: sentences line *)
@@ -223,29 +261,30 @@ PageReads ==
         /\ over' = (IF over < m.n THEN m.n ELSE over)
      \/ /\ m.kind = "duck" /\ soft' = TRUE /\ UNCHANGED <<pageDead, playing, line, over>>
      \/ /\ m.kind = "resume" /\ soft' = FALSE /\ UNCHANGED <<pageDead, playing, line, over>>
-  /\ UNCHANGED <<speech, telling, sentence, making, dead, floor, told, lost, late, badStops, missed, wordy, talkedOver>>
+  /\ UNCHANGED <<dropped, speech, telling, sentence, making, dead, floor, told, lost, late, badStops, missed, wordy, talkedOver>>
 
 SentenceStarts ==
   /\ playing = 0 /\ line # <<>>
   /\ playing' = Head(line) /\ line' = Tail(line) /\ late' = (late \/ Head(line) <= pageDead)
-  /\ UNCHANGED <<speech, telling, sentence, making, dead, floor, chan, pageDead, soft, over, told, lost, badStops, missed, wordy, talkedOver>>
+  /\ UNCHANGED <<dropped, speech, telling, sentence, making, dead, floor, chan, pageDead, soft, over, told, lost, badStops, missed, wordy, talkedOver>>
 
 (* A ducked voice goes on quietly, so a sentence can end while ducked. *)
 SentenceEnds ==
   /\ playing # 0 /\ over' = playing /\ playing' = 0
-  /\ UNCHANGED <<speech, telling, sentence, making, dead, floor, chan, pageDead, soft, line, told, lost, late, badStops, missed, wordy, talkedOver>>
+  /\ heard' = heard \cup {text[playing]}
+  /\ UNCHANGED <<text, held, unsaid, named, real, badDrop, speech, telling, sentence, making, dead, floor, chan, pageDead, soft, line, told, lost, late, badStops, missed, wordy, talkedOver>>
 
 AppLearns ==
   /\ told # over /\ told' = over
-  /\ UNCHANGED <<speech, telling, sentence, making, dead, floor, chan, pageDead, playing, soft, line, over, lost, late, badStops, missed, wordy, talkedOver>>
+  /\ UNCHANGED <<dropped, speech, telling, sentence, making, dead, floor, chan, pageDead, playing, soft, line, over, lost, late, badStops, missed, wordy, talkedOver>>
 
 Next == StartTalking \/ KeepTalking \/ StopTalking \/ Finish \/ Listen \/ ListenEnds \/ ListenReturns \/ SayQueues \/ SoundReady
         \/ SayReturnsWords \/ HookAsks \/ HookAcks \/ HookDies \/ PageReads \/ SentenceStarts \/ SentenceEnds
-        \/ AppLearns
+        \/ AppLearns \/ Verdict
 
 Fairness ==
   /\ SF_vars(StopTalking) /\ SF_vars(Finish) /\ WF_vars(PageReads) /\ WF_vars(SentenceStarts) /\ SF_vars(SoundReady) /\ WF_vars(AppLearns) /\ WF_vars(SentenceEnds) /\ WF_vars(HookAcks)
-  /\ SF_vars(Listen) /\ SF_vars(ListenReturns)
+  /\ SF_vars(Listen) /\ SF_vars(ListenReturns) /\ SF_vars(Verdict)
 Spec == Init /\ [][Next]_vars /\ Fairness
 
 (* ---- the rules --------------------------------------------------------- *)
@@ -255,6 +294,12 @@ NothingToldTwice == \A r \in DOMAIN given : given[r] <= 1
 (* have had no answer. It is ended once for them; after that the agent may   *)
 (* choose to say nothing and listen on.                                      *)
 NeverBothWait == ~(agent = "listening" /\ aside = "owed")
+(* A sentence that was accepted is played to its end, or thrown away by     *)
+(* real words and named to the agent. On the way there it is never nowhere. *)
+Accounted == \A t \in Accepted :
+  t \in heard \/ t \in named \/ t \in unsaid \/ t \in held \/ (\E n \in LiveNumbers : text[n] = t)
+OnlyWordsThrowAway == ~badDrop
+NothingDisappears == \A t \in 1..MaxSentences : (t \in Accepted) ~> (t \in heard \/ t \in named)
 (* The next reading replaces what the app has of an open remark, so it must   *)
 (* still have all of its sound. And what is finished must have none, or the   *)
 (* next reading would say it again.                                           *)
@@ -273,5 +318,5 @@ NoAnswerIsLost == ~lost
 PageAgrees == chan = <<>> => (soft = (floor = "ducked"))
 AllWordsArrive == \A r \in 1..MaxRemarks : (r \in open \/ r \in waiting) ~> (given[r] = 1)
 DuckEnds == soft ~> ~soft
-EverySentenceEnds == \A n \in 1..MaxSentences : (sentence >= n) ~> (over >= n)
+EverySentenceEnds == \A n \in 1..(MaxSentences * (MaxRemarks + 1)) : (sentence >= n) ~> (over >= n)
 =============================================================================
