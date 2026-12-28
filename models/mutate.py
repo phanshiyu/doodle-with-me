@@ -14,7 +14,7 @@ CASES = [
     ("stop leaves the queue alone", "line' = SelectSeq(line, LAMBDA n : n > m.n)", "line' = line", "StoppedStaysStopped"),
     ("a waiting listen is left waiting on words that went out", 'THEN agent\' = "away" /\\ aside\' = "told"\n  ELSE', 'THEN aside\' = "owed" /\\ UNCHANGED agent\n  ELSE', "NeverBothWait"),
     ("a later listen waits on words that went out", 'IF aside = "owed"\n     THEN', 'IF FALSE\n     THEN', "NeverBothWait"),
-    ("say hands over what a hook is showing", '/\\ hook = {} /\\ held = {} /\\ Ready # {}\n  /\\ HandOver(Ready)', '/\\ held = {} /\\ waiting # {}\n  /\\ HandOver(waiting)', "NothingToldTwice"),
+    ("say hands over what a hook is showing", 'SayReturnsWords ==\n  /\\ hook = {} /\\ held = {} /\\ Ready # {}\n  /\\ HandOver(Ready)', 'SayReturnsWords ==\n  /\\ held = {} /\\ waiting # {}\n  /\\ HandOver(waiting)', "NothingToldTwice"),
     ("a stop throws away what it stopped", "/\\ held' = held \\cup {text[n] : n \\in LiveNumbers}", "/\\ held' = held", "Accounted"),
     ("sentences are thrown away without words", "/\\ IF real\n     THEN", "/\\ IF TRUE\n     THEN", "OnlyWordsThrowAway"),
     ("what is thrown away is not named", "/\\ named' = named \\cup unsaid /\\ unsaid' = {}", "/\\ unsaid' = {} /\\ UNCHANGED named", "Accounted"),
@@ -28,8 +28,8 @@ CASES = [
     ("the sound is forgotten at each pause", "sound' = IF open' = {} THEN {} ELSE sound", "sound' = {}", "OpenWordsKeepTheirSound"),
     ("a finished remark stays in the sound", '''sound' = IF person = "talking" THEN {remark} ELSE {}''', "UNCHANGED sound", "FinishedIsForgotten"),
     ("a nod never hands the floor back", 'Post([kind |-> "resume", n |-> sentence])\n     ELSE', "UNCHANGED chan\n     ELSE", "PageAgrees"),
-    ("words given to a dying hook are forgotten", "/\\ deaths' = deaths + 1 /\\ hook' = {}\n  /\\ UNCHANGED <<speech,",
-     "/\\ deaths' = deaths + 1 /\\ hook' = {} /\\ waiting' = waiting \\ hook\n  /\\ UNCHANGED <<person, ticks, words, remark, open, sound,", "AllWordsArrive"),
+    ("words given to a dying hook are forgotten", "/\\ deaths' = deaths + 1 /\\ hook' = {}\n  /\\ UNCHANGED <<dropped, speech,",
+     "/\\ deaths' = deaths + 1 /\\ hook' = {} /\\ waiting' = waiting \\ hook\n  /\\ UNCHANGED <<dropped, person, ticks, words, remark, open, sound,", "AllWordsArrive"),
 ]
 java, jar = sys.argv[1:]
 bad = 0
