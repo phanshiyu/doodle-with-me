@@ -31,6 +31,8 @@ const fixture = (): Case[] => {
   });
 };
 const CASES = fixture();
+/** The forms whose art covers the whole shape. */
+const FILLED: ReadonlySet<string> = new Set(["database", "queue", "cache", "storage", "cloud", "pill"]);
 
 let sentence = 0;
 /** A sentence that does these strokes, each a tenth of the time they are given. */
@@ -200,6 +202,40 @@ onCall("a part made of several shapes moves as one", async (page, app) => {
   }
   expect(theirs(app)).toEqual([]);
 });
+
+for (const found of CASES) {
+  onCall(`${found.name}: the words on every filled shape can be seen`, async (page, app) => {
+    await page.setViewportSize({ width: 1900, height: 1300 });
+    await all(app, found);
+    await still(page);
+    const view = received(app, "view").at(-1);
+    if (view === undefined) throw new Error("no view");
+    const covered = marks(found).filter((m) => m.label !== "" && FILLED.has(m.form ?? ""));
+    const inks = await page.evaluate(
+      ({ rooms, view }) => {
+        const canvas = document.querySelector<HTMLCanvasElement>("canvas.excalidraw__canvas.static");
+        const context = canvas?.getContext("2d");
+        if (canvas === null || context === null || context === undefined) throw new Error("no board");
+        const dots = canvas.width / canvas.getBoundingClientRect().width;
+        const zoom = Number(document.querySelector<HTMLElement>(".reset-zoom-button")?.textContent.replace("%", "") ?? "100") / 100;
+        const top = (document.querySelector(".App-toolbar")?.getBoundingClientRect().bottom ?? 0) + 36;
+        return rooms.map(({ x, y, width, height }) => {
+          // The middle, clear of the shape's own lines.
+          const left = Math.round((x + width * 0.2 - view.x) * zoom * dots);
+          const upper = Math.round((top + (y + height * 0.3 - view.y) * zoom) * dots);
+          const { data } = context.getImageData(left, upper, Math.max(1, Math.round(width * 0.5 * zoom * dots)), Math.max(1, Math.round(height * 0.5 * zoom * dots)));
+          let ink = 0;
+          for (let i = 0; i < data.length; i += 4) if ((data[i] ?? 255) + (data[i + 1] ?? 255) + (data[i + 2] ?? 255) < 330) ink++;
+          return ink;
+        });
+      },
+      { rooms: covered.map(({ x, y, width, height }) => ({ x, y, width, height })), view: { x: view.x, y: view.y } },
+    );
+    covered.forEach((mark, i) => {
+      expect(inks[i], `${mark.form ?? ""} "${mark.label}"`).toBeGreaterThan(8);
+    });
+  });
+}
 
 onCall("the person drags a part with all its shapes, and can undo it", async (page, app) => {
   const [flow] = CASES;
