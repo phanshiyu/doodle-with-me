@@ -158,10 +158,21 @@ impl Diagram {
                     return Some(keep::around(inner, title));
                 }
                 if coming.contains(&p.key.as_str()) {
-                    return Some(p.rect());
+                    return Some(if p.mark.count.is_some() {
+                        keep::with_count(p.rect())
+                    } else {
+                        p.rect()
+                    });
                 }
                 let shape = self.shown.get(&p.key).filter(|s| !scene.erasing(s))?;
-                scene.item(shape).map(|i| Rect::of(&i.mark))
+                scene.item(shape).map(|i| {
+                    let rect = Rect::of(&i.mark);
+                    if i.mark.count.is_some() {
+                        keep::with_count(rect)
+                    } else {
+                        rect
+                    }
+                })
             })
             .reduce(Rect::union)
     }

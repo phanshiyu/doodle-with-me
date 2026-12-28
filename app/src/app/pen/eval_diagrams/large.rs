@@ -166,6 +166,8 @@ struct Looks {
     zoom: f64,
     /// Words of arrows that another arrow runs through.
     struck: usize,
+    /// Words of arrows over an area's edge or name.
+    clashes: usize,
 }
 
 fn looks(scene: &Scene) -> Looks {
@@ -219,11 +221,38 @@ fn looks(scene: &Scene) -> Looks {
                 .any(|o| o.kind.joins() && o.id != **id && words.crossed(&o.path))
         })
         .count();
+    // Words over an area's edge or name.
+    let edges: Vec<Rect> = things
+        .iter()
+        .filter(|t| t.titled && t.kind == ThingKind::Box)
+        .flat_map(|t| {
+            let r = t.rect;
+            let letters = t.text.as_ref().map_or(0, |w| w.chars().count());
+            let title = f64::from(u32::try_from(letters).unwrap_or(0)) * 11.0;
+            [
+                Rect::new(r.x, r.y - 3.0, r.width, 6.0),
+                Rect::new(r.x, r.bottom() - 3.0, r.width, 6.0),
+                Rect::new(r.x - 3.0, r.y, 6.0, r.height),
+                Rect::new(r.right() - 3.0, r.y, 6.0, r.height),
+                Rect::new(r.x + (r.width - title) / 2.0, r.y, title, 40.0),
+            ]
+        })
+        .collect();
+    let clashes = things
+        .iter()
+        .filter(|t| t.kind.joins())
+        .filter_map(|t| {
+            let mark = &scene.item(&t.id)?.mark;
+            (!mark.label.is_empty()).then(|| words_at(&path_of(mark), &mark.label))
+        })
+        .filter(|words| edges.iter().any(|edge| edge.shared(*words) > 0.0))
+        .count();
     Looks {
         zoom: (1440.0 / all.width.max(1.0))
             .min(900.0 / all.height.max(1.0))
             .min(1.0),
         struck,
+        clashes,
         crossings: crossings(&things, &[]).len(),
         slant,
         empty: 1.0 - filled / (all.width * all.height).max(1.0),
@@ -255,7 +284,7 @@ fn run(steps: &[&str]) -> Looks {
 #[test]
 fn eval_diagrams_large() {
     let mut lines =
-        vec!["large flowchart       crossings  slant_px  empty  length/least  faults  zoom  words_struck".to_owned()];
+        vec!["large flowchart       crossings  slant_px  empty  length/least  faults  zoom  words_struck  on_edges".to_owned()];
     for (name, steps) in LARGE {
         let found = run(steps);
         assert!(
@@ -279,16 +308,21 @@ fn eval_diagrams_large() {
             "{name}: fits a screen only at {}",
             found.zoom
         );
-        assert!(found.struck <= 1, "{name}: {} words struck", found.struck);
+        assert!(found.struck == 0, "{name}: {} words struck", found.struck);
+        assert_eq!(
+            found.clashes, 0,
+            "{name}: words over an area's edge or name"
+        );
         lines.push(format!(
-            "large {name:<22} {:>8}  {:>8.0}  {:>4.0}%  {:>12.2}  {:>6}  {:>3.0}%  {:>12}",
+            "large {name:<22} {:>8}  {:>8.0}  {:>4.0}%  {:>12.2}  {:>6}  {:>3.0}%  {:>12}  {:>8}",
             found.crossings,
             found.slant,
             found.empty * 100.0,
             found.detour,
             found.faults,
             found.zoom * 100.0,
-            found.struck
+            found.struck,
+            found.clashes
         ));
     }
     let mut out = std::io::stdout();

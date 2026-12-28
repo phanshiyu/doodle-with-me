@@ -292,12 +292,24 @@ impl Work<'_> {
         let (cell_main, cell_cross) = self.cell();
         let along = count(main).mul_add(-cell_main, long) / 2.0;
         let across = count(cross).mul_add(-cell_cross, wide) / 2.0;
-        Over {
+        let mut over = Over {
             main_lo: along,
             main_hi: along,
             cross_lo: across,
             cross_hi: across,
+        };
+        if part.counted {
+            // The number stands above the stack and a little past it.
+            let (beside, above) = keep::COUNT;
+            if self.input.across {
+                over.main_hi += beside;
+                over.cross_lo += above;
+            } else {
+                over.main_lo += above;
+                over.cross_hi += beside;
+            }
         }
+        over
     }
 
     /// An area's edges, round what it holds and no narrower than its name.
@@ -793,6 +805,72 @@ impl Work<'_> {
     }
 }
 
+/// The furthest parts are moved apart to make room for words between two areas: less than
+/// leaves a part's own cell.
+const MOST_ROOM: f64 = 90.0;
+
+/// Words on an arrow between two areas that stand side by side need the room between their edges.
+/// Where there is too little, everything before the gap moves back a little, within its cells.
+fn make_room(input: &Input, placed: &mut Placed) {
+    if !input.across {
+        return;
+    }
+    for link in &input.links {
+        // Each end as it is seen from between the two, and the thing in it that the arrow is on.
+        let seen = |end: End, other: End| {
+            let apart = input.chain(other);
+            let outer = input
+                .chain(end)
+                .into_iter()
+                .rev()
+                .find(|e| !apart.contains(e))
+                .unwrap_or(end);
+            let rect = |of: End| match of {
+                End::Node(n) => placed.parts.get(n).copied(),
+                End::Area(a) => placed.frames.get(a).copied(),
+            };
+            rect(outer).zip(rect(end))
+        };
+        let (Some(one), Some(other)) = (seen(link.from, link.to), seen(link.to, link.from)) else {
+            continue;
+        };
+        let ((left, from), (right, to)) = if one.0.x <= other.0.x {
+            (one, other)
+        } else {
+            (other, one)
+        };
+        let gap = right.x - left.right();
+        // With room to spare the arrow finds a place for them itself.
+        if link.words.0 <= 0.0 || gap <= 0.0 || gap >= link.words.0 + 8.0 {
+            continue;
+        }
+        // The words are written halfway between the two things, and have to stay between the
+        // edges. Their width is what was counted for them without the air round it.
+        let wide = link.words.0 - 12.0;
+        let ends = from.right() + to.x;
+        let short = 2.0_f64
+            .mul_add(-right.x, ends + wide)
+            .max(2.0_f64.mul_add(left.right(), wide) - ends)
+            .min(MOST_ROOM)
+            .ceil();
+        if short <= 0.0 {
+            continue;
+        }
+        let before = right.x;
+        for part in &mut placed.parts {
+            if part.centre().0 < before {
+                part.x -= short;
+            }
+        }
+        let known: Vec<Option<Rect>> = placed.parts.iter().copied().map(Some).collect();
+        let empty: Vec<Option<Rect>> = placed.frames.iter().copied().map(Some).collect();
+        placed.frames = keep::frames(input, &known, &empty)
+            .into_iter()
+            .map(Option::unwrap_or_default)
+            .collect();
+    }
+}
+
 /// Lays the whole graph out, cell corners at whole numbers of cells from zero.
 pub(super) fn arrange(input: &Input, variant: Variant) -> Placed {
     let mut work = Work {
@@ -806,5 +884,7 @@ pub(super) fn arrange(input: &Input, variant: Variant) -> Placed {
         let (x, y) = rect.centre();
         work.before.insert(n, if input.across { y } else { x });
     }
-    work.placed(&work.lay(None, 0))
+    let mut placed = work.placed(&work.lay(None, 0));
+    make_room(input, &mut placed);
+    placed
 }

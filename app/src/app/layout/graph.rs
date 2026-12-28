@@ -24,6 +24,8 @@ pub(super) struct Part {
     pub(super) height: f64,
     /// The area it is in.
     pub(super) area: Option<usize>,
+    /// A stack with its number above its top right corner, which an area has to leave room for.
+    pub(super) counted: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
