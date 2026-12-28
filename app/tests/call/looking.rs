@@ -372,6 +372,10 @@ pub(crate) fn what_a_stop_takes_back() -> Option<()> {
         "{seen}"
     );
 
+    // The hook's words have had no answer, so the next `listen` is ended once to say so.
+    let listen = mcp.tool("listen", &json!({}));
+    assert!(mcp.result(listen).get("answer_first").is_some());
+
     // A `listen` the agent gave up on gives back its picture along with its words.
     scribble(&mut page);
     let listen = mcp.tool("listen", &json!({}));
