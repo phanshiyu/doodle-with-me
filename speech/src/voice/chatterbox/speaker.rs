@@ -82,7 +82,10 @@ mod tests {
         assert_eq!(voice.features.len() % FEATURE_WIDTH, 0);
         // The model loses its place with fewer conditioning steps than it was trained with.
         assert_eq!(voice.condition.len() / CONDITION_WIDTH, 151);
-        assert!(voice.prompt.len() >= 70, "about three seconds for the decoder");
+        assert!(
+            voice.prompt.len() >= 70,
+            "about three seconds for the decoder"
+        );
         assert!(Voice::read(b"DWMV1\x01").is_none());
     }
 }
