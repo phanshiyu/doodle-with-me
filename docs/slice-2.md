@@ -93,7 +93,7 @@ The agent should know what is on the board without having to remember to ask.
 
 The first call was on a phone, so the board has to work there: the call bar and captions never cover what's being drawn, the first thing drawn is in view, and the drawing is zoomed to fit when it runs off the screen. Two fingers move the board and one draws.
 
-- It never zooms out so far that words are under about 12 px on screen. Past that it follows the pen, and once the pen has been still for a moment it shows the whole drawing for a few seconds and comes back.
+- It never zooms out so far that words are under about 12 px on screen. Past that it follows the pen, glides no further than it must and leaves the zoom alone. It never shows the whole drawing unasked: jumping out and back was tiring to watch.
 - The person's hand always wins: the view stays put while they touch, type or place points, and for a few seconds after they scroll or zoom.
 - The agent's cursor comes to rest beside what it drew, and its name fades once the pen stops.
 
