@@ -143,6 +143,20 @@ A flowchart with areas is laid out the way you'd draw it. The areas come first, 
 
 A large one is made to fit a screen. A few ways of setting it out are tried (in two rows, with an area's parts in two rows, or with the arrows' words in shorter lines), and the one that shows largest with the fewest crossed arrows is kept. An area is drawn round its first part, when that appears, and its edge is drawn again as more appear, so there is never an empty box. The words on arrows are kept off the edges and names of areas, off other lines and off the number of a stack.
 
+### What a graph keeps to
+
+Every flowchart, state diagram and tables plan is checked before anything is drawn:
+
+- No two arrows lie on each other, or run side by side closer than 14 pixels for more than 20. Arrows are never merged.
+- No arrow goes through a shape, the number of a stack, the name of an area or the words of another arrow.
+- No words lie on a shape, a line or other words.
+- Nothing is squeezed. Shapes stand at least 24 pixels apart, an arrow passes at least 10 from a shape it doesn't join, words have 2 pixels round them, and every arrow shows at least 14 pixels of line before its words and 22 after them, where the head is.
+- Where two arrows have to cross, they cross at more than 30 degrees, not at a corner and not under words.
+
+In a flowchart every shape keeps room for a stack's number, since a count can be given later.
+
+A plan whose layout breaks one of these is laid out again with each arrow on a track of its own, level and upright, and the parts are moved apart until it fits. It takes more room rather than squeeze. When a plan changes a diagram that is on the board, what is there stays where it is, and the answer says what could not be kept.
+
 Changing a plan keeps placed things where they are and puts new ones in the nearest free room. If a change adds more than a third new parts, or tangles the arrows, the diagram is laid out afresh and the pen moves everything at once, without a word. What you moved stays where you put it.
 
 ## Messages

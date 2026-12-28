@@ -23,6 +23,7 @@ mod graph;
 mod keep;
 mod nodes;
 mod piece;
+mod promises;
 mod read;
 pub(crate) mod route;
 mod score;
@@ -30,6 +31,7 @@ mod score;
 pub(crate) use nodes::words_at;
 mod sequence;
 mod snap;
+mod tracks;
 mod write;
 
 use doc::{Body, Doc, Event};
@@ -328,6 +330,15 @@ impl Diagram {
         }
     }
 
+    /// Which promises a graph does not keep.
+    fn broken(&self) -> Vec<promises::Broken> {
+        match self.doc.body {
+            Body::Flow(_) => promises::broken(&self.pieces, true),
+            Body::State(_) | Body::Tables(_) => promises::broken(&self.pieces, false),
+            _ => Vec::new(),
+        }
+    }
+
     /// The plan's faults, by the same checks as the board's, before anything is drawn.
     pub(crate) fn faults(&self) -> Vec<String> {
         let scene = sketch(&self.pieces);
@@ -582,6 +593,23 @@ impl Book {
         };
         let mut stock = changes(old, &next, scene);
         problems.extend(next.odd());
+        // What is still not as promised, which is only so where parts have to stay.
+        let found = next.broken();
+        if !found.is_empty() {
+            let which: Vec<&str> = found.iter().take(3).map(|b| b.what.as_str()).collect();
+            problems.push(format!(
+                "{} places are cluttered or crossed, as keeping what is on the board allows no \
+                 better: {}",
+                found.len(),
+                which.join("; ")
+            ));
+        }
+        let mut rules: BTreeMap<&str, usize> = BTreeMap::new();
+        for one in &found {
+            let count = rules.entry(one.rule).or_default();
+            *count = count.saturating_add(1);
+        }
+        stock.broke = rules.into_iter().collect();
         problems.extend(next.faults().into_iter().take(6));
         // Gone pieces keep their shapes on the board until they are erased.
         let keys: BTreeSet<String> = next.pieces.iter().map(|p| p.key.clone()).collect();

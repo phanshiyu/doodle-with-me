@@ -344,6 +344,9 @@ impl<O: Outside> Session<O> {
         }
         match self.book.plan(&self.scene, planning) {
             Ok(stock) => {
+                for (rule, times) in &stock.broke {
+                    tracing::warn!(rule, times, "a layout could not keep a promise");
+                }
                 if stock.relaid {
                     self.glide(&stock.name);
                 }

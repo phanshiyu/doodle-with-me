@@ -132,6 +132,8 @@ pub(crate) struct Stock {
     pub(crate) cells: Vec<(String, String)>,
     /// The diagram was laid out afresh, and the pen moves what is on the board.
     pub(crate) relaid: bool,
+    /// The promises the layout could not keep, by rule, and how often.
+    pub(crate) broke: Vec<(&'static str, usize)>,
 }
 
 /// What a waiting `say`, `listen` or hook is told about the person.

@@ -67,7 +67,7 @@ pub(super) struct Input {
     pub(super) links: Vec<Link>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Placed {
     pub(super) parts: Vec<Rect>,
     pub(super) frames: Vec<Rect>,

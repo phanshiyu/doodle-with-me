@@ -11,9 +11,11 @@ use super::geometry::{FONT, count, letters, room, step, wrap};
 use super::graph::{self, End, Frame, Input, Link, Part, Placed};
 use super::keep::{self, Kept};
 use super::piece::{self, Names, Piece};
+use super::promises::{self, AIR, STACK, borders, count_at};
 use super::route::{self, Minding};
 use super::score::{self, Score};
 use super::snap;
+use super::tracks::{self, Laid, Solid, Wanted};
 
 /// The size of the lines of a table.
 const ROW_FONT: u16 = 16;
@@ -485,27 +487,7 @@ fn edge_pieces(
     was: &Was,
     names: &mut Names,
 ) -> Vec<Piece> {
-    let index = |id: &str| {
-        graph
-            .nodes
-            .iter()
-            .position(|n| n.id == id)
-            .map(End::Node)
-            .or_else(|| graph.areas.iter().position(|a| a.id == id).map(End::Area))
-    };
-    let rect_of = |end: End| match end {
-        End::Node(n) => placed.parts.get(n).copied(),
-        End::Area(a) => placed.frames.get(a).copied(),
-    };
-    let joined: Vec<(&Edge, End, End)> = graph
-        .edges
-        .iter()
-        .filter_map(|edge| {
-            let (from, to) = (index(&edge.from)?, index(&edge.to)?);
-            let known = pieces.contains_key(&from) && pieces.contains_key(&to);
-            (known && rect_of(from).is_some() && rect_of(to).is_some()).then_some((edge, from, to))
-        })
-        .collect();
+    let joined = joined(graph, placed);
     let mut routes = if graph.areas.is_empty() {
         straight_ways(graph, input, placed, &joined, was)
     } else {
@@ -559,30 +541,88 @@ fn edge_pieces(
             taken.push(words);
             way
         };
-        let mut mark = piece::path(Kind::Arrow, &way, Colour::Plain);
-        mark.label = wrap(&edge.label, most);
-        mark.dashed = edge.dashed;
-        mark.tail = Some(edge.tail);
-        mark.head = Some(edge.head);
-        let arrow = format!("{} -> {}", one.name, other.name);
-        let mut drawn = Piece::new(
-            format!("edge:{}>{}#{}", edge.from, edge.to, nth),
-            names.take(&arrow),
-            mark,
-        );
-        if !edge.label.is_empty() && letters(&edge.label) > 1 {
-            drawn.aliases.push(edge.label.clone());
-        }
-        drawn.aliases.push(format!("{}->{}", edge.from, edge.to));
-        drawn
-            .aliases
-            .push(format!("{} to {}", one.name, other.name));
-        drawn.ends = Some([one.key.clone(), other.key.clone()]);
-        drawn.needs = vec![one.key.clone(), other.key.clone()];
-        drawn.tied = from != to;
-        made.push(drawn);
+        let words = wrap(&edge.label, most);
+        made.push(arrow_piece(
+            edge,
+            &way,
+            words,
+            (one, other),
+            (from, to),
+            *nth,
+            names,
+        ));
     }
     made
+}
+
+/// The arrows as laid on tracks.
+fn laid_pieces(
+    graph: &Graph,
+    placed: &Placed,
+    pieces: &BTreeMap<End, Piece>,
+    laid: &[Laid],
+    names: &mut Names,
+) -> Vec<Piece> {
+    let mut seen: BTreeMap<(End, End), u32> = BTreeMap::new();
+    joined(graph, placed)
+        .into_iter()
+        .zip(laid)
+        .filter_map(|((edge, from, to), laid)| {
+            let (one, other) = (pieces.get(&from)?, pieces.get(&to)?);
+            let pair = if from <= to { (from, to) } else { (to, from) };
+            let nth = seen.entry(pair).or_insert(0);
+            *nth = nth.saturating_add(1);
+            let most = if laid.narrow {
+                NARROW_WORDS
+            } else {
+                ARROW_WORDS
+            };
+            let words = wrap(&edge.label, most);
+            let ends = (from, to);
+            Some(arrow_piece(
+                edge,
+                &laid.path,
+                words,
+                (one, other),
+                ends,
+                *nth,
+                names,
+            ))
+        })
+        .collect()
+}
+
+fn arrow_piece(
+    edge: &Edge,
+    way: &[Point],
+    words: String,
+    (one, other): (&Piece, &Piece),
+    (from, to): (End, End),
+    nth: u32,
+    names: &mut Names,
+) -> Piece {
+    let mut mark = piece::path(Kind::Arrow, way, Colour::Plain);
+    mark.label = words;
+    mark.dashed = edge.dashed;
+    mark.tail = Some(edge.tail);
+    mark.head = Some(edge.head);
+    let arrow = format!("{} -> {}", one.name, other.name);
+    let mut drawn = Piece::new(
+        format!("edge:{}>{}#{}", edge.from, edge.to, nth),
+        names.take(&arrow),
+        mark,
+    );
+    if !edge.label.is_empty() && letters(&edge.label) > 1 {
+        drawn.aliases.push(edge.label.clone());
+    }
+    drawn.aliases.push(format!("{}->{}", edge.from, edge.to));
+    drawn
+        .aliases
+        .push(format!("{} to {}", one.name, other.name));
+    drawn.ends = Some([one.key.clone(), other.key.clone()]);
+    drawn.needs = vec![one.key.clone(), other.key.clone()];
+    drawn.tied = from != to;
+    drawn
 }
 
 /// What the words of arrows must keep off: the parts, the numbers of stacks, and the edges and
@@ -618,29 +658,11 @@ fn strips(way: &[Point]) -> Vec<Rect> {
         .collect()
 }
 
-/// How far the copies of a stack reach past it.
-const STACK: f64 = 16.0;
-
-/// Where the number of a stack is written.
-fn count_at(part: Rect) -> Rect {
-    Rect::new(part.right() - 8.0, part.y - 41.0, 56.0, 28.0)
-}
-
 /// What words must keep off round an area: its four edges and its name.
 pub(super) fn lines_of(area: Rect, title: f64) -> [Rect; 5] {
     let [top, bottom, left, right] = borders(area);
     let name = Rect::new(area.x + (area.width - title) / 2.0, area.y, title, 40.0);
     [top, bottom, left, right, name]
-}
-
-/// The thin strips along the four edges of an area.
-fn borders(area: Rect) -> [Rect; 4] {
-    [
-        Rect::new(area.x, area.y - 3.0, area.width, 6.0),
-        Rect::new(area.x, area.bottom() - 3.0, area.width, 6.0),
-        Rect::new(area.x - 3.0, area.y, 6.0, area.height),
-        Rect::new(area.right() - 3.0, area.y, 6.0, area.height),
-    ]
 }
 
 fn end_rect(placed: &Placed, end: End) -> Rect {
@@ -867,9 +889,31 @@ struct Built {
     nodes: BTreeMap<String, Piece>,
     edges: Vec<Piece>,
     keys: Vec<String>,
+    placed: Placed,
 }
 
-fn built(graph: &Graph, input: &Input, placed: &Placed, was: &Was) -> Built {
+/// The arrows of a graph whose two ends are both there.
+fn joined<'a>(graph: &'a Graph, placed: &Placed) -> Vec<(&'a Edge, End, End)> {
+    let index = |id: &str| {
+        let node = graph.nodes.iter().position(|n| n.id == id);
+        node.map(End::Node)
+            .or_else(|| graph.areas.iter().position(|a| a.id == id).map(End::Area))
+    };
+    let there = |end: End| match end {
+        End::Node(n) => placed.parts.get(n).is_some(),
+        End::Area(a) => placed.frames.get(a).is_some(),
+    };
+    graph
+        .edges
+        .iter()
+        .filter_map(|edge| {
+            let (from, to) = (index(&edge.from)?, index(&edge.to)?);
+            (there(from) && there(to)).then_some((edge, from, to))
+        })
+        .collect()
+}
+
+fn built(graph: &Graph, input: &Input, placed: &Placed, was: &Was, laid: Option<&[Laid]>) -> Built {
     let mut names = Names::default();
     let mut by_end: BTreeMap<End, Piece> = BTreeMap::new();
     let mut keys = Vec::new();
@@ -903,9 +947,17 @@ fn built(graph: &Graph, input: &Input, placed: &Placed, was: &Was) -> Built {
         keys.push(piece.key.clone());
         by_end.insert(End::Area(a), piece);
     }
-    let edges = edge_pieces(graph, input, placed, &by_end, was, &mut names);
+    let edges = match laid {
+        Some(laid) => laid_pieces(graph, placed, &by_end, laid, &mut names),
+        None => edge_pieces(graph, input, placed, &by_end, was, &mut names),
+    };
     let nodes = by_end.into_values().map(|p| (p.key.clone(), p)).collect();
-    Built { nodes, edges, keys }
+    Built {
+        nodes,
+        edges,
+        keys,
+        placed: placed.clone(),
+    }
 }
 
 /// The ways of setting out a graph with areas that are worth comparing: folded at each of the
@@ -941,7 +993,7 @@ pub(super) fn pieces(graph: &Graph, origin: Point, was: &Was, countable: bool) -
         };
         let input = input(graph, most, countable);
         let placed = places(graph, &input, origin, was, variant);
-        built(graph, &input, &placed, was)
+        built(graph, &input, &placed, was, None)
     };
     let plain = graph.areas.is_empty() || kept(graph, was).any() || !was.pins.is_empty();
     let chosen = if plain {
@@ -965,7 +1017,116 @@ pub(super) fn pieces(graph: &Graph, origin: Point, was: &Was, countable: bool) -
             .nth(best)
             .map_or_else(|| lay(Variant::default()), |(_, made, _)| made)
     };
+    let chosen = kept_promises(graph, was, countable, chosen);
     told(chosen.nodes, chosen.edges, chosen.keys)
+}
+
+/// How often a little more room is tried for the layout as it is, before it goes on tracks.
+const ROOMIER: usize = 3;
+
+/// What a layout breaks.
+fn breaks(made: &Built, countable: bool) -> Vec<promises::Broken> {
+    let pieces: Vec<Piece> = made.nodes.values().chain(&made.edges).cloned().collect();
+    promises::broken(&pieces, countable)
+}
+
+/// The same parts with one more channel between the ends of an arrow that breaks something.
+fn roomier(
+    graph: &Graph,
+    input: &Input,
+    placed: &Placed,
+    found: &[promises::Broken],
+    round: usize,
+) -> Option<Placed> {
+    let [from, to] = found.iter().find_map(|b| b.ends.as_ref())?;
+    let centre = |key: &str| {
+        let node = graph.nodes.iter().position(|n| node_key(&n.id) == key);
+        let area = || graph.areas.iter().position(|a| area_key(&a.id) == key);
+        node.and_then(|n| placed.parts.get(n))
+            .or_else(|| area().and_then(|a| placed.frames.get(a)))
+            .map(|r| r.centre())
+    };
+    let ((ax, ay), (bx, by)) = (centre(from)?, centre(to)?);
+    // Between the two where they are furthest apart, and the other way the next time.
+    let across = ((ax - bx).abs() / CELL.0 >= (ay - by).abs() / CELL.1) != (round % 2 == 1);
+    let at = if across {
+        f64::midpoint(ax, bx) - 1.0
+    } else {
+        f64::midpoint(ay, by) - 1.0
+    };
+    let mut wider = placed.clone();
+    tracks::open_cells(&mut wider, across, at);
+    tracks::frame_again(input, &mut wider);
+    Some(wider)
+}
+
+/// The layout as it is if it keeps every promise. Else first with a little more room, which
+/// keeps its shape, and then with its arrows laid on tracks, given all the room that takes.
+/// Parts that are where they were stay there.
+fn kept_promises(graph: &Graph, was: &Was, countable: bool, made: Built) -> Built {
+    let found = breaks(&made, countable);
+    let broke = found.len();
+    if broke == 0 {
+        return made;
+    }
+    let input = input(graph, ARROW_WORDS, countable);
+    let may_grow = !kept(graph, was).any() && was.pins.is_empty();
+    // A small fault is not worth another look altogether.
+    if may_grow && broke <= ROOMIER {
+        let mut wider: Option<Placed> = None;
+        let mut left = found;
+        for round in 0..ROOMIER {
+            let now = wider.as_ref().unwrap_or(&made.placed);
+            let Some(next) = roomier(graph, &input, now, &left, round) else {
+                break;
+            };
+            let again = built(graph, &input, &next, was, None);
+            wider = Some(next);
+            left = breaks(&again, countable);
+            if left.is_empty() {
+                return again;
+            }
+        }
+    }
+    let solid = Solid {
+        numbers: graph
+            .nodes
+            .iter()
+            .zip(&made.placed.parts)
+            .map(|(node, at)| (countable || node.count.is_some()).then(|| count_at(*at)))
+            .collect(),
+        stacked: graph
+            .nodes
+            .iter()
+            .map(|n| countable || n.count.is_some())
+            .collect(),
+        names: graph.areas.iter().map(|a| a.title.clone()).collect(),
+        theirs: was.theirs.clone(),
+    };
+    let wanted: Vec<Wanted> = joined(graph, &made.placed)
+        .into_iter()
+        .map(|(edge, from, to)| {
+            let words = |most| {
+                let (width, height) = room(&wrap(&edge.label, most), FONT);
+                (AIR.mul_add(2.0, width), AIR.mul_add(2.0, height))
+            };
+            Wanted {
+                from,
+                to,
+                words: (!edge.label.is_empty()).then(|| [words(ARROW_WORDS), words(NARROW_WORDS)]),
+            }
+        })
+        .collect();
+    let mut placed = made.placed.clone();
+    let Some(laid) = tracks::lay(&input, &mut placed, &solid, &wanted, may_grow) else {
+        return made;
+    };
+    let again = built(graph, &input, &placed, was, Some(&laid));
+    if breaks(&again, countable).len() < broke {
+        again
+    } else {
+        made
+    }
 }
 
 /// The most names one finding lists.

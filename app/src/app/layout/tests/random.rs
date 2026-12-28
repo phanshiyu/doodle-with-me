@@ -105,6 +105,41 @@ impl Random {
         text
     }
 
+    /// A flowchart with little room to spare: many arrows for its parts, long words on most,
+    /// and areas in some.
+    pub(super) fn dense(&mut self, n: usize) -> String {
+        let mut text = format!("flowchart {}\n", self.pick(&["LR", "TB", "BT", "RL"]));
+        let areas = if self.below(2) == 0 {
+            0
+        } else {
+            self.below((n / 4).saturating_add(1))
+        };
+        let mut next = 0_usize;
+        for a in 0..areas {
+            line(&mut text, &format!("  subgraph a{a} [{}]", self.words(3)));
+            for _ in 0..=self.below(4) {
+                if next < n {
+                    self.node(&mut text, next);
+                    next = next.saturating_add(1);
+                }
+            }
+            text.push_str("  end\n");
+        }
+        for i in next..n {
+            self.node(&mut text, i);
+        }
+        for _ in 0..n.saturating_add(self.below(n)) {
+            let (from, to) = (self.below(n), self.below(n));
+            let label = if self.below(3) == 0 {
+                String::new()
+            } else {
+                format!("|{}|", self.words(4))
+            };
+            line(&mut text, &format!("  n{from} -->{label} n{to}"));
+        }
+        text
+    }
+
     fn node(&mut self, text: &mut String, i: usize) {
         let label = self.words(3);
         let shape = self.pick(&[
