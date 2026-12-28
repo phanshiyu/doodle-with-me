@@ -37,7 +37,7 @@ fn round_trips<T: serde::Serialize + for<'a> Deserialize<'a>>(examples: &[Value]
 #[test]
 fn every_example_message_is_read_and_written_as_it_stands() {
     let examples = examples();
-    assert_eq!(examples.to_page.len(), 10);
+    assert_eq!(examples.to_page.len(), 11);
     assert_eq!(examples.to_app.len(), 11);
     round_trips::<ToPage>(&examples.to_page);
     round_trips::<FromPage>(&examples.to_app);

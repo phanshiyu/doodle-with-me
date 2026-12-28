@@ -65,7 +65,7 @@ export function CallBar({ link, microphone, player, store }: Props) {
     <>
       {asking && <JoinPanel microphone={state.microphone} onJoin={join} onLook={look} />}
       <div className="dock">
-        <Captions store={store} captions={state.captions} />
+        <Captions store={store} captions={state.captions} doing={state.doing} />
         {/* The panel says it all until it's answered. */}
         <div className="call" role="group" aria-label="Call" hidden={asking}>
           <span className={`dot ${state.line === "open" && !ended ? "on" : ""}`} aria-hidden="true" />

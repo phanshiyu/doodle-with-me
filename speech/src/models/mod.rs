@@ -3,7 +3,7 @@
 
 pub(crate) mod fetch;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::fs::File;
 use std::io::Read;
@@ -215,6 +215,49 @@ pub(crate) fn download(
             }
         }
     }
+    if let Some(first) = dirs.first() {
+        leave(first, picks)?;
+    }
+    Ok(())
+}
+
+/// Once everything chosen is there, an update deletes the models of ours it no longer uses. They
+/// are large. A folder that is a link belongs to somebody else.
+fn leave(dir: &Path, picks: &Picks) -> Result<(), ModelsError> {
+    if std::fs::symlink_metadata(dir).is_ok_and(|found| found.is_dir()) {
+        let used = chosen(picks)?;
+        let files = used.iter().flat_map(|entry| entry.files.values());
+        let kept: BTreeSet<String> = files.map(|file| file.path.clone()).collect();
+        clear(dir, &kept)?;
+    }
+    Ok(())
+}
+
+/// Deletes the model files we list, but for those kept, and the folders that leaves empty.
+fn clear(dir: &Path, kept: &BTreeSet<String>) -> Result<(), ModelsError> {
+    let list: List = serde_json::from_str(LIST)?;
+    let mut folders = Vec::new();
+    for file in list.models.iter().flat_map(|entry| entry.files.values()) {
+        if kept.contains(&file.path) {
+            continue;
+        }
+        let path = dir.join(&file.path);
+        for gone in [fetch::part(&path), path.clone()] {
+            // Most are not there.
+            std::fs::remove_file(gone).ok();
+        }
+        folders.extend(
+            path.ancestors()
+                .skip(1)
+                .take_while(|folder| folder.starts_with(dir) && *folder != dir)
+                .map(Path::to_path_buf),
+        );
+    }
+    // Deepest first. One with something else in it stays.
+    folders.sort_by_key(|folder| std::cmp::Reverse(folder.as_os_str().len()));
+    for folder in folders {
+        std::fs::remove_dir(folder).ok();
+    }
     Ok(())
 }
 
@@ -222,7 +265,6 @@ pub(crate) fn download(
 /// folder that is only a link to somewhere else loses the link, never what it points at. Says what
 /// was left.
 pub(crate) fn remove(dir: &Path) -> Result<Option<String>, ModelsError> {
-    let list: List = serde_json::from_str(LIST)?;
     let Ok(found) = std::fs::symlink_metadata(dir) else {
         return Ok(None);
     };
@@ -232,26 +274,8 @@ pub(crate) fn remove(dir: &Path) -> Result<Option<String>, ModelsError> {
             Err(error) => format!("the link to the models could not be removed: {error}"),
         }));
     }
-    let mut folders = Vec::new();
-    for file in list.models.iter().flat_map(|entry| entry.files.values()) {
-        let path = dir.join(&file.path);
-        for gone in [fetch::part(&path), path.clone()] {
-            // Most are not there.
-            std::fs::remove_file(gone).ok();
-        }
-        folders.extend(
-            path.ancestors()
-                .skip(1)
-                .take_while(|folder| folder.starts_with(dir))
-                .map(Path::to_path_buf),
-        );
-    }
-    folders.push(dir.to_path_buf());
-    // Deepest first. One with something else in it stays.
-    folders.sort_by_key(|folder| std::cmp::Reverse(folder.as_os_str().len()));
-    for folder in folders {
-        std::fs::remove_dir(folder).ok();
-    }
+    clear(dir, &BTreeSet::new())?;
+    std::fs::remove_dir(dir).ok();
     Ok(dir.exists().then(|| {
         "there is something in the models folder that we didn't put there, so it stays".to_owned()
     }))
@@ -473,6 +497,39 @@ mod tests {
         assert!(remove(&link).is_ok_and(|left| left.is_some()));
         assert!(!link.exists());
         assert!(models.join("sensevoice/tokens.txt").exists());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn an_update_leaves_no_model_behind_that_it_no_longer_uses() {
+        let root = std::env::temp_dir().join(format!("dwm-unused-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let models = root.join("models");
+        for file in [
+            "sensevoice/model.int8.onnx",
+            "sensevoice/tokens.txt",
+            "kokoro/voices/af_heart.bin",
+            "kokoro/voices/am_michael.bin",
+            "somebody/else",
+        ] {
+            let path = models.join(file);
+            assert!(
+                path.parent()
+                    .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
+            );
+            assert!(std::fs::write(path, "x").is_ok());
+        }
+        assert!(leave(&models, &Picks::default()).is_ok());
+        assert!(!models.join("sensevoice").exists());
+        assert!(!models.join("kokoro/voices/am_michael.bin").exists());
+        assert!(models.join("kokoro/voices/af_heart.bin").exists());
+        assert!(models.join("somebody/else").exists());
+
+        let link = root.join("link");
+        assert!(std::fs::write(models.join("kokoro/voices/am_michael.bin"), "x").is_ok());
+        assert!(std::os::unix::fs::symlink(&models, &link).is_ok());
+        assert!(leave(&link, &Picks::default()).is_ok());
+        assert!(models.join("kokoro/voices/am_michael.bin").exists());
         std::fs::remove_dir_all(&root).ok();
     }
 

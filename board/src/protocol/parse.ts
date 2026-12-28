@@ -143,6 +143,7 @@ const toPage: Read<ToPage> = (value) => {
     "resume",
     "stop",
     "caption",
+    "doing",
     "look",
     "image",
   )(f["type"]);
@@ -167,6 +168,8 @@ const toPage: Read<ToPage> = (value) => {
       return { type, sentence: count(f["sentence"]) };
     case "caption":
       return { type, who: oneOf("you", "agent")(f["who"]), text: text(f["text"]) };
+    case "doing":
+      return { type, what: oneOf("reading", "searching", "running", "thinking")(f["what"]) };
     case "look":
       return { type, id: count(f["id"]), ...(f["parts"] === undefined ? {} : { parts: list(list(text))(f["parts"]) }) };
     case "image":

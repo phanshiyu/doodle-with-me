@@ -35,7 +35,8 @@ try {
   mkdirSync(join(platform, "bin"), { recursive: true });
   for (const name of ["doodle-with-me", "doodle-speech"]) {
     // The compiler writes the paths of the computer it ran on into a program. Those stay private.
-    if (readFileSync(join(programs, name)).includes(`${homedir()}/`)) {
+    // GitHub's own computers say nothing about anybody, and the ONNX Runtime we link was built on one.
+    if (homedir() !== "/Users/runner" && readFileSync(join(programs, name)).includes(`${homedir()}/`)) {
       throw new Error(`${name} has this computer's home folder in it. Build it with scripts/build-release.`);
     }
     copyFileSync(join(programs, name), join(platform, "bin", name));

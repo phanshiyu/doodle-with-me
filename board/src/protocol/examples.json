@@ -9,6 +9,7 @@
     {"type": "resume", "sentence": 7},
     {"type": "stop", "sentence": 7},
     {"type": "caption", "who": "you", "text": "Put a queue there."},
+    {"type": "doing", "what": "reading"},
     {"type": "look", "id": 3, "parts": [["s1", "s3"]]}
   ],
   "to_app": [
