@@ -39,6 +39,8 @@ How it stays safe:
 
 `--remote`, for SSH tunnels, stays.
 
+Known on phones, for later: right after you've moved the board with your fingers, the first tap on a tool can do nothing. The second works. Measured in Chrome on 28 December 2026: 36 of 50 first taps missed within half a second of a swipe, none of 25 without one. Nothing you draw is lost.
+
 ## Asking for it in words
 
 The skill makes these work without anybody reading a manual: "doodle with me", "let's whiteboard this", "call me about this", "carry on with our last doodle".
