@@ -1,9 +1,11 @@
 //! Text to sound. Each model is an adapter behind [`Speaker`].
 
 mod cancel;
+mod chatterbox;
 #[cfg(test)]
 pub(crate) mod fake;
 mod kokoro;
+mod remember;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -11,6 +13,7 @@ use std::path::{Path, PathBuf};
 pub(crate) use cancel::Cancel;
 use doodle_speech_protocol::Word;
 use ort::environment::Environment;
+pub(crate) use remember::OPENERS;
 
 use crate::sound;
 
@@ -39,12 +42,23 @@ pub(crate) enum Speech {
     Timing { words: Vec<Word>, length_ms: u64 },
     /// The next stretch of sound, at [`Speaker::rate`].
     Sound(Vec<i16>),
+    /// The times again, now that the length is known. A voice that guessed at first sends it.
+    Retimed { words: Vec<Word>, length_ms: u64 },
 }
 
 /// A loaded text to speech model with one voice.
 pub(crate) trait Speaker: Send {
     /// Samples per second of the sound it makes.
     fn rate(&self) -> u32;
+
+    /// Whether short sentences made once come at once the next time.
+    fn remembers(&self) -> bool {
+        false
+    }
+
+    /// Hands on no sound until the whole sentence is made, for a computer too slow to keep up:
+    /// a sentence that starts late is better than one that breaks up in the middle.
+    fn hold_back(&mut self) {}
 
     /// Makes one sentence, handing on each part as soon as it exists. Returns early, with nothing
     /// more handed on, once the sentence is cancelled.
@@ -64,7 +78,7 @@ pub(crate) fn load(
     settings: &BTreeMap<String, String>,
 ) -> Result<Box<dyn Speaker>, VoiceError> {
     let file = |key: &'static str| files.get(key).ok_or(VoiceError::Missing(key));
-    match adapter {
+    let voice: Result<Box<dyn Speaker>, VoiceError> = match adapter {
         "kokoro" => Ok(Box::new(kokoro::Kokoro::load(
             runtime,
             file("model")?,
@@ -73,8 +87,36 @@ pub(crate) fn load(
                 .get("language")
                 .ok_or(VoiceError::Missing("language setting"))?,
         )?)),
+        "chatterbox" => Ok(Box::new(chatterbox::Chatterbox::load(
+            runtime,
+            &chatterbox::Files {
+                language: file("language")?,
+                embed: file("embed")?,
+                decoder: file("decoder")?,
+                tokenizer: file("tokenizer")?,
+            },
+        )?)),
         other => Err(VoiceError::UnknownAdapter(other.to_owned())),
-    }
+    };
+    Ok(Box::new(remember::Remembering::new(voice?)))
+}
+
+/// How many times faster than it is spoken one short sentence is made.
+pub(crate) fn pace(speaker: &mut dyn Speaker) -> Result<f64, VoiceError> {
+    let started = std::time::Instant::now();
+    let mut samples = 0_usize;
+    speaker.say(
+        1,
+        "Good, let us look at that.",
+        &Cancel::default(),
+        &mut |part| {
+            if let Speech::Sound(sound) = part {
+                samples = samples.saturating_add(sound.len());
+            }
+        },
+    )?;
+    let length = f64::from(u32::try_from(samples).unwrap_or(u32::MAX)) / f64::from(speaker.rate());
+    Ok(length / started.elapsed().as_secs_f64().max(f64::EPSILON))
 }
 
 /// Says `text` into a WAV file, so that `doodle-with-me check` can play it.
@@ -86,6 +128,13 @@ pub(crate) fn record(speaker: &mut dyn Speaker, text: &str, file: &Path) -> Resu
         }
     })?;
     std::fs::write(file, sound::wav(speaker.rate(), &samples)).map_err(VoiceError::Record)
+}
+
+/// The text without the marks a voice may act out, for one that would read them aloud.
+pub(crate) fn without_marks(text: &str) -> String {
+    chatterbox::MARKS
+        .iter()
+        .fold(text.to_owned(), |text, (mark, _)| text.replace(mark, " "))
 }
 
 /// What every adapter has to do.
@@ -122,7 +171,12 @@ pub(crate) mod suite {
     fn timing_comes_first_and_fits(voice: &mut dyn Speaker) {
         let parts = say(voice, 1, "Put the queue here, please.", &Cancel::default());
         assert!(matches!(parts.first(), Some(Speech::Timing { .. })));
-        assert!(parts.iter().skip(1).all(|p| matches!(p, Speech::Sound(_))));
+        assert!(
+            parts
+                .iter()
+                .skip(1)
+                .all(|p| !matches!(p, Speech::Timing { .. }))
+        );
         assert!(parts.len() > 1, "there is sound");
         if let Some(Speech::Timing { words, length_ms }) = parts.first() {
             let said: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();

@@ -6,8 +6,8 @@ mod translate;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
@@ -71,6 +71,9 @@ struct Line {
     ready: AtomicBool,
     /// Samples that came before the ones this process was given, which its times leave out.
     base: AtomicU64,
+    /// The voice this call started with. A speech process started again is told to use it: a
+    /// call never changes voice.
+    voice: Mutex<Option<String>>,
 }
 
 struct Process {

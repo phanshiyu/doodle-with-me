@@ -488,6 +488,10 @@ impl<O: Outside> Session<O> {
                 settled,
             }),
             SpeechEvent::Unclear { .. } => self.turn(Input::Unclear),
+            // Only what was heard is judged from them; the pen keeps the times it has.
+            SpeechEvent::Retimed { sentence, words } => {
+                self.turn(Input::Voice { sentence, words });
+            }
             SpeechEvent::Voice {
                 sentence,
                 rate,

@@ -31,6 +31,19 @@ pub(super) fn event(message: ToApp, base_ms: u64) -> Option<SpeechEvent> {
         ToApp::Unclear { until_ms } => SpeechEvent::Unclear {
             until_ms: ours(until_ms),
         },
+        ToApp::Retimed {
+            sentence, words, ..
+        } => SpeechEvent::Retimed {
+            sentence,
+            words: words
+                .into_iter()
+                .map(|word| Word {
+                    text: word.text,
+                    start_ms: word.start_ms,
+                    end_ms: word.end_ms,
+                })
+                .collect(),
+        },
         ToApp::Voice {
             sentence,
             rate,

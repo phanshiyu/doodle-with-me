@@ -22,6 +22,9 @@ pub(super) struct Record {
     /// The port of the local server, when Claude Code was given an address.
     #[serde(default)]
     pub(super) http: Option<u16>,
+    /// The voice the person chose, if they chose one.
+    #[serde(default)]
+    pub(super) voice: Option<String>,
     /// The skill as we wrote it.
     #[serde(default)]
     pub(super) skill: Option<String>,

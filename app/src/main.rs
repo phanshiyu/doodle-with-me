@@ -51,7 +51,7 @@ const MOST_LINE: u64 = 1 << 20;
 #[error(
     "usage: doodle-with-me [--models PATH] [--speech PATH] [--ears NAME] [--words NAME] \
      [--voice NAME] [--browser PROGRAM | --no-browser] [--port NUMBER], \
-     or doodle-with-me setup [--http] | check | remove | calls | hook, \
+     or doodle-with-me setup [--http] [--voice chatterbox|kokoro|auto] | check | remove | calls | hook, \
      or doodle-with-me serve --port NUMBER --token FILE [what each app is started with]"
 )]
 struct Usage;
@@ -86,11 +86,7 @@ fn arguments(mut given: impl Iterator<Item = OsString>) -> Option<Mode> {
         match argument.to_str()? {
             "hook" if first => return given.next().is_none().then_some(Mode::Hook),
             "serve" if first => return serving(given).map(Mode::Bridge),
-            "setup" if first => {
-                let mut given = given.peekable();
-                let http = given.next_if(|next| next == "--http").is_some();
-                return alone(given, setup::Command::Setup { http });
-            }
+            "setup" if first => return setting_up(given),
             "check" if first => return alone(given, setup::Command::Check),
             "remove" if first => return alone(given, setup::Command::Remove),
             "calls" if first => return alone(given, setup::Command::Calls),
@@ -109,6 +105,26 @@ fn arguments(mut given: impl Iterator<Item = OsString>) -> Option<Mode> {
         first = false;
     }
     Some(Mode::Serve(options))
+}
+
+/// `setup`, with `--http` and `--voice` in either order.
+fn setting_up(mut given: impl Iterator<Item = OsString>) -> Option<Mode> {
+    let (mut http, mut voice) = (false, None);
+    while let Some(argument) = given.next() {
+        match argument.to_str()? {
+            "--http" if !http => http = true,
+            "--voice" if voice.is_none() => {
+                voice = Some(match given.next()?.to_str()? {
+                    "chatterbox" => "chatterbox",
+                    "kokoro" => "kokoro-heart",
+                    "auto" => "auto",
+                    _ => return None,
+                });
+            }
+            _ => return None,
+        }
+    }
+    Some(Mode::Tend(setup::Command::Setup { http, voice }))
 }
 
 /// The port, the file with the secret, and the rest for each app.
@@ -367,14 +383,29 @@ mod tests {
         assert_eq!(parse(&["remove", "--all"]), None);
         assert_eq!(
             parse(&["setup"]),
-            Some(Mode::Tend(setup::Command::Setup { http: false }))
+            Some(Mode::Tend(setup::Command::Setup {
+                http: false,
+                voice: None,
+            }))
         );
         assert_eq!(
             parse(&["setup", "--http"]),
-            Some(Mode::Tend(setup::Command::Setup { http: true }))
+            Some(Mode::Tend(setup::Command::Setup {
+                http: true,
+                voice: None,
+            }))
         );
         assert_eq!(parse(&["setup", "--http", "--http"]), None);
         assert_eq!(parse(&["setup", "--shout"]), None);
+        assert_eq!(
+            parse(&["setup", "--voice", "kokoro", "--http"]),
+            Some(Mode::Tend(setup::Command::Setup {
+                http: true,
+                voice: Some("kokoro-heart"),
+            }))
+        );
+        assert_eq!(parse(&["setup", "--voice", "mine"]), None);
+        assert_eq!(parse(&["setup", "--voice"]), None);
         assert_eq!(parse(&["--port", "1", "setup"]), None);
     }
 

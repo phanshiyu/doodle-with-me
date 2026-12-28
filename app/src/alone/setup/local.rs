@@ -137,13 +137,14 @@ pub(super) fn description(
     port: u16,
     token: &Path,
     models: &Path,
+    voice: Option<&str>,
 ) -> Result<String, String> {
     let name = |path: &Path| {
         path.to_str()
             .map(str::to_owned)
             .ok_or_else(|| format!("{} is an odd name", path.display()))
     };
-    let arguments = [
+    let mut arguments = vec![
         program.to_owned(),
         "serve".to_owned(),
         "--port".to_owned(),
@@ -152,9 +153,15 @@ pub(super) fn description(
         name(token)?,
         "--models".to_owned(),
         name(models)?,
-    ]
-    .map(|argument| format!("    <string>{}</string>\n", escaped(&argument)))
-    .concat();
+    ];
+    if let Some(voice) = voice {
+        arguments.extend(["--voice".to_owned(), voice.to_owned()]);
+    }
+    let arguments = arguments
+        .into_iter()
+        .map(|argument| format!("    <string>{}</string>\n", escaped(&argument)))
+        .collect::<Vec<_>>()
+        .concat();
     Ok(format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\

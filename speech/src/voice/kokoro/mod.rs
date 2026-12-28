@@ -16,7 +16,7 @@ use ort::value::Tensor;
 use plan::{Piece, Text};
 use vocab::PAD;
 
-use super::{Cancel, Speaker, Speech, VoiceError};
+use super::{Cancel, Speaker, Speech, VoiceError, without_marks};
 use crate::sound::{audible, from_float};
 
 /// The model's output rate.
@@ -174,7 +174,7 @@ impl Speaker for Kokoro {
         out: &mut dyn FnMut(Speech),
     ) -> Result<(), VoiceError> {
         let mut ready = Vec::new();
-        for chunk in plan::chunks(text) {
+        for chunk in plan::chunks(&without_marks(text)) {
             if cancel.is_cancelled(sentence) {
                 return Ok(());
             }

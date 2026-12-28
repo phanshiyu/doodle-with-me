@@ -10,6 +10,7 @@ npx doodle-with-me
 
 1. It gets the program made for your computer, from the same npm release. No install scripts run, and nothing is built on your machine.
 2. It shows what it will add to Claude Code, and asks once: the tools, the hook that lets you cut in, permission for the tools (a call can't stop for a yes at every sentence), and the skill that teaches your agent some phone manners. It keeps a dated copy of any settings file it changes.
+   `setup --voice chatterbox` or `--voice kokoro` picks the voice and is kept across updates; `--voice auto` goes back to letting it choose. By itself it uses Chatterbox on a computer with 12 GB or more that makes a sentence at 1.3 times the speed it is spoken or faster, and Kokoro otherwise. `check` says which voice runs and why.
 3. It downloads the speech models, about 1 GB, from fixed addresses. Each file is checked against its known fingerprint before it's used. A broken download carries on where it stopped.
 4. It says it's ready. In Claude Code, say "doodle with me".
 

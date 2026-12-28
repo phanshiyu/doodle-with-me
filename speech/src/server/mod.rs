@@ -2,15 +2,17 @@
 
 pub(crate) mod listening;
 mod outbox;
+mod warm;
 
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Instant;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
+use std::time::{Duration, Instant};
 
 use doodle_speech_protocol::{Frame, FrameError, ToApp, ToSpeech, read_frame};
 use listening::{Job, Listening};
 use outbox::Outbox;
+use warm::{Openers, Warm};
 
 use crate::ears::{Change, Ear};
 use crate::voice::{Cancel, Speaker, Speech, VoiceError};
@@ -103,7 +105,11 @@ pub(crate) fn serve(socket: UnixStream, engines: Engines) -> Result<(), ServerEr
         words_name,
         voice_name,
     } = engines;
-    spawn("ears", move || listen(ear, &from_app, &to_words, &out))?;
+    let warm = Arc::new(Warm::default());
+    let heard_by = Arc::clone(&warm);
+    spawn("ears", move || {
+        listen(ear, &from_app, &to_words, &out, &heard_by);
+    })?;
     let out = Arc::clone(&outbox);
     spawn("words", move || {
         let words = Words {
@@ -113,14 +119,17 @@ pub(crate) fn serve(socket: UnixStream, engines: Engines) -> Result<(), ServerEr
         transcribe(words, &from_ears, &out);
     })?;
     let (out, stop) = (Arc::clone(&outbox), Arc::clone(&cancel));
-    spawn("voice", move || speak(speaker, &sentences, &stop, &out))?;
+    let warming = Arc::clone(&warm);
+    spawn("voice", move || {
+        speak(speaker, &sentences, &stop, &out, &warming);
+    })?;
 
     outbox.send(&ToApp::Ready {
         ears: ears_name,
         words: words_name,
         voice: voice_name,
     });
-    let result = read(&mut reader, &microphone, &to_voice, &cancel, &outbox);
+    let result = read(&mut reader, &microphone, &to_voice, &cancel, &outbox, &warm);
     // Stop any synthesis; the threads go when the process does.
     cancel.through(u64::MAX);
     if outbox.is_lost() {
@@ -142,6 +151,7 @@ fn read(
     voice: &Sender<Sentence>,
     cancel: &Cancel,
     outbox: &Outbox,
+    warm: &Warm,
 ) -> Result<(), ServerError> {
     let gone = |_| ServerError::WorkerStopped;
     while let Some(frame) = read_frame(reader)? {
@@ -157,6 +167,7 @@ fn read(
                             text,
                         })
                         .map_err(|_| ServerError::WorkerStopped)?;
+                    warm.give_way();
                 }
                 Ok(ToSpeech::Speak { sentence, .. }) => outbox.send(&ToApp::Failed {
                     what: "too_long".to_owned(),
@@ -192,6 +203,7 @@ fn listen(
     from_app: &Receiver<Microphone>,
     words: &Sender<Heard>,
     outbox: &Outbox,
+    warm: &Warm,
 ) {
     for input in from_app {
         let sent = match input {
@@ -199,6 +211,7 @@ fn listen(
             Microphone::Sound(samples) => {
                 let changes = ear.hear(&samples);
                 for change in &changes {
+                    warm.talking(matches!(change, Change::Talking { .. }));
                     outbox.send(&match *change {
                         Change::Talking { at_ms } => ToApp::Talking { at_ms },
                         Change::Quiet { at_ms } => ToApp::Quiet { at_ms },
@@ -294,11 +307,32 @@ fn speak(
     sentences: &Receiver<Sentence>,
     cancel: &Cancel,
     outbox: &Outbox,
+    warm: &Warm,
 ) {
     let rate = voice.rate();
     // 100 ms of sound.
     let frame = usize::try_from(rate / 10).unwrap_or(1);
-    for Sentence { number, text } in sentences {
+    let mut openers = Openers::of(voice.as_ref());
+    loop {
+        // Real sentences come first. With none waiting and nobody talking, an opening is made.
+        let ahead = warm.number();
+        let next = match sentences.try_recv() {
+            Ok(sentence) => Ok(sentence),
+            Err(TryRecvError::Disconnected) => return,
+            Err(TryRecvError::Empty) if openers.left() && !warm.is_talking() => {
+                openers.make(voice.as_mut(), ahead, warm);
+                continue;
+            }
+            Err(TryRecvError::Empty) if openers.left() => {
+                sentences.recv_timeout(Duration::from_millis(200))
+            }
+            Err(TryRecvError::Empty) => sentences.recv().map_err(RecvTimeoutError::from),
+        };
+        let Sentence { number, text } = match next {
+            Ok(sentence) => sentence,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
         if cancel.is_cancelled(number) {
             continue;
         }
@@ -317,6 +351,14 @@ fn speak(
                 );
             }
             Speech::Sound(samples) => outbox.voice(number, &samples, frame),
+            Speech::Retimed { words, length_ms } => outbox.send_about(
+                number,
+                &ToApp::Retimed {
+                    sentence: number,
+                    words,
+                    length_ms,
+                },
+            ),
         });
         match made {
             Ok(()) => outbox.send_about(number, &ToApp::VoiceDone { sentence: number }),

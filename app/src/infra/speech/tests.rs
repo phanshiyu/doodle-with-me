@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::sync::Mutex;
 
 use super::*;
@@ -61,4 +62,16 @@ fn a_program_that_is_not_there_is_said_at_once() {
     let (heard, folder, _) = run("/nowhere/doodle-speech");
     assert_eq!(heard, [SpeechEvent::Lost(SpeechLost::Start)]);
     assert!(!folder.exists());
+}
+
+#[test]
+fn a_call_keeps_its_voice_when_speech_starts_again() {
+    let line = Line::default();
+    assert_eq!(socket::kept_voice(&[], &line), Vec::<OsString>::new());
+    if let Ok(mut voice) = line.voice.lock() {
+        *voice = Some("chatterbox".to_owned());
+    }
+    assert_eq!(socket::kept_voice(&[], &line), ["--voice", "chatterbox"]);
+    let picked: Vec<OsString> = vec!["--voice".into(), "kokoro-heart".into()];
+    assert_eq!(socket::kept_voice(&picked, &line), Vec::<OsString>::new());
 }

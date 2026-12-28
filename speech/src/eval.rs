@@ -11,6 +11,7 @@ use std::time::Instant;
 use crate::ears::{self, Change};
 use crate::models::{self, Picks};
 use crate::server::listening::{Job, Listening};
+use crate::voice::{self, Cancel, Speech};
 use crate::words::{self, Recogniser};
 
 /// 20 ms, as the microphone sends it.
@@ -158,4 +159,79 @@ fn every_model_hears_every_clip() {
             assert!(std::fs::write(folder.join("results.tsv"), &out).is_ok());
         }
     }
+}
+
+/// A 16 bit mono WAV file.
+fn written(rate: u32, samples: &[i16]) -> Vec<u8> {
+    let bytes = u32::try_from(samples.len().saturating_mul(2)).unwrap_or(u32::MAX);
+    let mut file = b"RIFF".to_vec();
+    file.extend(bytes.saturating_add(36).to_le_bytes());
+    file.extend(b"WAVEfmt ");
+    file.extend(16_u32.to_le_bytes());
+    file.extend([1_u16, 1].iter().flat_map(|v| v.to_le_bytes()));
+    file.extend(rate.to_le_bytes());
+    file.extend(rate.saturating_mul(2).to_le_bytes());
+    file.extend([2_u16, 16].iter().flat_map(|v| v.to_le_bytes()));
+    file.extend(b"data");
+    file.extend(bytes.to_le_bytes());
+    file.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
+    file
+}
+
+/// Says each line of `DOODLE_SAY/lines.txt` into a WAV beside it with the voice called
+/// `chatterbox`, and writes what each took to `took.tsv`: the line's number, when its first sound
+/// came, when its last did, how long the sound is and how long it would have run dry if played as
+/// it came, all in milliseconds.
+#[test]
+#[ignore = "needs the model files; a measurement"]
+fn the_voice_says_the_lines() {
+    let (Some(folder), Some(given)) = (option_env!("DOODLE_SAY"), option_env!("DOODLE_MODELS"))
+    else {
+        return;
+    };
+    let folder = Path::new(folder);
+    let dirs: Vec<PathBuf> = given.split(':').map(PathBuf::from).collect();
+    let picks = Picks {
+        voice: Some("chatterbox".to_owned()),
+        ..Picks::default()
+    };
+    let chosen = models::choose(&dirs, &picks);
+    assert!(chosen.is_ok(), "{:?}", chosen.err());
+    let Ok(chosen) = chosen else { return };
+    let runtime = words::runtime();
+    assert!(runtime.is_ok());
+    let Ok(runtime) = runtime else { return };
+    let voice = chosen.voice;
+    let started = Instant::now();
+    let loaded = voice::load(&runtime, &voice.adapter, &voice.files, &voice.settings);
+    assert!(loaded.is_ok(), "{:?}", loaded.err());
+    let Ok(mut voice) = loaded else { return };
+    let mut took = format!("load\t{}\n", started.elapsed().as_millis());
+    let lines = std::fs::read_to_string(folder.join("lines.txt")).unwrap_or_default();
+    for (number, line) in (100_u64..).zip(lines.lines()) {
+        let started = Instant::now();
+        let mut samples = Vec::new();
+        let (mut first, mut dry) = (0, 0);
+        let said = voice.say(number, line, &Cancel::default(), &mut |part| {
+            if let Speech::Sound(sound) = part {
+                let now = started.elapsed().as_millis();
+                if samples.is_empty() {
+                    first = now;
+                }
+                let played = u128::try_from(samples.len() / 24).unwrap_or(0);
+                dry = dry.max(now.saturating_sub(first.saturating_add(played)));
+                samples.extend(sound);
+            }
+        });
+        assert!(said.is_ok(), "{line}: {said:?}");
+        let row = format!(
+            "{number}\t{first}\t{}\t{}\t{dry}\t{line}\n",
+            started.elapsed().as_millis(),
+            samples.len() / 24
+        );
+        took.push_str(&row);
+        let wav = written(voice.rate(), &samples);
+        assert!(std::fs::write(folder.join(format!("{number}.wav")), wav).is_ok());
+    }
+    assert!(std::fs::write(folder.join("took.tsv"), took).is_ok());
 }

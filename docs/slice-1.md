@@ -42,6 +42,7 @@ Speech to app:
 - `heard { from_ms, until_ms, text, sure, settled }`: the words from `from_ms` to `until_ms`. After each `quiet` one comes with `settled: true`, and it covers everything since the last `taken`, so the model hears whole sentences and a later reading replaces an earlier one with the same `from_ms`. While somebody keeps talking, one with `settled: false` comes about every 200 ms for the first 800 ms and then every 300 ms, and covers only what was said since the last pause, so it stays quick. One of those can still arrive just after a `quiet`; the settled one always follows. `sure` is true or false.
 - `unclear { until_ms }`: there was real speech up to here and no model could make out a word of it. It follows the empty `heard`.
 - `voice { sentence, rate, words: [{ text, start_ms, end_ms }], length_ms }`: comes before the first sound of the sentence. `rate` is samples per second and depends on the voice model. The times and `length_ms` may be estimates.
+- `retimed { sentence, words, length_ms }`: better times for a sentence already announced, from a voice that had to guess them at first.
 - `voice_done { sentence }`, `cancelled { sentence }`
 - `failed { what, sentence? }`: `what` is a fixed code, never text from the call: `models`, `recognition`, `synthesis`, `phonemes`, `too_long` or `bad_message`.
 

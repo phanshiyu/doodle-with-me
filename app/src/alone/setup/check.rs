@@ -123,7 +123,14 @@ fn skill(machine: &Machine) -> Found {
 /// Loads the models, has the voice say a few words, and plays them.
 fn voice(machine: &Machine) -> Found {
     let file = std::env::temp_dir().join(format!("doodle-check-{}.wav", std::process::id()));
-    let job = [OsStr::new("--check"), OsStr::new("--say"), file.as_os_str()];
+    let chosen = files::load(&machine.record())
+        .ok()
+        .flatten()
+        .and_then(|record| record.voice);
+    let mut job = vec![OsStr::new("--check"), OsStr::new("--say"), file.as_os_str()];
+    if let Some(voice) = &chosen {
+        job.extend([OsStr::new("--voice"), OsStr::new(voice)]);
+    }
     let loaded = speech::tend(&machine.speech(), &machine.models(), &job)
         .map_err(|error| format!("cannot run the speech program: {error}"));
     let said = loaded.and_then(|loaded| {

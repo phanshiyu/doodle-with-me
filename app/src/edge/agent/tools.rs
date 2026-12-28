@@ -163,7 +163,8 @@ pub(super) fn list() -> Value {
                 one or two things, three at most. Say what each is and why while it is drawn, then \
                 the next in the next sentence. One sentence in each call, and as many calls as the \
                 answer needs. It returns as soon as the sentence is queued, so call \
-                say again straight away until the answer is complete. If it returns cut_in, the person spoke \
+                say again straight away until the answer is complete. Write [chuckle], [laugh] or \
+                [sigh] in the text where you mean one, rarely: the voice may act it out. If it returns cut_in, the person spoke \
                 and this sentence was not said: read said, on_board and heard_of_you and answer. \
                 With no said, call listen if they are talking, otherwise say it again. not_said \
                 names earlier sentences their words threw away unheard. unsure true with \

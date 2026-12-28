@@ -49,6 +49,11 @@ pub(crate) enum SpeechEvent {
         sure: bool,
         settled: bool,
     },
+    /// Better times for the words of a sentence already on its way.
+    Retimed {
+        sentence: u64,
+        words: Vec<Word>,
+    },
     /// Real speech that no words could be made out of.
     Unclear {
         until_ms: u64,

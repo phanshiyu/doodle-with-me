@@ -26,6 +26,25 @@
 | Notes and plan | written-out calls with known decisions | decisions caught, made up, put in the wrong list |
 | Speed and size | every run | the middle one and the slowest of ten, memory, tokens |
 
+## The voice
+
+Chatterbox Turbo on an M1 Mac mini with 8 GB, its worst case, 28 December 2026. Over 70 sentences of a made-up call:
+
+| | 4 words or fewer | Longer |
+|---|---|---|
+| First sound (middle / slowest in ten) | 1.5 / 1.9 s | 2.1 / 2.1 s |
+| Times real time (middle) | 0.70 | 0.66 |
+| Longest the sound ran dry, played as it came | none | 0.3 s |
+
+- **Words wrong: 2.3%** (10 of 428), heard by Parakeet Unified. Most are Parakeet writing "rights" for "writes" or "desk" for "disk".
+- **Memory:** the speech process peaks at 1.6 GB with Parakeet and SenseVoice loaded (1.35 GB with Kokoro).
+- **Pitch** moves more than Kokoro's: a voice with expression does. Neighbouring sentences often differ by 2 to 3 semitones, and one-word answers by more. It still sounds like one person.
+- **The GPU doesn't help.** ONNX Runtime's CoreML provider takes only about 33 of the decoder's 5,908 steps, and the decoder was no faster.
+
+This Mac is too slow for it by the rule (1.3 times real time, and 12 GB), so it gets Kokoro unless somebody asks for Chatterbox.
+
+The conditioning needs the first 6 seconds of the voice's clip. With 4 seconds the model lost its place and babbled on after the sentence: 65% of words wrong.
+
 ## Which speech model
 
 `heavy --max 60 scripts/eval words --libri <test-clean>` runs every speech to text model over the same clips: technical talk in several `say` voices with a pause in the middle, the same with a fan on, and 100 clips of LibriSpeech test-clean (CC BY 4.0, fetched from openslr.org and kept out of the repo). Each model is scored twice, reading each pause's sound alone and reading the whole remark again.

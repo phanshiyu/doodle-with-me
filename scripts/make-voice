@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Makes the file Chatterbox speaks with, from a few seconds of one of our own Kokoro voices.
+
+    scripts/make-voice ENCODER CLIP.wav OUT
+
+ENCODER is `onnx/speech_encoder_q4f16.onnx` (with its `_data` file) of
+ResembleAI/chatterbox-turbo-ONNX at the revision pinned in speech/models.json. CLIP is a few
+or more seconds of speech a computer made, in any format macOS's `afconvert` reads, with a pause
+about three seconds in. The voice the program carries is made from our own Kokoro Heart.
+
+The language model is conditioned on the first six seconds: with less it loses its place and babbles
+on after the sentence. The decoder is given a short piece, up to the pause, which only sets the sound
+and is what its time depends on. Only the encoder's
+four outputs are kept, so nobody who installs doodle-with-me downloads the encoder, and it cannot
+copy anybody's voice. Never give it a recording of a person.
+
+Needs numpy and onnxruntime, for example:
+    uv run --exclude-newer 2026-12-20 --with numpy --with onnxruntime scripts/make-voice ...
+"""
+import os
+import subprocess
+import sys
+import tempfile
+import wave
+
+import numpy as np
+import onnxruntime
+
+# What the language model is conditioned on, and the conditioning steps that makes.
+SECONDS = 6
+STEPS = 151
+# The decoder's piece ends in the quietest moment between these.
+PIECE_FROM, PIECE_TO = 3.0, 4.0
+
+
+def main():
+    encoder, clip, out = sys.argv[1:4]
+    with tempfile.TemporaryDirectory() as folder:
+        plain = os.path.join(folder, "clip.wav")
+        # What the encoder reads: 24 kHz mono 16 bit.
+        subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@24000", "-c", "1", clip, plain], check=True)
+        with wave.open(plain) as sound:
+            audio = np.frombuffer(sound.readframes(sound.getnframes()), np.int16).astype(np.float32) / 32768
+    loud = np.flatnonzero(np.abs(audio) > 0.01)
+    audio = audio[loud[0]:]
+    if len(audio) < 24_000 * SECONDS:
+        sys.exit(f"the clip needs at least {SECONDS} seconds of sound")
+    session = onnxruntime.InferenceSession(encoder, providers=["CPUExecutionProvider"])
+    condition = session.run(None, {"audio_values": audio[None, :24_000 * SECONDS]})[0]
+    if condition.shape[1] != STEPS:
+        sys.exit(f"the encoder made {condition.shape[1]} conditioning steps, not {STEPS}")
+    # The middle of the quietest tenth of a second, so no word is cut in two.
+    window = 2_400
+    starts = range(int(24_000 * PIECE_FROM) - window // 2, int(24_000 * PIECE_TO) - window // 2, 240)
+    cut = min(starts, key=lambda at: float(np.square(audio[at:at + window]).mean())) + window // 2
+    _, prompt, speaker, features = session.run(None, {"audio_values": audio[None, :cut]})
+    print(f"the decoder's piece is {cut / 24_000:.2f} s long")
+    sizes = [condition.shape[1], prompt.shape[1], features.shape[1]]
+    with open(out, "wb") as file:
+        file.write(b"DWMV1")
+        file.write(np.array(sizes, "<u4").tobytes())
+        file.write(condition.astype("<f4").tobytes())
+        file.write(prompt.astype("<i8").tobytes())
+        file.write(speaker.astype("<f4").tobytes())
+        file.write(features.astype("<f4").tobytes())
+    print(f"{out}: {sizes[0]} conditioning steps, {sizes[1]} prompt tokens, {sizes[2]} feature frames")
+
+
+if __name__ == "__main__":
+    main()

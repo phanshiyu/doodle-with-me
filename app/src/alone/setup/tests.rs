@@ -142,7 +142,7 @@ fn typed<T>(answers: &str, run: impl FnOnce(&mut Talk<'_>) -> T) -> (T, String) 
 }
 
 fn set_up(machine: &Machine, answers: &str) -> (Result<bool, String>, String) {
-    typed(answers, |talk| install::setup(machine, talk, false))
+    typed(answers, |talk| install::setup(machine, talk, false, None))
 }
 
 fn take_out(machine: &Machine, answers: &str) -> (Result<bool, String>, String) {
@@ -386,7 +386,7 @@ fn an_address_is_given_when_no_program_may_be_started_and_all_of_it_goes_again()
     let home = Home::new("http");
     home.write_settings(MINE);
     let first = home.machine("0.1.0");
-    let (done, shown) = typed("y\n", |talk| install::setup(&first, talk, true));
+    let (done, shown) = typed("y\n", |talk| install::setup(&first, talk, true, None));
     assert_eq!(done, Ok(true), "{shown}");
     assert!(
         shown.contains("http://127.0.0.1:") && shown.contains("LaunchAgents"),

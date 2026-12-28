@@ -69,7 +69,7 @@ struct Pinned {
 }
 
 /// The names asked for, one per slot.
-#[derive(Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Picks {
     pub(crate) ears: Option<String>,
@@ -77,6 +77,9 @@ pub(crate) struct Picks {
     pub(crate) voice: Option<String>,
     /// The speech to text model asked when the one above finds no words in real speech.
     pub(crate) backup: Option<String>,
+    /// The voice for a computer that the default one is too big or too slow for. Only the list
+    /// has it: a voice asked for by name is used whatever it takes.
+    pub(crate) voice_fallback: Option<String>,
 }
 
 /// A chosen model whose files have been checked.
@@ -96,6 +99,8 @@ pub(crate) struct Chosen {
     pub(crate) voice: Model,
     /// None when it is the same model as `words`.
     pub(crate) backup: Option<Model>,
+    /// The voice to use if `voice` turns out too slow here. None when a voice was asked for.
+    pub(crate) spare_voice: Option<Model>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -129,6 +134,9 @@ pub(crate) fn choose(dirs: &[PathBuf], picks: &Picks) -> Result<Chosen, ModelsEr
         words: check(dirs, words)?,
         voice: check(dirs, voice)?,
         backup: backup.map(|entry| check(dirs, entry)).transpose()?,
+        spare_voice: spare_voice(picks)?
+            .map(|entry| check(dirs, entry))
+            .transpose()?,
     })
 }
 
@@ -154,11 +162,36 @@ fn backup(picks: &Picks, words: &Entry) -> Result<Option<Entry>, ModelsError> {
     take(&mut list, Slot::Words, Some(&name)).map(Some)
 }
 
+/// The smaller voice, kept at hand while the default one is in use.
+fn spare_voice(picks: &Picks) -> Result<Option<Entry>, ModelsError> {
+    let mut list: List = serde_json::from_str(LIST)?;
+    let Some(name) = list.defaults.voice_fallback.clone() else {
+        return Ok(None);
+    };
+    if picks.voice.is_some() || list.defaults.voice.as_ref() == Some(&name) {
+        return Ok(None);
+    }
+    take(&mut list, Slot::Voice, Some(&name)).map(Some)
+}
+
+/// The same picks on a computer too small for the default voice: the fallback is the voice.
+pub(crate) fn for_a_small_computer(picks: &Picks) -> Result<Picks, ModelsError> {
+    let list: List = serde_json::from_str(LIST)?;
+    let mut picks = picks.clone();
+    picks.voice = picks.voice.or(list.defaults.voice_fallback);
+    Ok(picks)
+}
+
 /// Every model these picks use.
 fn chosen(picks: &Picks) -> Result<Vec<Entry>, ModelsError> {
     let [ears, words, voice] = slots(picks)?;
     let backup = backup(picks, &words)?;
-    Ok([ears, words, voice].into_iter().chain(backup).collect())
+    let spare = spare_voice(picks)?;
+    Ok([ears, words, voice]
+        .into_iter()
+        .chain(backup)
+        .chain(spare)
+        .collect())
 }
 
 const fn megabytes(bytes: u64) -> u64 {
@@ -463,7 +496,7 @@ mod tests {
         let lines = describe(&["/nonexistent".into()], &Picks::default()).unwrap_or_default();
         assert_eq!(
             lines.last().map(String::as_str),
-            Some("Still to download: 996 MB")
+            Some("Still to download: 1383 MB")
         );
         assert!(lines.iter().any(|line| line.contains("Parakeet Unified")));
     }
@@ -491,7 +524,7 @@ mod tests {
         let lines = describe(std::slice::from_ref(&dir), &Picks::default()).unwrap_or_default();
         assert_eq!(
             lines.last().map(String::as_str),
-            Some("Still to download: 903 MB")
+            Some("Still to download: 1290 MB")
         );
         std::fs::remove_dir_all(&dir).ok();
     }

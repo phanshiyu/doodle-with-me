@@ -1,5 +1,6 @@
 //! The socket, the child process and its restarts.
 
+use std::ffi::OsString;
 use std::fs::DirBuilder;
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
@@ -112,7 +113,18 @@ struct Started {
     listener: UnixListener,
 }
 
-fn spawn(config: &Config, socket: &Path) -> io::Result<Started> {
+/// `--voice` with the voice the call has, unless one was picked for us anyway.
+pub(super) fn kept_voice(picks: &[OsString], line: &Line) -> Vec<OsString> {
+    let kept = line.voice.lock().ok().and_then(|voice| voice.clone());
+    match kept {
+        Some(voice) if !picks.iter().any(|pick| pick == "--voice") => {
+            vec!["--voice".into(), voice.into()]
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn spawn(config: &Config, socket: &Path, line: &Line) -> io::Result<Started> {
     match std::fs::remove_file(socket) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
@@ -123,6 +135,7 @@ fn spawn(config: &Config, socket: &Path) -> io::Result<Started> {
         .arg("--models")
         .arg(&config.models)
         .args(&config.picks)
+        .args(kept_voice(&config.picks, line))
         .stdin(Stdio::null())
         // Our stdout is for the agent, and the speech libraries like to print.
         .stdout(Stdio::null())
@@ -150,7 +163,7 @@ async fn run(
     let Started {
         mut child,
         listener,
-    } = match spawn(config, socket) {
+    } = match spawn(config, socket, line) {
         Ok(started) => started,
         Err(error) => {
             tracing::error!(%error, "speech could not be started");
@@ -263,7 +276,10 @@ async fn read(
                     return Some(SpeechLost::Models);
                 }
                 Ok(message) => {
-                    if matches!(message, ToApp::Ready { .. }) {
+                    if let ToApp::Ready { voice, .. } = &message {
+                        if let Ok(mut kept) = line.voice.lock() {
+                            kept.get_or_insert_with(|| voice.clone());
+                        }
                         line.ready.store(true, Ordering::Release);
                     }
                     translate::event(message, line.base.load(Ordering::Acquire) / 16)

@@ -96,7 +96,7 @@ fn load(
     runtime: &words::Runtime,
     dirs: &[PathBuf],
     picks: &Picks,
-) -> Result<server::Engines, (&'static str, String)> {
+) -> Result<(server::Engines, String), (&'static str, String)> {
     let chosen = models::choose(dirs, picks).map_err(|error| ("models", error.to_string()))?;
     let of = |model: &str, error: &dyn std::fmt::Display| format!("model {model}: {error}");
     let ear = ears::load(&chosen.ears.adapter)
@@ -110,22 +110,102 @@ fn load(
                 .map_err(|error| ("recognition", of(&model.name, &error)))
         })
         .transpose()?;
-    let speaker = voice::load(
-        runtime,
-        &chosen.voice.adapter,
-        &chosen.voice.files,
-        &chosen.voice.settings,
-    )
-    .map_err(|error| ("synthesis", of(&chosen.voice.name, &error)))?;
-    Ok(server::Engines {
+    let voiced = voice_for(runtime, chosen.voice, chosen.spare_voice)?;
+    tracing::info!(voice = %voiced.why, "voice chosen");
+    let engines = server::Engines {
         ear,
         recogniser,
         backup,
-        speaker,
+        speaker: voiced.speaker,
         ears_name: chosen.ears.name,
         words_name: chosen.words.name,
-        voice_name: chosen.voice.name,
+        voice_name: voiced.name,
+    };
+    Ok((engines, voiced.why))
+}
+
+/// How much faster than it is spoken the better voice has to be made, and on how much memory.
+const FAST_ENOUGH: f64 = 1.3;
+const ENOUGH_MEMORY: u64 = 12 << 30;
+
+/// The voice that runs, and in words which it is and why, for `check`.
+struct Voiced {
+    speaker: Box<dyn voice::Speaker>,
+    name: String,
+    why: String,
+}
+
+/// The chosen voice, or the spare one where the chosen one doesn't load or can't keep up. A voice
+/// asked for by name has no spare: it is used however fast it is, and holds each sentence back
+/// until it is all there when it is too slow to be played as it comes.
+fn voice_for(
+    runtime: &words::Runtime,
+    chosen: models::Model,
+    spare: Option<models::Model>,
+) -> Result<Voiced, (&'static str, String)> {
+    let load = |model: &models::Model| {
+        voice::load(runtime, &model.adapter, &model.files, &model.settings)
+            .map_err(|error| ("synthesis", format!("model {}: {error}", model.name)))
+    };
+    let mut speaker = match load(&chosen) {
+        Ok(speaker) => speaker,
+        Err((what, line)) => {
+            let Some(spare) = spare else {
+                return Err((what, line));
+            };
+            tracing::warn!(line, "the other voice is used");
+            return Ok(Voiced {
+                speaker: load(&spare)?,
+                why: format!("{}, because {} didn't load", spare.name, chosen.name),
+                name: spare.name,
+            });
+        }
+    };
+    // The small voice is fast wherever this runs.
+    if chosen.adapter != "chatterbox" {
+        return Ok(Voiced {
+            speaker,
+            why: chosen.name.clone(),
+            name: chosen.name,
+        });
+    }
+    let pace = voice::pace(speaker.as_mut()).unwrap_or(0.0);
+    let speed = format!("made at {pace:.2} times the speed it is spoken");
+    if pace >= FAST_ENOUGH {
+        return Ok(Voiced {
+            speaker,
+            why: format!("{}, {speed}", chosen.name),
+            name: chosen.name,
+        });
+    }
+    if let Some(spare) = spare {
+        return Ok(Voiced {
+            speaker: load(&spare)?,
+            why: format!(
+                "{}, because {} is too slow here: {speed}, and {FAST_ENOUGH} is needed",
+                spare.name, chosen.name
+            ),
+            name: spare.name,
+        });
+    }
+    speaker.hold_back();
+    Ok(Voiced {
+        speaker,
+        why: format!(
+            "{}, as you chose: {speed}, so each sentence starts only when all of it is there",
+            chosen.name
+        ),
+        name: chosen.name,
     })
+}
+
+/// How much memory the computer has, where macOS says.
+fn memory() -> Option<u64> {
+    let said = std::process::Command::new("/usr/sbin/sysctl")
+        .args(["-n", "hw.memsize"])
+        .output()
+        .ok()?;
+    String::from_utf8(said.stdout).ok()?.trim().parse().ok()
 }
 
 fn tell(line: &str) {
@@ -136,7 +216,8 @@ fn tell(line: &str) {
 /// Loads everything, and says a sentence into `say` as a WAV file.
 fn check(dirs: &[PathBuf], picks: &Picks, say: Option<&Path>) -> Result<(), String> {
     let runtime = words::runtime().map_err(|error| error.to_string())?;
-    let mut engines = load(&runtime, dirs, picks).map_err(|(_, line)| line)?;
+    let (mut engines, why) = load(&runtime, dirs, picks).map_err(|(_, line)| line)?;
+    tell(&format!("voice: {why}"));
     say.map_or(Ok(()), |file| {
         voice::record(engines.speaker.as_mut(), "Doodle with me.", file)
             .map_err(|error| error.to_string())
@@ -145,6 +226,14 @@ fn check(dirs: &[PathBuf], picks: &Picks, say: Option<&Path>) -> Result<(), Stri
 
 fn run(arguments: &Arguments) -> Result<(), String> {
     let Arguments { job, models, picks } = arguments;
+    let small = picks.voice.is_none() && memory().is_some_and(|bytes| bytes < ENOUGH_MEMORY);
+    let smaller;
+    let picks = if small {
+        smaller = models::for_a_small_computer(picks).map_err(|error| error.to_string())?;
+        &smaller
+    } else {
+        picks
+    };
     let ours = models.first().ok_or_else(|| Usage.to_string())?;
     let models = &models::with_extra(models);
     match job {
@@ -157,7 +246,14 @@ fn run(arguments: &Arguments) -> Result<(), String> {
         }
         Job::Fetch => models::download(models::fetch::CURL, models, picks, &mut tell)
             .map_err(|error| error.to_string()),
-        Job::Check { say } => check(models, picks, say.as_deref()),
+        Job::Check { say } => {
+            if small {
+                tell(
+                    "Chatterbox, the better voice, needs 12 GB of memory, so the smaller one is used.",
+                );
+            }
+            check(models, picks, say.as_deref())
+        }
         Job::Remove => {
             if let Some(left) = models::remove(ours).map_err(|error| error.to_string())? {
                 tell(&left);
@@ -177,8 +273,8 @@ fn serve(path: &Path, models: &[PathBuf], picks: &Picks) -> Result<(), String> {
     let started = Instant::now();
     // Kept until the end: every model session runs in it.
     let runtime = words::runtime().map_err(|error| ("recognition", error.to_string()));
-    let loaded =
-        runtime.and_then(|runtime| load(&runtime, models, picks).map(|engines| (runtime, engines)));
+    let loaded = runtime
+        .and_then(|runtime| load(&runtime, models, picks).map(|(engines, _)| (runtime, engines)));
     let (_runtime, engines) = loaded.map_err(|(what, line)| {
         server::report_failure(report, what);
         line
@@ -264,6 +360,7 @@ mod tests {
                 words: Some("b".to_owned()),
                 voice: Some("c".to_owned()),
                 backup: None,
+                voice_fallback: None,
             })
         );
     }
@@ -290,7 +387,7 @@ mod tests {
             };
             let loaded = load(&runtime, &dirs, &picks);
             assert!(loaded.is_ok(), "{:?}", loaded.err());
-            let Ok(mut engines) = loaded else { return };
+            let Ok((mut engines, _)) = loaded else { return };
             voice::suite::check(engines.speaker.as_mut());
             speech = spoken(engines.speaker.as_mut(), "Please draw a box.");
             ears::suite::check(
@@ -305,7 +402,7 @@ mod tests {
             };
             let loaded = load(&runtime, &dirs, &picks);
             assert!(loaded.is_ok(), "{words}: {:?}", loaded.err());
-            let Ok(mut engines) = loaded else { return };
+            let Ok((mut engines, _)) = loaded else { return };
             words::suite::check(engines.recogniser.as_mut(), &speech, "box");
         }
     }

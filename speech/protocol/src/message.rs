@@ -46,6 +46,12 @@ pub enum ToApp {
     /// There was real speech up to here, and no model could make out a word of it. Comes after
     /// the settled `heard` that was empty.
     Unclear { until_ms: u64 },
+    /// The times of a sentence already announced, better than the first ones.
+    Retimed {
+        sentence: u64,
+        words: Vec<Word>,
+        length_ms: u64,
+    },
     /// The words of a sentence and their estimated times. Comes before its first sound.
     Voice {
         sentence: u64,
@@ -152,7 +158,7 @@ mod tests {
         assert!(examples.is_ok());
         if let Ok(examples) = examples {
             assert_eq!(examples.to_speech.len(), 3);
-            assert_eq!(examples.to_app.len(), 10);
+            assert_eq!(examples.to_app.len(), 11);
             round_trips::<ToSpeech>(&examples.to_speech);
             round_trips::<ToApp>(&examples.to_app);
         }

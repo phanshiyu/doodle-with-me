@@ -1,5 +1,5 @@
 {
-  "defaults": { "ears": "silero", "words": "parakeet-unified", "backup": "sensevoice", "voice": "kokoro-heart" },
+  "defaults": { "ears": "silero", "words": "parakeet-unified", "backup": "sensevoice", "voice": "chatterbox", "voice_fallback": "kokoro-heart" },
   "models": [
     {
       "name": "silero",
@@ -97,6 +97,58 @@
           "size": 9384,
           "sha256": "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d",
           "url": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/84b478d541cdbf0c296a7ab5f1e20a6f8f998114/tokens.txt"
+        }
+      }
+    },
+    {
+      "name": "chatterbox",
+      "slot": "voice",
+      "adapter": "chatterbox",
+      "by": "Chatterbox Turbo by Resemble AI",
+      "licence": "MIT",
+      "licence_url": "https://huggingface.co/ResembleAI/chatterbox-turbo-ONNX",
+      "files": {
+        "language": {
+          "path": "chatterbox-turbo/language_model_q4f16.onnx",
+          "size": 276803,
+          "sha256": "4c5d83674c52bb71683a1ea1f60e2608b80cda48aafce67e8f8c03162c474ad5",
+          "url": "https://huggingface.co/ResembleAI/chatterbox-turbo-ONNX/resolve/d21799bd0354adb85e348b8a0442a8405110a2cf/onnx/language_model_q4f16.onnx"
+        },
+        "language_data": {
+          "path": "chatterbox-turbo/language_model_q4f16.onnx_data",
+          "size": 183981430,
+          "sha256": "f084f21f977e365e76e622d2958c309ff894537f7b7133ac7fc5ce8fc055d6f9",
+          "url": "https://huggingface.co/ResembleAI/chatterbox-turbo-ONNX/resolve/d21799bd0354adb85e348b8a0442a8405110a2cf/onnx/language_model_q4f16.onnx_data"
+        },
+        "embed": {
+          "path": "chatterbox-turbo/embed_tokens_q4f16.onnx",
+          "size": 2548,
+          "sha256": "e5c9507c89e770e35d68bdd669e4ae44b34272232e84f010f2c97959feae79b3",
+          "url": "https://huggingface.co/ResembleAI/chatterbox-turbo-ONNX/resolve/d21799bd0354adb85e348b8a0442a8405110a2cf/onnx/embed_tokens_q4f16.onnx"
+        },
+        "embed_data": {
+          "path": "chatterbox-turbo/embed_tokens_q4f16.onnx_data",
+          "size": 33648688,
+          "sha256": "37e96447b5f3ef46f46fb35cc599cfcb95b277e5528cc0c89bab78169da620ef",
+          "url": "https://huggingface.co/ResembleAI/chatterbox-turbo-ONNX/resolve/d21799bd0354adb85e348b8a0442a8405110a2cf/onnx/embed_tokens_q4f16.onnx_data"
+        },
+        "decoder": {
+          "path": "chatterbox-turbo/conditional_decoder_q4f16.onnx",
+          "size": 2394210,
+          "sha256": "17c9f7caef818605df2dc197c2f41682c0bda7fe437b8652dae8366de8b68b7e",
+          "url": "https://huggingface.co/ResembleAI/chatterbox-turbo-ONNX/resolve/d21799bd0354adb85e348b8a0442a8405110a2cf/onnx/conditional_decoder_q4f16.onnx"
+        },
+        "decoder_data": {
+          "path": "chatterbox-turbo/conditional_decoder_q4f16.onnx_data",
+          "size": 162996136,
+          "sha256": "3e53cc7cc05e72957797c620e1bf0c6d6b909df937de4756c6e534d50854ca3e",
+          "url": "https://huggingface.co/ResembleAI/chatterbox-turbo-ONNX/resolve/d21799bd0354adb85e348b8a0442a8405110a2cf/onnx/conditional_decoder_q4f16.onnx_data"
+        },
+        "tokenizer": {
+          "path": "chatterbox-turbo/tokenizer.json",
+          "size": 3562272,
+          "sha256": "3f04e34bea22f9144d1a19151154095bc9ce0430bf421304f5797e716288a906",
+          "url": "https://huggingface.co/ResembleAI/chatterbox-turbo-ONNX/resolve/d21799bd0354adb85e348b8a0442a8405110a2cf/tokenizer.json"
         }
       }
     },

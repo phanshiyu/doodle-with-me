@@ -27,6 +27,8 @@ pub(crate) enum Command {
     /// With `http`, Claude Code is given an address and not a program to start.
     Setup {
         http: bool,
+        /// The voice asked for: kept across updates. `auto` forgets an earlier choice.
+        voice: Option<&'static str>,
     },
     Check,
     Remove,
@@ -141,7 +143,7 @@ pub(crate) fn run(command: &Command) -> bool {
         out: &mut out,
     };
     let done = machine().and_then(|machine| match command {
-        Command::Setup { http } => install::setup(&machine, &mut talk, *http),
+        Command::Setup { http, voice } => install::setup(&machine, &mut talk, *http, *voice),
         Command::Check => Ok(check::run(&machine, &mut talk)),
         Command::Remove => install::remove(&machine, &mut talk),
         Command::Calls => calls::run(&machine.project, &mut talk).map(|()| true),

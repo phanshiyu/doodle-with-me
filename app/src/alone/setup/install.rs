@@ -61,8 +61,11 @@ struct Local {
 }
 
 /// The server Claude Code should start.
-fn server(machine: &Machine) -> Result<Server, String> {
-    let args = vec!["--models".to_owned(), text(&machine.models())?.to_owned()];
+fn server(machine: &Machine, voice: Option<&str>) -> Result<Server, String> {
+    let mut args = vec!["--models".to_owned(), text(&machine.models())?.to_owned()];
+    if let Some(voice) = voice {
+        args.extend(["--voice".to_owned(), voice.to_owned()]);
+    }
     Ok(Server {
         command: text(&machine.program)?.to_owned(),
         args,
@@ -71,6 +74,8 @@ fn server(machine: &Machine) -> Result<Server, String> {
 }
 
 struct Plan {
+    /// The voice the person chose.
+    voice: Option<String>,
     settings: PathBuf,
     /// As the file stands. `None` when there is none.
     before: Option<String>,
@@ -110,7 +115,22 @@ impl Plan {
     }
 }
 
-fn plan(machine: &Machine, record: Option<&Record>, http: bool) -> Result<Plan, String> {
+/// The voice asked for now, or the one asked for before.
+fn chosen(record: Option<&Record>, asked: Option<&str>) -> Option<String> {
+    match asked {
+        Some("auto") => None,
+        Some(voice) => Some(voice.to_owned()),
+        None => record.and_then(|record| record.voice.clone()),
+    }
+}
+
+fn plan(
+    machine: &Machine,
+    record: Option<&Record>,
+    http: bool,
+    asked: Option<&str>,
+) -> Result<Plan, String> {
+    let voice = chosen(record, asked);
     let settings = machine.claude.settings();
     let before = files::read(&settings).map_err(cannot(&settings))?;
     let ours = ours(machine, record);
@@ -129,6 +149,7 @@ fn plan(machine: &Machine, record: Option<&Record>, http: bool) -> Result<Plan, 
                     port,
                     &machine.token(),
                     &machine.models(),
+                    voice.as_deref(),
                 )?,
                 before: files::read(&file).map_err(cannot(&file))?,
             })
@@ -136,7 +157,7 @@ fn plan(machine: &Machine, record: Option<&Record>, http: bool) -> Result<Plan, 
         .transpose()?;
     let server = match &local {
         Some(local) => local::server(local.port, &local.token),
-        None => server(machine)?,
+        None => server(machine, voice.as_deref())?,
     };
     let added =
         settings::add(before.as_deref().unwrap_or("{}\n"), &program, &ours).map_err(|why| {
@@ -160,6 +181,7 @@ fn plan(machine: &Machine, record: Option<&Record>, http: bool) -> Result<Plan, 
     let skill = machine.claude.skill();
     let skill = files::read(&skill).map_err(cannot(&skill))?;
     Ok(Plan {
+        voice,
         settings,
         before,
         added,
@@ -232,6 +254,7 @@ fn apply(machine: &Machine, record: Option<&Record>, plan: &Plan) -> Result<(), 
         restore,
         http: plan.local.as_ref().map(|local| local.port),
         skill: Some(SKILL.to_owned()),
+        voice: plan.voice.clone(),
     };
     // First, so that whatever happens next can be undone.
     files::save(&machine.record(), &next).map_err(cannot(&machine.record()))?;
@@ -281,9 +304,18 @@ fn sweep(machine: &Machine) {
     }
 }
 
-fn models(machine: &Machine, talk: &mut Talk<'_>, job: &str) -> Result<bool, String> {
+fn models(
+    machine: &Machine,
+    talk: &mut Talk<'_>,
+    job: &str,
+    voice: Option<&str>,
+) -> Result<bool, String> {
     talk.out.flush().ok();
-    speech::tend(&machine.speech(), &machine.models(), &[OsStr::new(job)])
+    let mut args = vec![OsStr::new(job)];
+    if let Some(voice) = voice {
+        args.extend([OsStr::new("--voice"), OsStr::new(voice)]);
+    }
+    speech::tend(&machine.speech(), &machine.models(), &args)
         .map_err(|error| format!("cannot run {}: {error}", machine.speech().display()))
 }
 
@@ -311,7 +343,12 @@ fn voice(talk: &mut Talk<'_>) {
     });
 }
 
-pub(super) fn setup(machine: &Machine, talk: &mut Talk<'_>, http: bool) -> Result<bool, String> {
+pub(super) fn setup(
+    machine: &Machine,
+    talk: &mut Talk<'_>,
+    http: bool,
+    asked: Option<&str>,
+) -> Result<bool, String> {
     let version = machine.claude.version().map_err(|why| {
         format!("Claude Code is needed and wasn't found ({why}). Install it, then run setup again.")
     })?;
@@ -319,7 +356,7 @@ pub(super) fn setup(machine: &Machine, talk: &mut Talk<'_>, http: bool) -> Resul
         return Err(format!("{} is missing", machine.speech().display()));
     }
     let record = files::load(&machine.record()).map_err(cannot(&machine.record()))?;
-    let plan = plan(machine, record.as_ref(), http)?;
+    let plan = plan(machine, record.as_ref(), http, asked)?;
     talk.say(&format!(
         "doodle-with-me {}, Claude Code {version}\n",
         env!("CARGO_PKG_VERSION")
@@ -330,7 +367,7 @@ pub(super) fn setup(machine: &Machine, talk: &mut Talk<'_>, http: bool) -> Resul
             "\n4. Download the speech models into {}:",
             machine.models().display()
         ));
-        if !models(machine, talk, "--list")? {
+        if !models(machine, talk, "--list", plan.voice.as_deref())? {
             return Err("the models could not be listed".to_owned());
         }
         if !talk.yes("\nDo all of this?") {
@@ -343,7 +380,7 @@ pub(super) fn setup(machine: &Machine, talk: &mut Talk<'_>, http: bool) -> Resul
     } else {
         talk.say("Claude Code is already set up.");
     }
-    if !models(machine, talk, "--fetch")? {
+    if !models(machine, talk, "--fetch", plan.voice.as_deref())? {
         talk.say("The models aren't all here yet. Run setup again and it carries on.");
         return Ok(false);
     }
@@ -452,7 +489,7 @@ pub(super) fn remove(machine: &Machine, talk: &mut Talk<'_>) -> Result<bool, Str
     let kept = machine.models();
     if kept.exists() || kept.is_symlink() {
         if talk.yes(&format!("Delete the speech models in {}?", kept.display())) {
-            if !models(machine, talk, "--remove")? {
+            if !models(machine, talk, "--remove", None)? {
                 clean = false;
             }
         } else {
