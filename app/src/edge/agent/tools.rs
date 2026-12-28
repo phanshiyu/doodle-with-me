@@ -150,7 +150,9 @@ pub(super) fn list() -> Value {
                 heard, with a picture when words can't say it. not_drawn is what their stopping \
                 you cut off: draw it again when you carry on, unless they objected to it. nothing_yet means 90 \
                 seconds passed quietly: call listen again. ended means the call is over: stop \
-                using these tools. answer_first holds words they already said, which reached you with \
+                using these tools. unclear true means they made a short sound after your question \
+                that could not be made out: ask once, such as \"Sorry, was that a yes?\", and never \
+                guess. answer_first holds words they already said, which reached you with \
                 another call and have had no answer: answer them now with say, and do not take them \
                 as said a second time. If they need no answer, call listen again. Call listen again \
                 once your whole answer is said.",
@@ -807,6 +809,9 @@ fn about(told: Told, news: News, value: &mut serde_json::Map<String, Value>) -> 
         value.insert("answer_first".to_owned(), Value::String(words));
     }
     value.insert("heard_of_you".to_owned(), Value::String(told.heard_of_you));
+    if told.unclear {
+        value.insert("unclear".to_owned(), Value::Bool(true));
+    }
     if !told.not_said.is_empty() {
         value.insert("not_said".to_owned(), json!(told.not_said));
     }
@@ -961,7 +966,7 @@ fn listened(answer: Listened) -> Value {
         return ended();
     };
     let mut value = serde_json::Map::new();
-    if told.said.is_none() && told.answer_first.is_none() {
+    if told.said.is_none() && told.answer_first.is_none() && !told.unclear {
         value.insert("nothing_yet".to_owned(), Value::Bool(true));
     }
     let pictures = about(*told, news, &mut value);

@@ -14,7 +14,7 @@ use outbox::Outbox;
 
 use crate::ears::{Change, Ear};
 use crate::voice::{Cancel, Speaker, Speech, VoiceError};
-use crate::words::Recogniser;
+use crate::words::{self, Recogniser, WORTH_ANOTHER_MS};
 
 /// The longest sentence accepted, in characters.
 const MOST_CHARS: usize = 2_000;
@@ -44,15 +44,23 @@ enum Heard {
     Taken(u64),
 }
 
+/// The speech to text models.
+struct Words {
+    first: Box<dyn Recogniser>,
+    backup: Option<Box<dyn Recogniser>>,
+}
+
 struct Sentence {
     number: u64,
     text: String,
 }
 
-/// The three loaded models and their names.
+/// The loaded models and their names.
 pub(crate) struct Engines {
     pub(crate) ear: Box<dyn Ear>,
     pub(crate) recogniser: Box<dyn Recogniser>,
+    /// Asked when `recogniser` finds no words in real speech.
+    pub(crate) backup: Option<Box<dyn Recogniser>>,
     pub(crate) speaker: Box<dyn Speaker>,
     pub(crate) ears_name: String,
     pub(crate) words_name: String,
@@ -89,6 +97,7 @@ pub(crate) fn serve(socket: UnixStream, engines: Engines) -> Result<(), ServerEr
     let Engines {
         ear,
         recogniser,
+        backup,
         speaker,
         ears_name,
         words_name,
@@ -96,7 +105,13 @@ pub(crate) fn serve(socket: UnixStream, engines: Engines) -> Result<(), ServerEr
     } = engines;
     spawn("ears", move || listen(ear, &from_app, &to_words, &out))?;
     let out = Arc::clone(&outbox);
-    spawn("words", move || transcribe(recogniser, &from_ears, &out))?;
+    spawn("words", move || {
+        let words = Words {
+            first: recogniser,
+            backup,
+        };
+        transcribe(words, &from_ears, &out);
+    })?;
     let (out, stop) = (Arc::clone(&outbox), Arc::clone(&cancel));
     spawn("voice", move || speak(speaker, &sentences, &stop, &out))?;
 
@@ -204,7 +219,7 @@ fn listen(
 
 /// The words thread. It takes in everything waiting before it reads partial speech, so a slow
 /// reading never builds a queue of them.
-fn transcribe(mut words: Box<dyn Recogniser>, from_ears: &Receiver<Heard>, outbox: &Outbox) {
+fn transcribe(mut words: Words, from_ears: &Receiver<Heard>, outbox: &Outbox) {
     let mut listening = Listening::default();
     while let Ok(first) = from_ears.recv() {
         let mut next = Some(first);
@@ -214,26 +229,34 @@ fn transcribe(mut words: Box<dyn Recogniser>, from_ears: &Receiver<Heard>, outbo
                 Heard::Change(Change::Talking { at_ms }) => listening.talking(at_ms),
                 Heard::Change(Change::Quiet { at_ms }) => {
                     let job = listening.quiet(at_ms);
-                    report(words.as_mut(), &listening, &job, outbox);
+                    report(&mut words, &listening, &job, outbox);
                 }
                 Heard::Taken(until_ms) => {
                     if let Some(job) = listening.taken(until_ms) {
-                        report(words.as_mut(), &listening, &job, outbox);
+                        report(&mut words, &listening, &job, outbox);
                     }
                 }
             }
             next = from_ears.try_recv().ok();
         }
         if let Some(job) = listening.partial() {
-            report(words.as_mut(), &listening, &job, outbox);
+            report(&mut words, &listening, &job, outbox);
         }
     }
 }
 
-fn report(words: &mut dyn Recogniser, listening: &Listening, job: &Job, outbox: &Outbox) {
+fn report(words: &mut Words, listening: &Listening, job: &Job, outbox: &Outbox) {
     let started = Instant::now();
     let samples = listening.samples(job);
-    match words.transcribe(samples) {
+    // Only a final reading is worth a second try; a partial one comes again anyway.
+    let spoken_ms = if job.settled {
+        job.until_ms.saturating_sub(job.from_ms)
+    } else {
+        0
+    };
+    let other = words.backup.as_deref_mut();
+    let read = words::read(words.first.as_mut(), other, samples, spoken_ms);
+    match read {
         Ok(heard) => {
             tracing::info!(
                 samples = samples.len(),
@@ -241,6 +264,7 @@ fn report(words: &mut dyn Recogniser, listening: &Listening, job: &Job, outbox: 
                 ms = started.elapsed().as_millis(),
                 "transcribed"
             );
+            let unclear = spoken_ms >= WORTH_ANOTHER_MS && heard.text.is_empty();
             outbox.send(&ToApp::Heard {
                 from_ms: job.from_ms,
                 until_ms: job.until_ms,
@@ -248,6 +272,11 @@ fn report(words: &mut dyn Recogniser, listening: &Listening, job: &Job, outbox: 
                 sure: heard.sure,
                 settled: job.settled,
             });
+            if unclear {
+                outbox.send(&ToApp::Unclear {
+                    until_ms: job.until_ms,
+                });
+            }
         }
         Err(error) => {
             tracing::error!(%error, "transcription failed");

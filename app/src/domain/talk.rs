@@ -147,6 +147,8 @@ pub(crate) struct Told {
     /// Sentences that were accepted and then thrown away by what the person said, never heard.
     /// Each is cut short.
     pub(crate) not_said: Vec<String>,
+    /// Their answer to a question was a short sound that no words could be made out of.
+    pub(crate) unclear: bool,
 }
 
 /// A picture of part of the board, or all of it, as a PNG in base64.
