@@ -1229,7 +1229,8 @@ impl Turns {
         let free = !self.busy() && self.hook.is_none();
         let ready = free && !self.waiting.is_empty();
         let unclear = free && !ready && !listening.for_look && self.mumble == Mumble::ToTell;
-        if !ready && !unclear && clock.now_ms < listening.until_ms {
+        let patient = clock.now_ms < listening.until_ms;
+        if patient && !ready && !unclear {
             return;
         }
         let for_look = listening.for_look;

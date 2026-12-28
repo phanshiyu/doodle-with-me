@@ -171,6 +171,7 @@ fn said(text: &str, heard: &str) -> Told {
         heard_of_you: heard.to_owned(),
         answer_first: None,
         not_said: Vec::new(),
+        unclear: false,
     }
 }
 
