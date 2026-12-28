@@ -508,8 +508,8 @@ mod tests {
         for file in [
             "sensevoice/model.int8.onnx",
             "sensevoice/tokens.txt",
-            "kokoro/voices/af_heart.bin",
             "kokoro/voices/am_michael.bin",
+            "kokoro/voices/af_heart.bin",
             "somebody/else",
         ] {
             let path = models.join(file);
@@ -521,15 +521,15 @@ mod tests {
         }
         assert!(leave(&models, &Picks::default()).is_ok());
         assert!(!models.join("sensevoice").exists());
-        assert!(!models.join("kokoro/voices/am_michael.bin").exists());
-        assert!(models.join("kokoro/voices/af_heart.bin").exists());
+        assert!(!models.join("kokoro/voices/af_heart.bin").exists());
+        assert!(models.join("kokoro/voices/am_michael.bin").exists());
         assert!(models.join("somebody/else").exists());
 
         let link = root.join("link");
-        assert!(std::fs::write(models.join("kokoro/voices/am_michael.bin"), "x").is_ok());
+        assert!(std::fs::write(models.join("kokoro/voices/af_heart.bin"), "x").is_ok());
         assert!(std::os::unix::fs::symlink(&models, &link).is_ok());
         assert!(leave(&link, &Picks::default()).is_ok());
-        assert!(models.join("kokoro/voices/am_michael.bin").exists());
+        assert!(models.join("kokoro/voices/af_heart.bin").exists());
         std::fs::remove_dir_all(&root).ok();
     }
 
