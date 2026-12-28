@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::page::Mark;
 use crate::domain::talk::{Place, Planning, Side, Stock};
-use crate::scene::{Cells, Item, Rect, SPARE, Scene, cells_of, check, crossings};
+use crate::scene::{CELL, Cells, Item, Rect, SPARE, Scene, cells_of, check, crossings};
 
 pub(crate) use geometry::list_size;
 pub(crate) use nodes::Was;
@@ -25,6 +25,7 @@ mod piece;
 mod read;
 pub(crate) mod route;
 mod sequence;
+mod snap;
 mod write;
 
 use doc::{Body, Doc, Event};
@@ -555,7 +556,13 @@ impl Book {
             && let Some(room) = pieces.iter().map(Piece::extent).reduce(Rect::union)
         {
             let at = self.spot(scene, place, (room.width, room.height));
-            shift(&mut pieces, at.0 - room.x, at.1 - room.y);
+            // By whole cells, so that what sits in cells still does.
+            let cells = |far: f64, cell: f64| (far / cell).ceil() * cell;
+            shift(
+                &mut pieces,
+                cells(at.0 - room.x, CELL.0),
+                cells(at.1 - room.y, CELL.1),
+            );
         }
         pieces
     }

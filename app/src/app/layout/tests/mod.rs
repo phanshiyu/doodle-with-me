@@ -616,3 +616,68 @@ fn a_change_of_order_is_laid_out_afresh() {
         assert_eq!(way.len(), 2, "{} bends", arrow.name);
     }
 }
+
+/// No two parts the layout places are said to be in the same cell.
+#[test]
+fn every_part_has_cells_of_its_own() {
+    for seed in 0..150_u64 {
+        let text = Random::new(seed).flowchart();
+        let (book, _) = planned(&text);
+        let parts: Vec<(&Piece, Cells)> = pieces(&book)
+            .iter()
+            .filter(|p| p.ends.is_none() && !p.framing && !p.key.starts_with("area:"))
+            .map(|p| (p, cells_of(p.rect())))
+            .collect();
+        for (i, (a, x)) in parts.iter().enumerate() {
+            for (b, y) in parts.iter().skip(i.saturating_add(1)) {
+                let apart = x.to.column < y.from.column
+                    || y.to.column < x.from.column
+                    || x.to.row < y.from.row
+                    || y.to.row < x.from.row;
+                assert!(
+                    apart,
+                    "seed {seed}: {} {} and {} {}",
+                    a.name,
+                    x.name(),
+                    b.name,
+                    y.name()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_part_can_be_fixed_to_a_cell() {
+    let plan = "flowchart LR\n  a[Web] -->|calls| b@{ shape: database, label: \"Store\", at: \"C4:D4\" }\n  b -->|feeds| c[Worker]";
+    let (mut book, stock) = planned(plan);
+    assert!(faults(&stock).is_empty(), "{:?}", stock.problems);
+    assert!(
+        stock
+            .cells
+            .contains(&("Store".to_owned(), "C4:D4".to_owned())),
+        "{:?}",
+        stock.cells
+    );
+    let fixed = piece(&book, "Store").map(Piece::rect);
+    // It stays there when the plan is changed round it.
+    let more = format!("{plan}\n  a -->|reads| d[Cache]");
+    let stock = book.plan(&Scene::default(), &planning("d", &more));
+    assert!(stock.is_ok());
+    assert_eq!(piece(&book, "Store").map(Piece::rect), fixed);
+}
+
+#[test]
+fn a_plan_says_when_its_arrows_cross() {
+    let (_, stock) = planned(
+        "flowchart LR\n  a@{ label: \"Alpha\", at: \"A1\" } -->|one| d@{ label: \"Delta\", at: \"C3\" }\n  b@{ label: \"Bravo\", at: \"A3\" } -->|two| c@{ label: \"Charlie\", at: \"C1\" }",
+    );
+    assert!(
+        stock
+            .problems
+            .iter()
+            .any(|p| p.starts_with("mild:") && p.ends_with("cross")),
+        "{:?}",
+        stock.problems
+    );
+}

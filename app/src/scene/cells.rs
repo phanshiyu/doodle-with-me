@@ -5,7 +5,7 @@
 use super::{Rect, pixel};
 
 /// A cell: an ordinary box with room for an arrow and its words beside it and under it.
-const CELL: (f64, f64) = (280.0, 180.0);
+pub(crate) const CELL: (f64, f64) = (280.0, 180.0);
 /// The room a cell keeps free round what is in it.
 pub(crate) const SPARE: (f64, f64) = (100.0, 90.0);
 /// The top left corner of `A1`: an ordinary box at the start of a board sits in its middle.

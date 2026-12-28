@@ -314,3 +314,20 @@ onCall("the pen moves without a word when there is none", async (page, app) => {
   expect(await loudestOver(page, 200)).toBeLessThan(0.01);
   expect(num(elements(app).get(database.shape), "y")).toBeCloseTo(database.y + 160, 0);
 });
+
+onCall("a box that becomes a stack keeps its words on top", async (page, app) => {
+  const box: Mark = { shape: "k1", kind: "box", x: 300, y: 260, width: 180, height: 90, label: "API server", colour: "blue" };
+  await drawn(app, [{ act: "draw", mark: box, start_ms: 0, end_ms: 80 }]);
+  await drawn(app, [{ act: "move", shape: "s902", mark: { ...box, count: "3" }, also: [], start_ms: 0, end_ms: 80 }]);
+  await still(page);
+  const found = elements(app);
+  const order = (id: string): string => {
+    const index = found.get(id)?.["index"];
+    return typeof index === "string" ? index : "";
+  };
+  expect(order("k1~s1-0")).not.toBe("");
+  for (const under of ["k1~s1-0", "k1~s2-0"]) {
+    expect(order(under) < order("k1"), under).toBe(true);
+  }
+  expect(order("k1") < order("k1-label")).toBe(true);
+});

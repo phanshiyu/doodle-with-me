@@ -955,3 +955,98 @@ fn near_means_near() {
         "{notes:?}"
     );
 }
+
+fn list(heading: &str, lines: &[&str], place: Option<(Side, &str)>) -> Want {
+    want(Wanted::List {
+        heading: heading.to_owned(),
+        lines: lines.iter().map(|l| (*l).to_owned()).collect(),
+        name: None,
+        colour: Colour::Plain,
+        place: place.map(|(side, of)| Place {
+            side,
+            of: of.to_owned(),
+        }),
+    })
+}
+
+fn change(target: &str, edit: Edit) -> Want {
+    want(Wanted::Line {
+        target: target.to_owned(),
+        edit,
+    })
+}
+
+#[test]
+fn lists_stand_as_columns_and_change_a_line_at_a_time() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    say(
+        &mut scene,
+        &mut ids,
+        &[list("Must", &["post a photo", "follow people"], None)],
+    );
+    let want_more = list("Should", &["load fast"], Some((Side::RightOf, "Must")));
+    say(&mut scene, &mut ids, &[want_more]);
+    let (must, should) = (mark_of(&scene, "Must"), mark_of(&scene, "Should"));
+    assert_eq!(
+        (should.y, should.width),
+        (must.y, must.width),
+        "two columns alike"
+    );
+    say(
+        &mut scene,
+        &mut ids,
+        &[change("Must", Edit::Add("stories".to_owned()))],
+    );
+    say(
+        &mut scene,
+        &mut ids,
+        &[change("Must", Edit::Strike("follow people".to_owned()))],
+    );
+    let reword = Edit::Reword {
+        from: "post a photo".to_owned(),
+        to: "post a video".to_owned(),
+    };
+    say(&mut scene, &mut ids, &[change("Must", reword)]);
+    assert_eq!(
+        mark_of(&scene, "Must").rows,
+        ["• post a video", "~• follow people", "• stories"]
+    );
+    let (_, notes) = say(
+        &mut scene,
+        &mut ids,
+        &[change("Must", Edit::Strike("fly".to_owned()))],
+    );
+    assert!(notes.iter().any(|n| n.contains("no line")), "{notes:?}");
+    assert_eq!(problems(&scene), []);
+}
+
+#[test]
+fn an_arrow_goes_through_the_cells_it_is_told_to() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    say(
+        &mut scene,
+        &mut ids,
+        &[at("Start", "A2"), at("Finish", "E2")],
+    );
+    let through = want(Wanted::Link {
+        kind: Kind::Arrow,
+        from: "Start".to_owned(),
+        to: "Finish".to_owned(),
+        label: String::new(),
+        name: None,
+        colour: Colour::Plain,
+        via: vec!["B4".to_owned(), "D4".to_owned()],
+    });
+    let (_, notes) = say(&mut scene, &mut ids, &[through]);
+    assert!(notes.is_empty(), "{notes:?}");
+    let way = crate::scene::path_of(&mark_of(&scene, "Start to Finish"));
+    for cell in ["B4", "D4"] {
+        let middle = Cells::read(cell).map(|c| c.rect().centre());
+        assert!(
+            middle.is_some_and(|m| way.iter().any(|p| (p.0 - m.0).hypot(p.1 - m.1) < 2.0)),
+            "{cell} in {way:?}"
+        );
+    }
+}

@@ -344,6 +344,62 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             diagram: Some(group),
         });
         self.scene.put_inside(&shape, holder.as_deref());
+        if piece.ends.is_none() && !piece.framing {
+            self.go_round(diagram, &shape);
+        }
+    }
+
+    /// Arrows that are on the board and now run through a part that has just been drawn take
+    /// another way.
+    fn go_round(&mut self, diagram: usize, shape: &str) {
+        let Some(new) = self.scene.things().into_iter().find(|t| t.id == shape) else {
+            return;
+        };
+        let Some(found) = self.book.diagrams.get(diagram) else {
+            return;
+        };
+        let shown: Vec<(String, String)> = found
+            .pieces
+            .iter()
+            .filter(|p| p.tied)
+            .filter_map(|p| Some((p.key.clone(), found.shape(&p.key)?.to_owned())))
+            .collect();
+        // All of them at once, as one stroke of the pen.
+        let mut others = Vec::new();
+        for (key, arrow) in shown {
+            let things = self.scene.things();
+            let Some(line) = things.iter().find(|t| t.id == arrow) else {
+                continue;
+            };
+            let [Some(from), Some(to)] = &line.ends else {
+                continue;
+            };
+            let (from, to) = (from.clone(), to.clone());
+            let crossed =
+                from != new.id && to != new.id && new.rect.grown(-4.0).crossed(&line.path);
+            if !crossed {
+                continue;
+            }
+            let (Some(a), Some(b), Some(old), Some(piece)) = (
+                things.iter().find(|t| t.id == from),
+                things.iter().find(|t| t.id == to),
+                self.scene.item(&arrow).map(|i| i.mark.clone()),
+                self.piece(diagram, &key),
+            ) else {
+                continue;
+            };
+            let way = route::route(end(a), end(b), &blockers(&things, a, b), false);
+            let mut mark = along(old, &way);
+            mark.label.clone_from(&piece.mark.label);
+            others.push(mark);
+        }
+        if others.is_empty() {
+            return;
+        }
+        let first = others.remove(0);
+        let id = (self.next)();
+        self.made.push(id.clone());
+        self.scene.change(id, self.sentence, first, others);
     }
 
     /// Glides a part that is on the board to what its plan now says, with the arrows on it.
@@ -400,7 +456,11 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         }
         let id = (self.next)();
         self.made.push(id.clone());
+        let moved = !piece.tied && was != Rect::of(&new);
         self.scene.change(id, self.sentence, new, also);
+        if moved {
+            self.go_round(diagram, &shape);
+        }
     }
 
     fn planned_arrow(&self, diagram: usize, shape: &str, moved: &Mark) -> Option<Mark> {

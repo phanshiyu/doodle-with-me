@@ -1,15 +1,16 @@
 //! Changing a graph that already has places: what is there stays, and what is new goes in the
 //! nearest free room beside what it joins.
 
-use crate::scene::Rect;
+use crate::scene::{CELL, Cell, Rect};
 
 use super::geometry::count;
 use super::graph::{End, HEADING, Input, PADDING, Placed};
+use super::snap;
 
 /// The least room between a new part and the others.
-const CLEAR: f64 = 30.0;
+const CLEAR: f64 = 28.0;
 /// How far from the wanted place the search goes, in rings.
-const RINGS: i32 = 30;
+const RINGS: i32 = 16;
 /// After this many places where only the area's growth was in the way, any free place in the
 /// open does: a crowded board must not keep the call waiting.
 const MOST_TRIES: usize = 300;
@@ -158,21 +159,32 @@ impl Board<'_> {
 
     /// The free place nearest to `wanted`.
     fn near(&self, wanted: Rect, area: Option<usize>) -> Rect {
-        let step = (
-            (wanted.width / 2.0 + CLEAR).min(110.0),
-            (wanted.height / 2.0 + CLEAR).min(70.0),
+        // Places are tried cell by cell, the part in the middle of its cell or block of them.
+        let spans = (
+            snap::cells_for(wanted.width, CELL.0, snap::ACROSS),
+            snap::cells_for(wanted.height, CELL.1, snap::DOWN),
+        );
+        let (cx, cy) = wanted.centre();
+        let home = Cell::of((
+            (spans.0 - 1.0).mul_add(-CELL.0 / 2.0, cx),
+            (spans.1 - 1.0).mul_add(-CELL.1 / 2.0, cy),
+        ))
+        .rect();
+        let base = (
+            (spans.0.mul_add(CELL.0, -wanted.width) / 2.0 + home.x).round(),
+            (spans.1.mul_add(CELL.1, -wanted.height) / 2.0 + home.y).round(),
         );
         let mut offsets: Vec<(i32, i32)> = (-RINGS..=RINGS)
             .flat_map(|x| (-RINGS..=RINGS).map(move |y| (x, y)))
             .collect();
-        let far = |&(x, y): &(i32, i32)| (f64::from(x) * step.0).hypot(f64::from(y) * step.1);
+        let far = |&(x, y): &(i32, i32)| (f64::from(x) * CELL.0).hypot(f64::from(y) * CELL.1);
         offsets.sort_by(|a, b| far(a).total_cmp(&far(b)));
         let now = frames(self.input, &self.parts, &self.empty);
         let mut tries = 0_usize;
         for (x, y) in offsets {
             let spot = Rect::new(
-                f64::from(x).mul_add(step.0, wanted.x).round(),
-                f64::from(y).mul_add(step.1, wanted.y).round(),
+                f64::from(x).mul_add(CELL.0, base.0),
+                f64::from(y).mul_add(CELL.1, base.1),
                 wanted.width,
                 wanted.height,
             );

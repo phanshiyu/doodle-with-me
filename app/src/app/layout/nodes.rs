@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::page::{Colour, Head, Kind};
-use crate::scene::{Cells, Point, Rect, ThingKind};
+use crate::scene::{Cell, Cells, Point, Rect, ThingKind};
 
 use super::doc::{Body, Doc, Edge, Graph, Node, NodeShape};
 use super::geometry::{FONT, count, letters, room, step, wrap};
@@ -11,10 +11,14 @@ use super::graph::{self, End, Frame, Input, Link, Part, Placed};
 use super::keep::{self, Kept};
 use super::piece::{self, Names, Piece};
 use super::route::{self, Minding};
+use super::snap;
 
 /// The size of the lines of a table.
 const ROW_FONT: u16 = 16;
 const ROW: f64 = 22.0;
+
+/// The most letters to a line of the words on an arrow, so that they fit between two cells.
+const ARROW_WORDS: usize = 12;
 
 /// Where things were when a diagram is changed, by key.
 #[derive(Debug, Default)]
@@ -137,7 +141,7 @@ fn edge_room(edge: &Edge) -> (f64, f64) {
     if edge.label.is_empty() {
         return (0.0, 0.0);
     }
-    let (w, h) = room(&wrap(&edge.label, 18), FONT);
+    let (w, h) = room(&wrap(&edge.label, ARROW_WORDS), FONT);
     (w + 16.0, h + 8.0)
 }
 
@@ -311,9 +315,12 @@ fn places(graph: &Graph, input: &Input, origin: Point, was: &Was) -> Placed {
         return placed;
     }
     let mut placed = graph::arrange(input);
+    snap::snap(input, &mut placed);
+    // The corner of a cell near the origin, so that the parts stay in cells.
+    let corner = Cell::of((origin.0 + 50.0, origin.1 + 45.0)).rect();
     for rect in placed.parts.iter_mut().chain(&mut placed.frames) {
-        rect.x = (rect.x + origin.0).round();
-        rect.y = (rect.y + origin.1).round();
+        rect.x = (rect.x + corner.x).round();
+        rect.y = (rect.y + corner.y).round();
     }
     placed
 }
@@ -455,7 +462,7 @@ fn edge_pieces(
             way
         };
         let mut mark = piece::path(Kind::Arrow, &way, Colour::Plain);
-        mark.label = wrap(&edge.label, 18);
+        mark.label = wrap(&edge.label, ARROW_WORDS);
         mark.dashed = edge.dashed;
         mark.tail = Some(edge.tail);
         mark.head = Some(edge.head);
