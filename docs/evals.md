@@ -78,6 +78,27 @@ A longer decoding still does not begin exactly as the shorter one did, because t
 
 So the joins move no more than speech does on its own, with or without fixed noise. Brightness tells the same story. Fixed noise brings the two decodings at a join closer in the usual case.
 
+How far from the end of a decoding the sound changes when the next one is made (400 ms of sound ending that far back, pitch by more than 2 semitones / mean distance of the spectra):
+
+| Held back | Fresh noise | Fixed noise |
+|---|---|---|
+| 0.2 s, as now | 9% of 54 / 6.1 dB | 11% of 56 / 4.1 dB |
+| 0.5 s | 5% of 61 / 6.0 dB | 0 of 61 / 3.5 dB |
+| 1.0 s | 2 of 30 / 5.7 dB | 0 of 30 / 2.4 dB |
+
+With fixed noise, holding back 0.5 s would take the pitch changes away. It isn't done: the first piece of a long sentence would hold 0.3 s less sound, so either it runs dry sooner or the first decoding waits about 0.3 s of speech longer for it.
+
+### Pace
+
+A speech token is always 960 samples, so neither the decoder nor the joiner can change how fast a sentence is spoken. The tokens decide it. Letters a second from the first loud moment to the last, over the same 60 sentences and three seeds:
+
+| | Middle | Nineteen in twenty within | More than a quarter off the middle |
+|---|---|---|---|
+| Long sentences | 17.2 | 12.4 to 20.2 | 4 of 60 |
+| 4 words or fewer | 14.3 | 6.9 to 21.7 | 56 of 120 |
+
+Short sentences differ a great deal in pace, though counting letters over one or two words is rough. Syllables counted from the loudness say the same. Across joins, the syllable rate in the 0.8 s before and after changes no more than at other places in the same sentence (by a quarter or more at 55% of 29 joins, against 66% of 114 places, fresh noise; 57% against 71%, fixed).
+
 To measure again: `DOODLE_CHATTERBOX=<the model's folder> DOODLE_PITCH=<where to write> heavy cargo test --release -p doodle-speech -- --ignored <name>`, where the name is `the_pitch_of_many_sentences` (writes a file), `the_joins_of_long_sentences` or `the_noise_seeds` (both write into a folder).
 
 ## Which speech model

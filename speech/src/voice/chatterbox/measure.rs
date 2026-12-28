@@ -82,6 +82,98 @@ const LONG: [&str; 20] = [
 
 const SEEDS: u64 = 3;
 
+/// Letters a second, from the first loud hundredth of a second to the last.
+fn pace(sound: &[f32], text: &str) -> Option<f32> {
+    let levels = levels(sound);
+    let loudest = levels.iter().copied().fold(0.0, f32::max);
+    let loud = |level: &f32| *level > loudest * 0.05;
+    let first = levels.iter().position(loud)?;
+    let last = levels.iter().rposition(loud)?;
+    let seconds = f32::from(u16::try_from(last.checked_sub(first)?).ok()?) / 100.0;
+    let letters = text.chars().filter(|c| c.is_alphabetic()).count();
+    let letters = f32::from(u16::try_from(letters).ok()?);
+    (seconds > 0.0).then(|| letters / seconds)
+}
+
+/// How loud each hundredth of a second is.
+fn levels(sound: &[f32]) -> Vec<f32> {
+    sound
+        .as_chunks::<240>()
+        .0
+        .iter()
+        .map(|part| (part.iter().map(|s| s * s).sum::<f32>() / 240.0).sqrt())
+        .collect()
+}
+
+/// Syllables a second: the peaks of loudness, each a tenth of a second or more after the last and
+/// with a dip between.
+fn syllables(sound: &[f32]) -> f32 {
+    let raw = levels(sound);
+    let smooth: Vec<f32> = raw
+        .windows(5)
+        .map(|w| w.iter().sum::<f32>() / 5.0)
+        .collect();
+    let loudest = smooth.iter().copied().fold(0.0, f32::max);
+    let (mut count, mut since, mut lowest, mut peak) = (0_u16, 10_u16, 0.0_f32, 0.0_f32);
+    let mut rising = true;
+    for &level in &smooth {
+        since = since.saturating_add(1);
+        if rising {
+            if level >= peak {
+                peak = level;
+            } else if level < peak * 0.7 {
+                if peak > loudest * 0.1 && since >= 10 {
+                    count = count.saturating_add(1);
+                    since = 0;
+                }
+                rising = false;
+                lowest = level;
+            }
+        } else if level <= lowest {
+            lowest = level;
+        } else if level > lowest.mul_add(1.4, loudest * 0.02) {
+            rising = true;
+            peak = level;
+        }
+    }
+    let seconds = f32::from(u16::try_from(smooth.len()).unwrap_or(u16::MAX)) / 100.0;
+    f32::from(count) / seconds.max(0.01)
+}
+
+/// How differently two stretches of sound are coloured: the mean distance of their spectra below
+/// 6 kHz, in decibels, over the louder frames.
+fn apart(one: &[f32], other: &[f32]) -> Option<f32> {
+    let loudest = one.iter().map(|s| s * s).fold(0.0, f32::max);
+    let (mut sum, mut count) = (0.0_f32, 0.0_f32);
+    for (a, b) in one
+        .as_chunks::<1024>()
+        .0
+        .iter()
+        .zip(other.as_chunks::<1024>().0)
+    {
+        if a.iter().map(|s| s * s).sum::<f32>() < loudest * 10.0 {
+            continue;
+        }
+        let spectrum = |frame: &[f32]| {
+            let windowed: Vec<(f32, f32)> = frame
+                .iter()
+                .zip(0_u16..)
+                .map(|(&s, at)| {
+                    let turn = std::f32::consts::TAU * f32::from(at) / 1024.0;
+                    (s * 0.5f32.mul_add(-turn.cos(), 0.5), 0.0)
+                })
+                .collect();
+            transform(&windowed)
+        };
+        for (x, y) in spectrum(a).iter().zip(&spectrum(b)).take(256) {
+            let (x, y) = (x.0.hypot(x.1) + 0.01, y.0.hypot(y.1) + 0.01);
+            sum += (20.0 * (x / y).log10()).abs();
+            count += 1.0;
+        }
+    }
+    (count > 0.0).then(|| sum / count)
+}
+
 /// The discrete Fourier transform of a power of two of samples.
 fn transform(of: &[(f32, f32)]) -> Vec<(f32, f32)> {
     if of.len() < 2 {
@@ -170,7 +262,7 @@ fn the_pitch_of_many_sentences() {
         return;
     };
     let stop = Stop { writer, decoder };
-    let mut rows = String::from("kind\tseed\tms\thertz\tbright\ttext\n");
+    let mut rows = String::from("kind\tseed\tms\thertz\tbright\tletters\tsyllables\ttext\n");
     for (kind, lines) in [("short", &SHORT[..]), ("long", &LONG[..])] {
         for (seed, text) in (0..SEEDS).flat_map(|seed| lines.iter().map(move |&t| (seed, t))) {
             let mut sentence = speaker.sentence(text);
@@ -182,7 +274,11 @@ fn the_pitch_of_many_sentences() {
             let ms = started.elapsed().as_millis();
             let hertz = pitch::median(&sound).unwrap_or(0.0);
             let bright = brightness(&sound).unwrap_or(0.0);
-            let row = format!("{kind}\t{seed}\t{ms}\t{hertz:.1}\t{bright:.0}\t{text}\n");
+            let letters = pace(&sound, text).unwrap_or(0.0);
+            let spoken = syllables(&sound);
+            let row = format!(
+                "{kind}\t{seed}\t{ms}\t{hertz:.1}\t{bright:.0}\t{letters:.1}\t{spoken:.2}\t{text}\n"
+            );
             rows.push_str(&row);
             assert!(std::fs::write(into, &rows).is_ok());
         }
@@ -214,6 +310,17 @@ fn moved(sound: &[i16], at: usize) -> Option<(f32, f32)> {
     let pitched = pitch::semitones(pitch::median(before)?, pitch::median(after)?);
     let bright = (brightness(after)? / brightness(before)?).ln().abs();
     Some((pitched, bright))
+}
+
+/// 1.2 s, long enough to count syllables in.
+const PACED: usize = 28_800;
+
+/// How much the syllable rate changes across this place, as a share either way.
+fn hurried(sound: &[i16], at: usize) -> Option<f32> {
+    let heard = crate::sound::to_float(sound);
+    let before = syllables(heard.get(at.checked_sub(PACED)?..at)?);
+    let after = syllables(heard.get(at..at.checked_add(PACED)?)?);
+    (before > 0.0 && after > 0.0).then(|| (after / before).ln().abs())
 }
 
 /// A 16-bit mono WAV file.
@@ -292,6 +399,10 @@ fn the_joins_of_long_sentences() {
             let file = into.join(format!("{noise}-{number}.wav"));
             assert!(std::fs::write(file, wav(&sound)).is_ok());
             for &at in &joins {
+                if let Some(hurry) = hurried(&sound, at) {
+                    let row = format!("{noise}\tpace-join\t{number}\t{at}\t{hurry:.3}\t0\n");
+                    rows.push_str(&row);
+                }
                 if let Some((pitched, bright)) = moved(&sound, at) {
                     let row = format!("{noise}\tjoin\t{number}\t{at}\t{pitched:.2}\t{bright:.3}\n");
                     rows.push_str(&row);
@@ -313,18 +424,41 @@ fn the_joins_of_long_sentences() {
                 let (Ok(short), Ok(long)) = (decoded(upto), decoded(longer)) else {
                     return;
                 };
-                let join = short.len().saturating_sub(4_800);
-                let beside =
-                    |sound: &[f32]| pitch::median(sound.get(join.checked_sub(BESIDE)?..join)?);
-                if let (Some(one), Some(other)) = (beside(&short), beside(&long)) {
-                    let pitched = pitch::semitones(one, other);
-                    let row = format!("{noise}\tagain\t{number}\t{join}\t{pitched:.2}\t0\n");
-                    rows.push_str(&row);
+                for back in [4_800, 12_000, 24_000] {
+                    let Some(join) = short.len().checked_sub(back) else {
+                        continue;
+                    };
+                    let Some(from) = join.checked_sub(BESIDE) else {
+                        continue;
+                    };
+                    let (Some(one), Some(other)) = (short.get(from..join), long.get(from..join))
+                    else {
+                        continue;
+                    };
+                    let pitched = pitch::median(one)
+                        .zip(pitch::median(other))
+                        .map(|(a, b)| pitch::semitones(a, b));
+                    if let (Some(pitched), Some(coloured)) = (pitched, apart(one, other)) {
+                        let row = format!(
+                            "{noise}\tagain{back}\t{number}\t{join}\t{pitched:.2}\t{coloured:.2}\n"
+                        );
+                        rows.push_str(&row);
+                    }
                 }
                 upto = longer;
             }
             let whole = from_float(&whole);
             let room = whole.len().saturating_sub(BESIDE.saturating_mul(2));
+            let paced = whole.len();
+            let whole_back = crate::sound::to_float(&whole);
+            for place in 1..=6_usize {
+                let room = paced.saturating_sub(PACED.saturating_mul(2));
+                let at = PACED.saturating_add(room.saturating_mul(place) / 7);
+                if let Some(hurry) = hurried(&whole, at).filter(|_| !whole_back.is_empty()) {
+                    let row = format!("{noise}\tpace-inside\t{number}\t{at}\t{hurry:.3}\t0\n");
+                    rows.push_str(&row);
+                }
+            }
             for place in 1..=6_usize {
                 let at = BESIDE.saturating_add(room.saturating_mul(place) / 7);
                 if let Some((pitched, bright)) = moved(&whole, at) {
