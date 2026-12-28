@@ -8,11 +8,13 @@
 //! usual, it is written again with another seed.
 
 mod gpt2;
+mod graph;
 mod join;
 mod json;
 #[cfg(test)]
 mod measure;
 mod model;
+mod noise;
 mod pitch;
 mod sample;
 mod speaker;
@@ -88,7 +90,7 @@ struct Sentence {
     ids: Vec<i64>,
     words: usize,
     marks: usize,
-    /// The same sentence gets the same tokens every time. The decoder still adds noise of its own.
+    /// The same sentence sounds the same every time.
     seed: u64,
     limit: usize,
 }
