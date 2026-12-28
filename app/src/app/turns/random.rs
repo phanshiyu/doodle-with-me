@@ -37,6 +37,14 @@ enum Kind {
     Doubt,
 }
 
+/// A stretch of talking whose sound speech still keeps.
+struct Kept {
+    from: u64,
+    until: u64,
+    text: String,
+    sure: bool,
+}
+
 struct Person {
     from: u64,
     kind: Kind,
@@ -48,6 +56,8 @@ struct World {
     clock: Clock,
     turns: Turns,
     person: Option<Person>,
+    /// The sound speech keeps: it reads all of it again at each pause.
+    sound: Vec<Kept>,
     /// Messages from speech, in order.
     speech: VecDeque<Input>,
     /// Messages to the page, in order.
@@ -61,6 +71,8 @@ struct World {
     /// Words that must reach the agent, and how often each did.
     owed: BTreeSet<u64>,
     told: BTreeMap<u64, u32>,
+    /// Where each nod ended, to tell a reading of one from a reading that only holds an older one.
+    nod_ends: BTreeSet<u64>,
     /// Nods that were answers, and how many of them reached the agent.
     owed_nods: usize,
     told_nods: usize,
@@ -96,6 +108,14 @@ impl World {
         for output in out {
             self.check(&output, lost);
         }
+        // `NeverBothWait` in the model.
+        let waits = self.turns.listening.as_ref().is_some_and(|l| !l.for_look);
+        let owed = self
+            .turns
+            .owed
+            .as_ref()
+            .is_some_and(|o| o.told_by.is_none());
+        assert!(!(waits && owed), "seed {}: both wait", self.seed);
     }
 
     fn record(&mut self, call: u64, text: Option<&String>) {
@@ -114,6 +134,15 @@ impl World {
     fn check(&mut self, output: &Output, lost: bool) {
         let seed = self.seed;
         match output {
+            Output::Taken { until_ms } => {
+                // As speech does: a pause already read with that sound in it is read again.
+                let read_with_it = self.sound.iter().any(|kept| kept.until <= *until_ms)
+                    && self.sound.iter().any(|kept| kept.until > *until_ms);
+                self.sound.retain(|kept| kept.until > *until_ms);
+                if read_with_it {
+                    self.read_kept();
+                }
+            }
             Output::Duck { .. } => {
                 self.duck_open = true;
                 self.to_page.push_back(output.clone());
@@ -161,6 +190,36 @@ impl World {
         }
     }
 
+    /// Speech reads everything it keeps, the talking that just ended included.
+    fn pause(&mut self, stretch: Kept) {
+        let at_ms = stretch.until;
+        self.sound.push(stretch);
+        self.speech.push_back(Input::Quiet { at_ms });
+        self.read_kept();
+    }
+
+    /// The final reading of everything kept, up to the last pause.
+    fn read_kept(&mut self) {
+        let Some(at_ms) = self.sound.last().map(|kept| kept.until) else {
+            return;
+        };
+        let from_ms = self.sound.first().map_or(at_ms, |kept| kept.from);
+        let texts: Vec<&str> = self
+            .sound
+            .iter()
+            .map(|kept| kept.text.as_str())
+            .filter(|text| !text.is_empty())
+            .collect();
+        let sure = self.sound.iter().all(|kept| kept.sure);
+        self.speech.push_back(Input::Heard {
+            from_ms,
+            until_ms: at_ms,
+            text: texts.join(" "),
+            sure,
+            settled: true,
+        });
+    }
+
     fn person_acts(&mut self, dice: &mut Dice) {
         let Some(person) = &self.person else {
             if dice.one_in(25) {
@@ -200,14 +259,15 @@ impl World {
             });
         }
         if dice.one_in(20) {
-            let at_ms = self.clock.mic_ms;
-            self.speech.push_back(Input::Quiet { at_ms });
-            self.speech.push_back(Input::Heard {
-                from_ms: from,
-                until_ms: at_ms,
+            let until = self.clock.mic_ms;
+            if kind == Kind::Nod {
+                self.nod_ends.insert(until);
+            }
+            self.pause(Kept {
+                from,
+                until,
                 text,
                 sure,
-                settled: true,
             });
             if kind == Kind::Words {
                 self.owed.insert(token);
@@ -228,15 +288,23 @@ impl World {
     fn deliver(&mut self, input: Input) {
         if let Input::Heard {
             from_ms,
+            until_ms,
             text,
             settled,
             ..
         } = &input
         {
-            let stale = !settled && *from_ms < self.turns.taken_ms;
+            let stale =
+                !settled && (*from_ms < self.turns.taken_ms || *from_ms < self.turns.resolved_ms);
             self.may_stop = self.may_stop || (!stale && classify(text) == Words::Real);
             // A "yeah" after the agent has finished is an answer.
-            if *settled && text == "yeah" && !self.turns.live() && !self.turns.closing.is_empty() {
+            // A stale reading is ignored; the one that follows it is the one that counts.
+            if *settled
+                && *from_ms >= self.turns.taken_ms
+                && self.nod_ends.contains(until_ms)
+                && !self.turns.live()
+                && !self.turns.closing.is_empty()
+            {
                 self.owed_nods = self.owed_nods.saturating_add(1);
             }
         }
@@ -318,7 +386,10 @@ impl World {
             0..=2 => {
                 if self.listening.is_none() {
                     self.listening = Some(call);
-                    self.give(Input::Listen { call });
+                    self.give(Input::Listen {
+                        call,
+                        for_look: false,
+                    });
                 }
             }
             3..=5 => self.give(Input::Say {
@@ -368,6 +439,7 @@ impl World {
         if dice.one_in(4_000) {
             // Speech dies: what it hadn't delivered is gone.
             self.speech.clear();
+            self.sound.clear();
             self.person = None;
             let kept = self
                 .turns
@@ -414,13 +486,11 @@ impl World {
                 String::new()
             };
             // Unsure words are owed nothing, and may or may not arrive.
-            self.speech.push_back(Input::Quiet { at_ms });
-            self.speech.push_back(Input::Heard {
-                from_ms: person.from,
-                until_ms: at_ms,
+            self.pause(Kept {
+                from: person.from,
+                until: at_ms,
                 text,
                 sure: person.kind != Kind::Doubt,
-                settled: true,
             });
         }
         for round in 0..3_000 {
@@ -438,7 +508,10 @@ impl World {
             if self.listening.is_none() && round % 50 == 0 {
                 self.calls = self.calls.saturating_add(1);
                 self.listening = Some(self.calls);
-                self.give(Input::Listen { call: self.calls });
+                self.give(Input::Listen {
+                    call: self.calls,
+                    for_look: false,
+                });
             }
             self.give(Input::Tick);
         }

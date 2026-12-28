@@ -3,6 +3,8 @@
 Interruptions are easy to get wrong, so we wrote the rules down in `turns/Turns.tla` and let a program called TLC try every order things can happen in. It checks that:
 
 - your agent hears everything you say, once
+- the sound of a remark is kept until it's finished, so a later reading has all of it, and forgotten after, so nothing is read twice
+- your agent is never left waiting in `listen` for words it was already given along with another call
 - a stopped sentence never comes back
 - "mm-hm" never stops your agent, and neither does sound with no words in it
 - words speech isn't sure of don't stop it until two readings in a row agree

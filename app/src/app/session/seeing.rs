@@ -321,7 +321,10 @@ impl<O: Outside> Session<O> {
         if live.seeing.untold_cut {
             // They cut in and the agent hasn't heard it yet: that comes first.
             live.seeing.cut_looks.push((call, reply));
-            self.turn(Input::Listen { call });
+            self.turn(Input::Listen {
+                call,
+                for_look: true,
+            });
             return;
         }
         live.seeing.looks.push(Waiting {
@@ -415,7 +418,10 @@ impl<O: Outside> Session<O> {
                 .cut_looks
                 .extend(looks.into_iter().map(|look| (look.call, look.reply)));
             for call in calls {
-                self.turn(Input::Listen { call });
+                self.turn(Input::Listen {
+                    call,
+                    for_look: true,
+                });
             }
             return;
         }

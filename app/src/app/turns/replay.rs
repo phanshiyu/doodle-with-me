@@ -103,7 +103,10 @@ fn play(clip: &Clip<'_>, talking: bool) -> Outcome {
             },
         ]
     } else {
-        vec![Input::Listen { call: calls }]
+        vec![Input::Listen {
+            call: calls,
+            for_look: false,
+        }]
     };
     let end = clip.length_ms.saturating_add(AFTER_MS);
     while clock.mic_ms <= end {
@@ -115,7 +118,10 @@ fn play(clip: &Clip<'_>, talking: bool) -> Outcome {
         if !listening && clock.mic_ms >= clip.length_ms {
             calls = calls.saturating_add(1);
             listening = true;
-            inputs.push(Input::Listen { call: calls });
+            inputs.push(Input::Listen {
+                call: calls,
+                for_look: false,
+            });
         }
         inputs.push(Input::Tick);
         for input in inputs {
