@@ -1,9 +1,9 @@
 import { useEffect } from "react";
-import type { Activity, Caption, Store } from "../store/store";
+import type { Caption, State, Store } from "../store/store";
 
 const STAYS_MS = 8000;
 
-const DOING: Record<Activity, string> = {
+const DOING: Record<NonNullable<State["doing"]>, string> = {
   reading: "Claude is reading files",
   searching: "Claude is searching",
   running: "Claude is running a command",
@@ -17,7 +17,7 @@ export function Captions({
 }: {
   store: Store;
   captions: readonly Caption[];
-  doing: Activity | null;
+  doing: State["doing"];
 }) {
   return (
     <div className="captions" role="log" aria-label="Captions">

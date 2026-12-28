@@ -1,8 +1,5 @@
 import type { Activity, CallState, Who } from "../protocol";
 
-/** The call bar may not reach for the protocol itself. */
-export type { Activity };
-
 export interface Caption {
   id: number;
   who: Who;
