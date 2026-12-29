@@ -1725,20 +1725,25 @@ fn a_move_that_lands_on_something_is_told() {
     replied(&mut scene, &mut ids, "A cache.", &[thing("Cache", None)]);
     let wall = Rect::new(2_000.0, -3_000.0, 9_000.0, 9_000.0);
     theirs(&mut scene, "wall", "rectangle", wall, "#ffc9c9");
-    let want = want(Wanted::Move {
-        target: "Cache".to_owned(),
-        place: Some(Place {
-            side: Side::At,
-            of: "Z5".to_owned(),
-        }),
-        diagram: None,
-    });
-    let notes = replied(&mut scene, &mut ids, "", &[want]);
+    let to = |cell: &str| {
+        want(Wanted::Move {
+            target: "Cache".to_owned(),
+            place: Some(Place {
+                side: Side::At,
+                of: cell.to_owned(),
+            }),
+            diagram: None,
+        })
+    };
+    let notes = replied(&mut scene, &mut ids, "", &[to("Z5")]);
     assert_eq!(faults(&notes).len(), 1, "{notes:?}");
     assert!(
         notes.iter().any(|n| n.starts_with("cells: \"Cache\" Z5")),
         "{notes:?}"
     );
+    // A move meant to put it right that doesn't is told too, though the fault is an old one.
+    let notes = replied(&mut scene, &mut ids, "", &[to("Z4")]);
+    assert_eq!(faults(&notes).len(), 1, "{notes:?}");
 }
 
 #[test]

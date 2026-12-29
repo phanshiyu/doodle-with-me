@@ -543,10 +543,28 @@ pub(crate) fn a_fresh_layout_moves_without_words() -> Option<()> {
     assert_eq!(mcp.result(shown).get("queued"), Some(&json!(true)));
     let first = page.message("say");
     draw(&page, &first);
+    // Something of theirs stands where the diagram is about to go.
+    let last = first
+        .pointer("/strokes/1/mark")
+        .cloned()
+        .unwrap_or_default();
+    let side = |key: &str| last.get(key).and_then(Value::as_i64).unwrap_or_default();
+    page.send(&json!({ "type": "shapes", "removed": [], "changed": [{
+        "id": "wall", "type": "rectangle", "version": 1, "backgroundColor": "#ffc9c9",
+        "x": side("x").saturating_add(side("width")).saturating_add(20),
+        "y": side("y").saturating_sub(2_000), "width": 300, "height": 4_000,
+    }] }));
+    let looked = mcp.tool("look", &json!({}));
+    mcp.response(looked);
 
     let planned = mcp.tool("plan", &json!({ "name": "d", "text": grown }));
     let planned = mcp.result(planned);
     assert!(planned.get("laid_out_afresh").is_some(), "{planned}");
+    let problems = planned
+        .get("problems")
+        .map(Value::to_string)
+        .unwrap_or_default();
+    assert!(problems.contains("fyi: "), "{planned}");
     let moved = page.message("say");
     assert_eq!(moved.get("words"), Some(&json!([])), "{moved}");
     assert_eq!(moved.get("length_ms"), Some(&json!(0)), "{moved}");

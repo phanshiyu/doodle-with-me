@@ -58,23 +58,59 @@ impl Before {
     pub(crate) fn outcome(&self, scene: &Scene, wants: &[Want], notes: &mut Vec<String>) {
         let things = scene.things();
         notes.extend(self.whereabouts(&things, wants, notes));
+        notes.extend(self.wrong(scene, wants));
+    }
+
+    /// What is wrong now that wasn't before, or still is with something that was moved.
+    pub(crate) fn wrong(&self, scene: &Scene, wants: &[Want]) -> Vec<String> {
+        let things = scene.things();
         let had: Vec<_> = self.faults.iter().map(key).collect();
+        let moved = self.moved(&things, wants);
         let faults = scene.faults(&things);
         let new: Vec<&Fault> = faults
             .iter()
-            .filter(|fault| !had.contains(&key(fault)))
+            .filter(|fault| {
+                !had.contains(&key(fault)) || fault.ids.iter().any(|id| moved.contains(&id))
+            })
             .collect();
-        notes.extend(new.iter().take(MOST_FAULTS).map(|fault| {
-            let problem = &fault.problem;
-            format!(
-                "fyi: {}; if you don't mean it, {}",
-                problem.what, problem.fix
-            )
-        }));
+        let mut notes: Vec<String> = new
+            .iter()
+            .take(MOST_FAULTS)
+            .map(|fault| {
+                let problem = &fault.problem;
+                format!(
+                    "fyi: {}; if you don't mean it, {}",
+                    problem.what, problem.fix
+                )
+            })
+            .collect();
         let more = new.len().saturating_sub(MOST_FAULTS);
         if more > 0 {
             notes.push(format!("fyi: and {more} more; look shows them"));
         }
+        notes
+    }
+
+    /// The things that a sentence asked by name to have moved, and that did.
+    fn moved<'a>(&self, things: &'a [Thing], wants: &[Want]) -> Vec<&'a String> {
+        let asked = |thing: &Thing| {
+            wants.iter().any(|want| {
+                matches!(&want.wanted, Wanted::Move { target, .. }
+                    if thing.name.eq_ignore_ascii_case(target.trim()))
+            })
+        };
+        things
+            .iter()
+            .filter(|thing| asked(thing))
+            .filter(|thing| {
+                self.things.iter().any(|was| {
+                    was.id == thing.id
+                        && ((was.rect.x - thing.rect.x).abs() > STILL
+                            || (was.rect.y - thing.rect.y).abs() > STILL)
+                })
+            })
+            .map(|thing| &thing.id)
+            .collect()
     }
 
     /// The cell of each thing that is new or was asked for and changed, and apart from those,

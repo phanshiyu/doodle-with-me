@@ -79,6 +79,8 @@ pub(super) struct Live {
     /// When to show that the agent is thinking, if nothing else has happened by then.
     thinking_at_ms: Option<u64>,
     pub(super) seeing: Seeing,
+    /// What a stroke nobody waited for left wrong on the board, for the next answer.
+    untold: Vec<String>,
     /// By sentence number.
     voicing: BTreeMap<u64, Voicing>,
 }
@@ -100,6 +102,7 @@ impl Live {
             hooks: HashMap::new(),
             thinking_at_ms: None,
             seeing: Seeing::default(),
+            untold: Vec::new(),
             voicing: BTreeMap::new(),
         }
     }
@@ -343,11 +346,22 @@ impl<O: Outside> Session<O> {
             };
         }
         match self.book.plan(&self.scene, planning) {
-            Ok(stock) => {
+            Ok(mut stock) => {
                 for (rule, times) in &stock.broke {
                     tracing::warn!(rule, times, "a layout could not keep a promise");
                 }
                 self.glide(&stock.name, stock.relaid);
+                // What the move did to the rest of the board, unless the plan says it already.
+                let untold = self
+                    .live
+                    .as_mut()
+                    .map(|live| std::mem::take(&mut live.untold))
+                    .unwrap_or_default();
+                let new: Vec<String> = untold
+                    .into_iter()
+                    .filter(|note| !stock.problems.iter().any(|told| note.contains(told)))
+                    .collect();
+                stock.problems.extend(new);
                 Took::Planned(stock)
             }
             Err(why) => Took::Refused(why),
@@ -835,10 +849,22 @@ impl<O: Outside> Session<O> {
                 format!("s{shapes}")
             },
         );
+        // Nobody hears the answer to a stroke of the app's own, so what it did is told later.
+        let unheard = asked.reply.is_closed();
+        let mut untold = Vec::new();
         if let Some(before) = before {
-            before.outcome(&self.scene, &asked.boxes, &mut notes);
+            if unheard {
+                untold = before.wrong(&self.scene, &asked.boxes);
+            } else {
+                before.outcome(&self.scene, &asked.boxes, &mut notes);
+            }
         }
         let Some(live) = &mut self.live else { return };
+        if unheard {
+            live.untold = untold;
+        } else {
+            notes.append(&mut live.untold);
+        }
         live.seeing.changed(strokes.len());
         let silent = asked.text.is_empty();
         if !silent {
