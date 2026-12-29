@@ -140,6 +140,53 @@ impl Random {
         text
     }
 
+    /// One long way through 8 to 24 parts, across or down, at times with side branches, a way
+    /// back, words on arrows and decisions, and no areas.
+    pub(super) fn chain(&mut self) -> String {
+        let n = self.below(17).saturating_add(8);
+        let mut text = format!("flowchart {}\n", self.pick(&["LR", "TB"]));
+        let (branches, backs, decides) =
+            (self.below(2) == 0, self.below(2) == 0, self.below(3) == 0);
+        let words = self.below(3);
+        for i in 0..n {
+            let label = self.words(3);
+            let shape = if decides && i % 5 == 3 {
+                "decision"
+            } else {
+                self.pick(&["service", "service", "database", "queue", "storage"])
+            };
+            line(
+                &mut text,
+                &format!("  n{i}@{{ shape: {shape}, label: \"{label}\" }}"),
+            );
+        }
+        for i in 1..n {
+            let label = if words > 0 && self.below(3) < words {
+                format!("|{}|", self.words(3))
+            } else {
+                String::new()
+            };
+            // A side branch hangs off the part two back instead of the last one.
+            let from = if branches && i > 2 && self.below(5) == 0 {
+                i.saturating_sub(2)
+            } else {
+                i.saturating_sub(1)
+            };
+            line(&mut text, &format!("  n{from} -->{label} n{i}"));
+        }
+        if backs {
+            let from = n.saturating_sub(1);
+            let to = self.below(n / 2);
+            let label = if words > 0 {
+                format!("|{}|", self.words(2))
+            } else {
+                String::new()
+            };
+            line(&mut text, &format!("  n{from} -->{label} n{to}"));
+        }
+        text
+    }
+
     fn node(&mut self, text: &mut String, i: usize) {
         let label = self.words(3);
         let shape = self.pick(&[

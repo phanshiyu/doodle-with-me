@@ -20,6 +20,7 @@ pub(crate) use write::Now;
 mod areas;
 mod charts;
 mod doc;
+mod fold;
 mod geometry;
 mod graph;
 mod keep;
@@ -840,13 +841,16 @@ fn tidied(old: &Diagram, doc: &Doc, scene: &Scene, was: &Was, pieces: &mut Vec<P
     }
     let worse = rewired(old, pieces) && tangle(pieces, doc) > tangle(&old.pieces, doc);
     let large = much_changed(old, pieces);
-    if !large && !worse {
+    // One part more may leave a diagram that fitted too long to read, and it can then be folded.
+    let outgrown = !large && !worse && open(doc) && fits(&old.pieces) && !fits(pieces);
+    if !large && !worse && !outgrown {
         return false;
     }
     let mut held = Was {
         rects: BTreeMap::new(),
         theirs: was.theirs.clone(),
         pins: was.pins.clone(),
+        rows: BTreeMap::new(),
     };
     held.pins.extend(
         was.rects
@@ -855,11 +859,22 @@ fn tidied(old: &Diagram, doc: &Doc, scene: &Scene, was: &Was, pieces: &mut Vec<P
             .map(|(key, rect)| (key.clone(), *rect)),
     );
     let fresh = again(old, doc, &held);
-    if large || tangle(&fresh, doc) < tangle(pieces, doc) {
+    let folds = outgrown && fresh.iter().any(|p| p.row.is_some());
+    if large || folds || (!outgrown && tangle(&fresh, doc) < tangle(pieces, doc)) {
         *pieces = fresh;
         return true;
     }
     false
+}
+
+/// Whether it is a graph without areas, the kind that can be folded into rows.
+const fn open(doc: &Doc) -> bool {
+    matches!(&doc.body, Body::Flow(g) | Body::State(g) | Body::Tables(g) if g.areas.is_empty())
+}
+
+/// Whether all of a diagram's parts and arrows can be shown on a screen and read.
+fn fits(pieces: &[Piece]) -> bool {
+    score::of(pieces.iter().filter(|p| !p.framing)).readable()
 }
 
 /// How tangled a graph is: arrows that cross count most, then those that go against the way it
@@ -919,10 +934,16 @@ fn was(diagram: &Diagram, scene: &Scene) -> Was {
         .filter(|t| !t.mine && !t.kind.joins() && !shapes.contains(t.id.as_str()))
         .map(|t| t.rect)
         .collect();
+    let rows = diagram
+        .pieces
+        .iter()
+        .filter_map(|p| Some((p.key.clone(), p.row?)))
+        .collect();
     Was {
         rects,
         theirs,
         pins: BTreeMap::new(),
+        rows,
     }
 }
 

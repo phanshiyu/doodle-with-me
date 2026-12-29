@@ -12,6 +12,7 @@ use crate::domain::page::Colour;
 use crate::domain::talk::Planning;
 use crate::scene::{Point, path_of};
 
+mod fold;
 mod random;
 mod rules;
 
@@ -822,6 +823,44 @@ fn a_sample_of_graphs_keeps_the_promises() {
 #[ignore = "thousands of graphs: run before a pull request, in release"]
 fn thousands_of_graphs_keep_the_promises() {
     promises_over(600);
+}
+
+/// Long chains, which are folded to fit a screen: how many break a promise.
+fn chains_over(seeds: u64) {
+    let mut bad: Vec<String> = Vec::new();
+    for seed in 0..seeds {
+        let text = Random::new(seed).chain();
+        let (book, stock) = planned(&text);
+        assert!(
+            !stock.problems.iter().any(|p| p.starts_with("line")),
+            "seed {seed}: {:?}\n{text}",
+            stock.problems
+        );
+        if let Some(one) = promises::broken(pieces(&book), true).first() {
+            bad.push(format!("seed {seed}: {} {}", one.rule, one.what));
+        }
+    }
+    let mut out = std::io::stdout();
+    assert!(
+        writeln!(
+            out,
+            "large chains: {} of {seeds} break a promise: {bad:?}",
+            bad.len()
+        )
+        .is_ok()
+    );
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+#[test]
+fn a_sample_of_long_chains_keeps_the_promises() {
+    chains_over(60);
+}
+
+#[test]
+#[ignore = "a thousand long chains: run before a pull request, in release"]
+fn a_thousand_long_chains_keep_the_promises() {
+    chains_over(1_000);
 }
 
 /// A change that joins parts already on the board where no clear way is left says so.

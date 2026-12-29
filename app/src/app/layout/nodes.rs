@@ -7,6 +7,7 @@ use crate::scene::{CELL, Cell, Cells, Point, Rect, ThingKind, path_of, pixel};
 
 use super::areas::{self, Variant};
 use super::doc::{Body, Doc, Edge, Graph, Node, NodeShape};
+use super::fold;
 use super::geometry::{FONT, count, letters, room, step, wrap};
 use super::graph::{self, End, Frame, Input, Link, Part, Placed};
 use super::keep::{self, Kept};
@@ -35,6 +36,8 @@ pub(crate) struct Was {
     pub(crate) theirs: Vec<Rect>,
     /// Where parts have been put by cell, which the layout does not change.
     pub(crate) pins: BTreeMap<String, Rect>,
+    /// The row of each part of a graph folded into rows, by key.
+    pub(crate) rows: BTreeMap<String, usize>,
 }
 
 /// The places a plan itself fixes, by key.
@@ -362,7 +365,16 @@ impl Kept {
 fn places(graph: &Graph, input: &Input, origin: Point, was: &Was, variant: Variant) -> Placed {
     let kept = kept(graph, was);
     let mut placed = if kept.any() {
-        keep::arrange(input, &kept)
+        let mut placed = keep::arrange(input, &kept);
+        if !was.rows.is_empty() {
+            let known: Vec<Option<usize>> = graph
+                .nodes
+                .iter()
+                .map(|n| was.rows.get(&node_key(&n.id)).copied())
+                .collect();
+            placed.rows = fold::rows_of(input, &placed.parts, &known);
+        }
+        placed
     } else {
         fresh(input, origin, variant)
     };
@@ -381,13 +393,23 @@ fn places(graph: &Graph, input: &Input, origin: Point, was: &Was, variant: Varia
 
 /// A graph laid out from nothing, in cells from the one nearest the origin.
 fn fresh(input: &Input, origin: Point, variant: Variant) -> Placed {
-    let mut placed = if input.frames.is_empty() {
-        let mut placed = graph::arrange(input);
-        snap::snap(input, &mut placed);
-        placed
+    let placed = if input.frames.is_empty() {
+        layered(input)
     } else {
         areas::arrange(input, variant)
     };
+    at_origin(placed, origin)
+}
+
+/// A graph without areas, laid out in layers and put on the grid from zero.
+fn layered(input: &Input) -> Placed {
+    let mut placed = graph::arrange(input);
+    snap::snap(input, &mut placed);
+    placed
+}
+
+/// A layout from zero, moved to the cell nearest the origin.
+fn at_origin(mut placed: Placed, origin: Point) -> Placed {
     let corner = Cell::of((origin.0 + 50.0, origin.1 + 45.0)).rect();
     for rect in placed.parts.iter_mut().chain(&mut placed.frames) {
         rect.x = (rect.x + corner.x).round();
@@ -678,22 +700,24 @@ fn straight_ways(
                 if input.countable {
                     soft.extend(placed.parts.iter().map(|at| count_at(*at)));
                 }
-                route::route_minding(
-                    route::End {
-                        rect: a,
-                        kind: thing(from),
-                    },
-                    route::End {
-                        rect: b,
-                        kind: thing(to),
-                    },
-                    Minding {
-                        solid: &solid,
-                        soft: &soft,
-                        used: &used,
-                    },
-                    twin,
-                )
+                between_rows(input, placed, (from, to), &solid, &soft, &used).unwrap_or_else(|| {
+                    route::route_minding(
+                        route::End {
+                            rect: a,
+                            kind: thing(from),
+                        },
+                        route::End {
+                            rect: b,
+                            kind: thing(to),
+                        },
+                        Minding {
+                            solid: &solid,
+                            soft: &soft,
+                            used: &used,
+                        },
+                        twin,
+                    )
+                })
             };
             used.extend(way.windows(2).filter_map(|w| match w {
                 [a, b] => Some((*a, *b)),
@@ -702,6 +726,52 @@ fn straight_ways(
             way
         })
         .collect()
+}
+
+/// The way of an arrow from one row of a folded graph to another: level and upright, through the
+/// free room between them. `None` when the two are in one row, or no such way is clear.
+fn between_rows(
+    input: &Input,
+    placed: &Placed,
+    (from, to): (End, End),
+    solid: &[Rect],
+    soft: &[Rect],
+    used: &[(Point, Point)],
+) -> Option<Vec<Point>> {
+    let (End::Node(one), End::Node(other)) = (from, to) else {
+        return None;
+    };
+    let (&first, &last) = (placed.rows.get(one)?, placed.rows.get(other)?);
+    if first == last {
+        return None;
+    }
+    // Whether another arrow passes between these rows too.
+    let row = |end: End| match end {
+        End::Node(n) => placed.rows.get(n).copied(),
+        End::Area(_) => None,
+    };
+    let passing = input.links.iter().filter(|l| {
+        row(l.from)
+            .zip(row(l.to))
+            .is_some_and(|(a, b)| a.min(b) <= first.min(last) && a.max(b) > first.min(last))
+    });
+    if let Some(way) = fold::wrap_way(input, placed, (one, other), passing.count() > 1) {
+        return Some(way);
+    }
+    let (a, b) = (end_rect(placed, from), end_rect(placed, to));
+    let (leaving, entering) = fold::faces(a, b, input.across)?;
+    let mut all = solid.to_vec();
+    all.extend([a, b]);
+    route::lanes(
+        (a, b),
+        (route::port(a, leaving, 0, 1), leaving),
+        (route::port(b, entering, 0, 1), entering),
+        Minding {
+            solid: &all,
+            soft,
+            used,
+        },
+    )
 }
 
 /// The ends on each side of each thing: where the other end lies along that side, which arrow
@@ -900,7 +970,8 @@ fn built(graph: &Graph, input: &Input, placed: &Placed, was: &Was, laid: Option<
         let Some(&rect) = placed.parts.get(n) else {
             continue;
         };
-        let piece = node_piece(graph, node, rect, &mut names);
+        let mut piece = node_piece(graph, node, rect, &mut names);
+        piece.row = placed.rows.get(n).copied();
         keys.push(piece.key.clone());
         by_end.insert(End::Node(n), piece);
     }
@@ -996,16 +1067,115 @@ pub(super) fn pieces(graph: &Graph, origin: Point, was: &Was, countable: bool) -
             .nth(best)
             .map_or_else(|| lay(Variant::default()), |(_, made, _)| made)
     };
-    // Tidied before it is judged, so that what a small move mends is not laid again, and after.
-    // With many faults the arrows are laid again whatever is moved, and tidying first is waste.
-    let chosen = if breaks(&chosen, countable).len() <= FEW {
-        tidied(chosen, was, countable)
-    } else {
-        chosen
-    };
-    let chosen = kept_promises(graph, was, countable, chosen);
-    let chosen = tidied(chosen, was, countable);
+    let mut chosen = finished(graph, was, countable, chosen);
+    if graph.areas.is_empty() && !kept(graph, was).any() && was.pins.is_empty() {
+        chosen = fitted(graph, origin, was, countable, chosen);
+    }
     told(chosen.nodes, chosen.edges, chosen.keys)
+}
+
+/// Tidied before it is judged, so that what a small move mends is not laid again, and after.
+/// With many faults the arrows are laid again whatever is moved, and tidying first is waste.
+fn finished(graph: &Graph, was: &Was, countable: bool, made: Built) -> Built {
+    let made = if breaks(&made, countable).len() <= FEW {
+        tidied(made, was, countable)
+    } else {
+        made
+    };
+    let made = kept_promises(graph, was, countable, made);
+    tidied(made, was, countable)
+}
+
+fn score_of(made: &Built) -> Score {
+    score::of(made.nodes.values().chain(&made.edges))
+}
+
+/// How many folded layouts of one graph are finished at most, so that a large one stays quick.
+const MOST_FINISHED: usize = 4;
+
+/// A graph without areas as it is, or folded into rows where it would be shown too small to read
+/// and a folded one is better. Of those that can be read, one with the fewest rows is taken, as
+/// that reads most like the plan. A folded one breaks no more promises than the open one.
+fn fitted(graph: &Graph, origin: Point, was: &Was, countable: bool, open: Built) -> Built {
+    let score = score_of(&open);
+    if score.readable() {
+        return open;
+    }
+    let input = input(graph, ARROW_WORDS, countable);
+    let tried: Vec<(Placed, Score)> = fold::ways(&input, &layered(&input))
+        .into_iter()
+        .filter(|placed| {
+            let parts = placed.parts.iter().copied().reduce(Rect::union);
+            parts.is_some_and(|parts| score.could_gain(parts))
+        })
+        .map(|placed| {
+            let placed = at_origin(placed, origin);
+            let score = score_of(&built(graph, &input, &placed, was, None));
+            (placed, score)
+        })
+        .collect();
+    let allowed = breaks(&open, countable).len();
+    let mut left = MOST_FINISHED;
+    let mut finish =
+        |candidates| built_best(graph, &input, was, (score, allowed, &mut left), candidates);
+    let rows = |placed: &Placed| placed.rows.iter().max().copied().unwrap_or(0);
+    let mut counts: Vec<usize> = tried
+        .iter()
+        .filter(|(_, score)| score.readable())
+        .map(|(placed, _)| rows(placed))
+        .collect();
+    counts.sort_unstable();
+    counts.dedup();
+    for count in counts {
+        let these = tried
+            .iter()
+            .filter(|(placed, score)| score.readable() && rows(placed) == count)
+            .cloned()
+            .collect();
+        if let Some(made) = finish(these).filter(|made| score_of(made).readable()) {
+            return made;
+        }
+    }
+    // None can be read: the best of them all, if that is clearly larger than the open one.
+    finish(tried).unwrap_or(open)
+}
+
+/// The best of some folded layouts, finished, if it is better than the open one and breaks no
+/// more than it does. Finishing one may make it larger, so it is then ranked again among the
+/// rest.
+fn built_best(
+    graph: &Graph,
+    input: &Input,
+    was: &Was,
+    (open, allowed, left): (Score, usize, &mut usize),
+    mut tried: Vec<(Placed, Score)>,
+) -> Option<Built> {
+    let mut done: Vec<(Built, Score)> = Vec::new();
+    while *left > 0 {
+        let ranked: Vec<(bool, Score)> = std::iter::once((false, open))
+            .chain(done.iter().map(|(_, score)| (true, *score)))
+            .chain(tried.iter().map(|(_, score)| (true, *score)))
+            .collect();
+        let Some(next) = score::best(&ranked)
+            .checked_sub(done.len().saturating_add(1))
+            .filter(|&next| next < tried.len())
+        else {
+            break;
+        };
+        let (placed, _) = tried.remove(next);
+        *left = left.saturating_sub(1);
+        let made = built(graph, input, &placed, was, None);
+        let made = finished(graph, was, input.countable, made);
+        if breaks(&made, input.countable).len() <= allowed {
+            let score = score_of(&made);
+            done.push((made, score));
+        }
+    }
+    let ranked: Vec<(bool, Score)> = std::iter::once((false, open))
+        .chain(done.iter().map(|(_, score)| (true, *score)))
+        .collect();
+    let best = score::best(&ranked).checked_sub(1)?;
+    (best < done.len()).then(|| done.swap_remove(best).0)
 }
 
 fn tidied(mut made: Built, was: &Was, countable: bool) -> Built {

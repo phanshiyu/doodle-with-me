@@ -394,5 +394,6 @@ pub(super) fn arrange(input: &Input, kept: &Kept) -> Placed {
             .map(Option::unwrap_or_default)
             .collect(),
         frames: drawn.into_iter().map(Option::unwrap_or_default).collect(),
+        rows: Vec::new(),
     }
 }

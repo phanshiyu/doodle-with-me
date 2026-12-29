@@ -29,6 +29,8 @@ pub(crate) struct Piece {
     pub(crate) framing: bool,
     /// The parts of the frame that come with it, by key, besides what holds it.
     pub(crate) brings: Vec<String>,
+    /// The row it is in, in a graph folded into rows.
+    pub(crate) row: Option<usize>,
 }
 
 impl Piece {
@@ -44,6 +46,7 @@ impl Piece {
             tied: false,
             framing: false,
             brings: Vec::new(),
+            row: None,
         }
     }
 

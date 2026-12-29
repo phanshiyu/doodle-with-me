@@ -22,6 +22,33 @@ pub(super) struct Score {
     arrows: f64,
 }
 
+/// The smallest the words of a diagram are on screen before the page stops zooming out to show
+/// it, in pixels.
+const READABLE: f64 = 12.0;
+
+/// How large something this size is shown when all of it has to fit the screen.
+fn zoom_of(all: Rect) -> f64 {
+    (SCREEN.0 / all.width.max(1.0))
+        .min(SCREEN.1 / all.height.max(1.0))
+        .min(1.0)
+}
+
+/// How much larger a folded layout has to be shown to count.
+const FOLD_GAIN: f64 = 1.15;
+
+impl Score {
+    /// Whether a folded layout with its parts in this much room could count as better than
+    /// this one. Its arrows only take more.
+    pub(super) fn could_gain(&self, parts: Rect) -> bool {
+        zoom_of(parts) >= self.zoom * FOLD_GAIN
+    }
+
+    /// Whether all of it can be shown on the screen with its words large enough to read.
+    pub(super) fn readable(&self) -> bool {
+        self.zoom >= READABLE / f64::from(FONT)
+    }
+}
+
 pub(super) fn of<'a>(pieces: impl Iterator<Item = &'a Piece>) -> Score {
     let pieces: Vec<Piece> = pieces.cloned().collect();
     let all = pieces
@@ -65,9 +92,7 @@ pub(super) fn of<'a>(pieces: impl Iterator<Item = &'a Piece>) -> Score {
         .count();
     let crossed = crossings(&sketch(&pieces).things(), &[]).len();
     Score {
-        zoom: (SCREEN.0 / all.width.max(1.0))
-            .min(SCREEN.1 / all.height.max(1.0))
-            .min(1.0),
+        zoom: zoom_of(all),
         buried,
         tangles: crossed.saturating_add(struck.saturating_mul(2)),
         arrows: ways.iter().map(|(_, way)| length(way)).sum(),
@@ -89,7 +114,7 @@ pub(super) fn best(of: &[(bool, Score)]) -> usize {
     let worth: Vec<(usize, Score)> = of
         .iter()
         .enumerate()
-        .filter(|(_, (folded, s))| s.buried == least && (!folded || s.zoom >= open * 1.15))
+        .filter(|(_, (folded, s))| s.buried == least && (!folded || s.zoom >= open * FOLD_GAIN))
         .map(|(i, (_, s))| (i, *s))
         .collect();
     let top = worth.iter().map(|(_, s)| s.zoom).fold(0.0, f64::max);

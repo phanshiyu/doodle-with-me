@@ -801,7 +801,11 @@ impl Work<'_> {
             .into_iter()
             .map(Option::unwrap_or_default)
             .collect();
-        Placed { parts, frames }
+        Placed {
+            parts,
+            frames,
+            rows: Vec::new(),
+        }
     }
 }
 

@@ -8,7 +8,7 @@ use crate::scene::{Point, Rect, length, pixel};
 use crate::scene::ThingKind;
 
 /// Between an arrow's end and the edge it points at.
-const GAP: f64 = 6.0;
+pub(super) const GAP: f64 = 6.0;
 /// How far a detour keeps from what it goes round.
 const ROOM: f64 = 36.0;
 /// Two arrows between the same two things run this far apart.

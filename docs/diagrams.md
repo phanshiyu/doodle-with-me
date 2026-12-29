@@ -154,6 +154,8 @@ A flowchart with areas is laid out the way you'd draw it. The areas come first, 
 
 A large one is made to fit a screen. A few ways of setting it out are tried (in two rows, with an area's parts in two rows, or with the arrows' words in shorter lines), and the one that shows largest with the fewest crossed arrows is kept. An area is drawn round its first part, when that appears, and its edge is drawn again as more appear, so there is never an empty box. The words on arrows are kept off the edges and names of areas, off other lines and off the number of a stack.
 
+A long flowchart or state diagram with no areas would run off the screen. When its words would be shown smaller than 12 pixels, it's folded into rows that each read the same way, like lines of text. One that reads down is folded into columns side by side. The arrow from the end of one row to the start of the next goes through the free space between them. A plan that fits is left as one row. Adding a part to a folded diagram doesn't move the others. Adding one to a diagram that only just fitted may fold it, and then everything moves at once. A diagram with a part fixed by `at`, or one you moved, is not folded. A very long one with many words or branches can still be too small to read all at once.
+
 ### What a graph keeps to
 
 Every flowchart, state diagram and tables plan is checked before anything is drawn:

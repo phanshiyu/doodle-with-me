@@ -71,6 +71,8 @@ pub(super) struct Input {
 pub(super) struct Placed {
     pub(super) parts: Vec<Rect>,
     pub(super) frames: Vec<Rect>,
+    /// The row each part is in, for a graph folded into rows; else empty.
+    pub(super) rows: Vec<usize>,
 }
 
 impl Input {
@@ -802,6 +804,7 @@ pub(super) fn arrange(input: &Input) -> Placed {
         placed: Placed {
             parts: vec![Rect::new(0.0, 0.0, 0.0, 0.0); input.parts.len()],
             frames: vec![Rect::new(0.0, 0.0, 0.0, 0.0); input.frames.len()],
+            rows: Vec::new(),
         },
     };
     let (width, height) = level.solve(None, input.across, 0);
