@@ -6,7 +6,7 @@ use crate::domain::page::{Form, Kind};
 use crate::scene::{Point, Rect, path_of};
 
 use super::geometry::{FONT, room};
-use super::nodes::{Was, labelled};
+use super::nodes::{Was, labelled, lines_of};
 use super::piece::{self, Piece};
 use super::promises::{self, HEAD_ROOM};
 
@@ -14,8 +14,6 @@ use super::promises::{self, HEAD_ROOM};
 const GAP: f64 = 6.0;
 /// How near the corner of a shape a straight arrow may leave or arrive.
 const CORNER_ROOM: f64 = 8.0;
-/// The same for a shape whose outline pulls in at its corners, as a part of its side.
-const ROUNDED: f64 = 0.3;
 /// How far a stretch is tried to either side.
 const NUDGES: [f64; 3] = [8.0, 16.0, 32.0];
 /// An arrow with more faults than this is not mended by moving one stretch.
@@ -50,7 +48,7 @@ impl End {
             (r.y, r.height)
         };
         let off = if self.rounded {
-            long * ROUNDED
+            long / 2.0 - promises::oval_reach(r, across)
         } else {
             CORNER_ROOM
         };
@@ -232,12 +230,16 @@ pub(super) fn straighten(pieces: &mut [Piece], countable: bool, was: &Was) {
     if !was.pins.is_empty() {
         return;
     }
-    let solid: Vec<Rect> = pieces
+    // What words must not lie on: the parts, and the edges and names of areas.
+    let mut solid: Vec<Rect> = pieces
         .iter()
         .filter(|p| p.ends.is_none() && !p.framing && !super::is_area(&p.key))
         .map(Piece::rect)
         .chain(was.theirs.iter().copied())
         .collect();
+    for area in pieces.iter().filter(|p| super::is_area(&p.key)) {
+        solid.extend(lines_of(area.rect(), room(&area.mark.label, FONT).0));
+    }
     for i in 0..pieces.len() {
         // Each step taken out may leave another to take.
         for _ in 0..3 {
@@ -262,26 +264,44 @@ pub(super) fn straighten(pieces: &mut [Piece], countable: bool, was: &Was) {
             if (1..=SMALL).contains(&before) {
                 candidates.extend(nudged(from, to, &turns));
             }
-            let found = candidates.into_iter().any(|way| {
-                let new = along(&arrow, &way, &solid);
-                let Some(slot) = pieces.get_mut(i) else {
-                    return false;
-                };
+            let found = best(pieces, countable, i, candidates, (&arrow, &solid), before);
+            let Some(new) = found else { break };
+            if let Some(slot) = pieces.get_mut(i) {
                 *slot = new;
-                let now = promises::broken_with(pieces, countable, &key);
-                // A change has to take something away: turns, or a fault.
-                let simpler = pieces
-                    .get(i)
-                    .is_some_and(|p| promises::turns_of(&path_of(&p.mark)).len() < turns.len());
-                let better = now < before || (now == before && simpler);
-                if !better && let Some(slot) = pieces.get_mut(i) {
-                    slot.clone_from(&arrow);
-                }
-                better
-            });
-            if !found {
+            }
+        }
+    }
+}
+
+/// The best of the ways tried for the arrow at `i`: the one with the fewest faults, then the
+/// fewest turns. A change has to take something away, a fault or a turn.
+fn best(
+    pieces: &mut [Piece],
+    countable: bool,
+    i: usize,
+    candidates: Vec<Vec<Point>>,
+    (arrow, solid): (&Piece, &[Rect]),
+    before: usize,
+) -> Option<Piece> {
+    let turns = |p: &Piece| promises::turns_of(&path_of(&p.mark)).len();
+    let mut best: Option<(usize, usize, Piece)> = None;
+    for way in candidates {
+        let new = along(arrow, &way, solid);
+        let bends = turns(&new);
+        if let Some(slot) = pieces.get_mut(i) {
+            slot.clone_from(&new);
+        }
+        let now = promises::broken_with(pieces, countable, &arrow.key);
+        let gains = now < before || (now == before && bends < turns(arrow));
+        if gains && best.as_ref().is_none_or(|b| (now, bends) < (b.0, b.1)) {
+            best = Some((now, bends, new));
+            if now == 0 && bends <= 2 {
                 break;
             }
         }
     }
+    if let Some(slot) = pieces.get_mut(i) {
+        slot.clone_from(arrow);
+    }
+    best.map(|(_, _, piece)| piece)
 }

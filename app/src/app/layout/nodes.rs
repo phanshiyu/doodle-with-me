@@ -1175,10 +1175,7 @@ fn kept_promises(graph: &Graph, was: &Was, countable: bool, made: Built) -> Buil
     if let Some(again) = mended(graph, &input, was, countable, &made, &solid, &wanted) {
         return again;
     }
-    // Where nothing may move, laying every arrow again does no better than mending.
-    if !may_grow {
-        return made;
-    }
+    // Every arrow laid again. Where parts have to stay, they do: arrows may always move.
     let mut placed = made.placed.clone();
     let Some(laid) = tracks::lay(&input, &mut placed, &solid, &wanted, may_grow) else {
         return made;

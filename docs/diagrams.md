@@ -156,6 +156,7 @@ Every flowchart, state diagram and tables plan is checked before anything is dra
 - No arrow runs closer than 14 pixels beside the edge of an area for more than 20. It may cross it.
 - The last stretch into a shape is at least 24 pixels, so that the head has room. So is the first one where the start has a mark too, as between tables.
 - An arrow from a shape back to itself has its two ends at least 24 apart and its long sides too, and stays outside the shape.
+- An arrow goes into a shape, and leaves one, within 45 degrees of straight on. A round shape, a diamond or a person is taken as the oval that fills its room.
 
 Last, arrows are tidied: where the two ends face each other an arrow is drawn straight, and little steps are taken out, as long as nothing above gets worse.
 
@@ -163,7 +164,7 @@ In a flowchart, lines and words also keep off where a stack and its number would
 
 A plan whose layout breaks one of these is mended. First a little more room is tried, then only the arrows at fault are laid again on tracks of their own, level and upright, and if that is not enough every arrow is, with the parts moved apart until it fits. It takes more room rather than squeeze. When a plan changes a diagram that is on the board, what is there stays where it is, and the answer says what could not be kept.
 
-Changing a plan keeps placed things where they are and puts new ones in the nearest free room. If a change adds more than a third new parts, or tangles the arrows, the diagram is laid out afresh and the pen moves everything at once, without a word. What you moved stays where you put it.
+Changing a plan keeps placed things where they are and puts new ones in the nearest free room. Arrows may always move: one the plan now sends another way goes there on the board as soon as the plan is read, and the arrows are laid on tracks of their own if that is what keeps the parts where they are. If a change adds more than a third new parts, or tangles the arrows, the diagram is laid out afresh and the pen moves everything at once, without a word. What you moved stays where you put it.
 
 ## Messages
 

@@ -347,23 +347,21 @@ impl<O: Outside> Session<O> {
                 for (rule, times) in &stock.broke {
                     tracing::warn!(rule, times, "a layout could not keep a promise");
                 }
-                if stock.relaid {
-                    self.glide(&stock.name);
-                }
+                self.glide(&stock.name, stock.relaid);
                 Took::Planned(stock)
             }
             Err(why) => Took::Refused(why),
         }
     }
 
-    /// After a diagram was laid out afresh, the pen takes what is on the board to its new
-    /// places, without a word.
-    fn glide(&mut self, name: &str) {
+    /// After a plan changed, the pen takes what is on the board to its new places without a
+    /// word: everything if it was laid out afresh, else the arrows that now go another way.
+    fn glide(&mut self, name: &str, relaid: bool) {
         let target = self
             .book
             .get(name)
             .and_then(|d| self.book.diagrams.get(d))
-            .and_then(|d| d.stale(&self.scene).into_iter().next());
+            .and_then(|d| d.to_glide(&self.scene, relaid));
         let Some(target) = target else { return };
         let wanted = Wanted::Move {
             target,

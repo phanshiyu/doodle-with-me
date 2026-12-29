@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::page::Mark;
 use crate::domain::talk::{Place, Planning, Side, Stock};
-use crate::scene::{CELL, Cells, Item, Rect, SPARE, Scene, cells_of, check, crossings, pixel};
+use crate::scene::{
+    CELL, Cells, Item, Rect, SPARE, Scene, cells_of, check, crossings, path_of, pixel,
+};
 
 pub(crate) use geometry::list_size;
 pub(crate) use nodes::Was;
@@ -37,6 +39,9 @@ mod write;
 
 use doc::{Body, Doc, Event};
 
+/// How near a shape or a point of an arrow has to be to where the plan has it to count as
+/// there.
+pub(crate) const STANDS: f64 = 24.0;
 /// The most diagrams one call holds.
 const MOST_DIAGRAMS: usize = 12;
 /// Between one diagram and the next.
@@ -109,7 +114,7 @@ impl Diagram {
             let stale = !self.waits(key, scene, &[])
                 && self
                     .target(key, scene, &[])
-                    .is_some_and(|p| differs(&p, &item.mark));
+                    .is_some_and(|p| differs(&p, &item.mark) || self.goes_another_way(&p, scene));
             return if stale { Status::Stale } else { Status::Shown };
         }
         if scene.theirs(shape).is_some() {
@@ -119,6 +124,48 @@ impl Diagram {
         } else {
             Status::Hidden
         }
+    }
+
+    /// Whether an arrow on the board goes another way than its plan, though the two things it
+    /// joins stand where the plan has them. It is tied to them, so only a changed plan does this.
+    fn goes_another_way(&self, piece: &Piece, scene: &Scene) -> bool {
+        let drawn = self
+            .shown
+            .get(&piece.key)
+            .and_then(|shape| scene.item(shape));
+        let (Some(drawn), Some(ends), true) = (drawn, piece.ends.as_ref(), piece.tied) else {
+            return false;
+        };
+        let stand = ends.iter().all(|key| {
+            let planned = self.piece(key).map(Piece::rect);
+            let at = self.shown.get(key).and_then(|shape| scene.item(shape));
+            planned.zip(at).is_some_and(|(planned, at)| {
+                let ((x, y), (px, py)) = (Rect::of(&at.mark).centre(), planned.centre());
+                (x - px).abs() < STANDS && (y - py).abs() < STANDS
+            })
+        });
+        // Where the page draws a tied end differs by a few pixels from where it was asked to.
+        let turns = |mark| promises::turns_of(&path_of(mark));
+        let (now, planned) = (turns(&drawn.mark), turns(&piece.mark));
+        stand
+            && (now.len() != planned.len()
+                || now
+                    .iter()
+                    .zip(&planned)
+                    .any(|(a, b)| (a.0 - b.0).hypot(a.1 - b.1) >= STANDS))
+    }
+
+    /// What the pen takes to its new place without a word after the plan changed, the first of
+    /// it: anything out of date in a diagram laid out afresh, else an arrow that now goes
+    /// another way. Moving it takes the rest along.
+    pub(crate) fn to_glide(&self, scene: &Scene, relaid: bool) -> Option<String> {
+        if relaid {
+            return self.stale(scene).into_iter().next();
+        }
+        self.pieces
+            .iter()
+            .find(|p| self.goes_another_way(p, scene))
+            .map(|p| p.name.clone())
     }
 
     /// A piece as it should be drawn now. An area is as large as what is shown in it, and what
@@ -793,7 +840,7 @@ fn tangle(pieces: &[Piece], doc: &Doc) -> usize {
         .iter()
         .filter(|p| p.ends.is_some())
         // Points added for the words are on the straight line, and are no bends.
-        .map(|p| route::straighten(&crate::scene::path_of(&p.mark)))
+        .map(|p| route::straighten(&path_of(&p.mark)))
         .collect();
     let backward = ways
         .iter()
