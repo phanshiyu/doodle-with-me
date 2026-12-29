@@ -205,6 +205,65 @@ pub(crate) fn the_board_is_seen() -> Option<()> {
     Some(())
 }
 
+/// They draw while the agent is talking: the next `say` tells it, once, and if that answer never
+/// arrives it is told later.
+pub(crate) fn told_between_says() -> Option<()> {
+    let scratch = Scratch::new("between");
+    let mut mcp = Mcp::start(scratch.app(&app(), "a"))?;
+    mcp.hello();
+    let (mut page, _, _) = call(&mut mcp, &scratch, 0)?;
+    let sentence = |label: &str| json!({ "text": "And this goes on the board.", "draw": [{ "kind": "box", "label": label }] });
+    let first = mcp.tool("say", &sentence("API"));
+    let first = mcp.result(first);
+    assert_eq!(first.get("on_board"), None, "{first}");
+    let said = page.message("say");
+    draw(&page, &said);
+    let mark = said.pointer("/strokes/0/mark").cloned().unwrap_or_default();
+    cover(&page, &mark);
+    // Until the app has read what the page sent: a picture asked for afterwards comes back.
+    let looked = mcp.tool("look", &json!({}));
+    mcp.response(looked);
+
+    let second = mcp.tool("say", &sentence("Queue"));
+    let second = mcp.result(second);
+    assert_eq!(second.get("queued"), Some(&json!(true)));
+    let did = second
+        .get("on_board")
+        .map(Value::to_string)
+        .unwrap_or_default();
+    assert!(did.contains("drew a box"), "{second}");
+    assert!(!did.contains("Queue"), "none of it is the pen's: {second}");
+    let said = page.message("say");
+    draw(&page, &said);
+    let listen = mcp.tool("listen", &json!({}));
+    page.say(QUEUE, 600);
+    let heard = mcp.result(listen);
+    assert_eq!(heard.get("on_board"), None, "{heard}");
+
+    page.send(&json!({ "type": "shapes", "removed": [], "changed": [{
+        "id": "later", "type": "ellipse", "version": 1, "x": 900, "y": 700,
+        "width": 100, "height": 80,
+    }] }));
+    let looked = mcp.tool("look", &json!({}));
+    mcp.response(looked);
+    let lost = mcp.tool("say", &sentence("Store"));
+    mcp.write(&format!(
+        r#"{{"jsonrpc":"2.0","method":"notifications/cancelled","params":{{"requestId":{lost}}}}}"#
+    ));
+    let said = page.message("say");
+    draw(&page, &said);
+    let listen = mcp.tool("listen", &json!({}));
+    page.say(QUEUE, 600);
+    let heard = mcp.result(listen);
+    let did = heard
+        .get("on_board")
+        .map(Value::to_string)
+        .unwrap_or_default();
+    assert!(did.contains("drew a circle"), "{heard}");
+    mcp.finish();
+    Some(())
+}
+
 /// A drawing with nothing said: the picture goes along when words can't describe it, and a cut-in
 /// during `look` comes back from it.
 fn seen_without_words(mcp: &mut Mcp, page: &mut Page) {

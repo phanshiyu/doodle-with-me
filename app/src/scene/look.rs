@@ -6,12 +6,14 @@ use crate::domain::page::Kind;
 use crate::domain::talk::{Problem, Seen, Severity};
 
 use super::cells::cells_of;
-use super::check::check;
+use super::check::{Fault, check};
 use super::gesture::{self, Meaning};
 use super::news::{called, inside};
 use super::things::{Thing, ThingKind};
 use super::{Act, Point, Rect, Scene};
 
+/// The most problems one look reports.
+const MOST_PROBLEMS: usize = 40;
 /// The most things one look lists.
 const MOST_THINGS: usize = 200;
 /// How near a thing is to be in a close-up.
@@ -200,33 +202,48 @@ impl Scene {
         }
         let mut problems: Vec<Problem> = check(&things, self.view, &absent)
             .into_iter()
+            .take(MOST_PROBLEMS)
             .map(|fault| fault.problem)
             .collect();
-        problems.extend(self.wide_rings(&things));
+        problems.extend(self.wide_rings(&things).into_iter().map(|f| f.problem));
         (things, problems)
     }
 
+    /// What is wrong with `things` as the pen is to leave them, the worst first: `look`'s rules,
+    /// less what they can't see.
+    pub(crate) fn faults(&self, things: &[Thing]) -> Vec<Fault> {
+        let mut faults = check(things, None, &[]);
+        faults.extend(self.wide_rings(things));
+        faults.sort_by_key(|fault| fault.problem.severity);
+        faults
+    }
+
     /// Rings that take in things they were not drawn round.
-    fn wide_rings(&self, things: &[Thing]) -> Vec<Problem> {
+    fn wide_rings(&self, things: &[Thing]) -> Vec<Fault> {
         self.items
             .iter()
             .filter(|i| i.mark.kind == Kind::Ring && i.mark.points.is_empty())
             .filter_map(|item| {
                 let ring = things.iter().find(|t| t.id == item.mark.shape)?;
-                let extra: Vec<String> = inside(things, ring.rect, std::slice::from_ref(&ring.id))
+                let extra: Vec<&Thing> = inside(things, ring.rect, std::slice::from_ref(&ring.id))
                     .into_iter()
                     .filter(|t| !item.around.contains(&t.id) && !t.titled)
-                    .map(|t| t.name.clone())
                     .collect();
-                (!extra.is_empty()).then(|| Problem {
-                    rule: "ring",
-                    severity: Severity::Medium,
-                    names: std::iter::once(ring.name.clone())
-                        .chain(extra.iter().cloned())
+                let names: Vec<String> = extra.iter().map(|t| t.name.clone()).collect();
+                (!extra.is_empty()).then(|| Fault {
+                    ids: std::iter::once(ring.id.clone())
+                        .chain(extra.iter().map(|t| t.id.clone()))
                         .collect(),
-                    at: "middle",
-                    what: format!("\"{}\" also holds {}", ring.name, extra.join(", ")),
-                    fix: "erase it, and ring only what you mean, each on its own".to_owned(),
+                    problem: Problem {
+                        rule: "ring",
+                        severity: Severity::Medium,
+                        names: std::iter::once(ring.name.clone())
+                            .chain(names.iter().cloned())
+                            .collect(),
+                        at: "middle",
+                        what: format!("\"{}\" also holds {}", ring.name, names.join(", ")),
+                        fix: "erase it, and ring only what you mean, each on its own".to_owned(),
+                    },
                 })
             })
             .collect()

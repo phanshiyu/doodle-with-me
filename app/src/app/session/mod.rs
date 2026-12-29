@@ -104,9 +104,10 @@ pub(crate) enum Listened {
 /// The answer to `say`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Sayed {
-    /// The notes say what could not be drawn as asked.
+    /// The notes say how the drawing came out, and the news what the person did meanwhile.
     Queued {
         notes: Vec<String>,
+        news: News,
     },
     CutIn(Told, News),
     Refused(String),

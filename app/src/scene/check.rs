@@ -8,8 +8,6 @@ use super::news::{called, everything, quoted, region};
 use super::things::{Thing, ThingKind};
 use super::{Point, Rect};
 
-/// The most problems reported at once.
-const MOST_PROBLEMS: usize = 40;
 /// Words smaller than this can't be read.
 const SMALLEST_WORDS: f64 = 14.0;
 /// How far two things have to run into each other to count.
@@ -303,6 +301,5 @@ pub(crate) fn check(
     let mut faults = found.faults;
     faults.dedup();
     faults.sort_by_key(|fault| fault.problem.severity);
-    faults.truncate(MOST_PROBLEMS);
     faults
 }

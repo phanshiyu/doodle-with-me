@@ -1621,3 +1621,193 @@ fn tidied_things_with_a_loose_arrow_between_them_leave_it_room_for_its_words() {
         assert_eq!(apart, Some(least), "{words:?}");
     }
 }
+
+/// One sentence as a call would say it: what its reply says of how it came out.
+fn replied(
+    scene: &mut Scene,
+    ids: &mut impl FnMut() -> String,
+    text: &str,
+    wants: &[Want],
+) -> Vec<String> {
+    let before = Before::of(scene);
+    let (_, mut notes) = place(scene, &mut Book::default(), 1, text, wants, ids);
+    before.outcome(scene, wants, &mut notes);
+    fake_page::draw(scene);
+    notes
+}
+
+fn faults(notes: &[String]) -> Vec<&str> {
+    notes
+        .iter()
+        .filter(|note| note.starts_with("fyi: "))
+        .map(String::as_str)
+        .collect()
+}
+
+fn listing(name: &str) -> Want {
+    want(Wanted::List {
+        heading: name.to_owned(),
+        lines: vec!["one".to_owned()],
+        name: None,
+        colour: Colour::Plain,
+        place: None,
+    })
+}
+
+fn adding(target: &str) -> Want {
+    want(Wanted::Line {
+        target: target.to_owned(),
+        edit: Edit::Add("two".to_owned()),
+    })
+}
+
+/// Boxes of theirs side by side, just under a list of the agent's, where its next line goes.
+fn theirs_under(scene: &mut Scene, list: &str, boxes: u32) {
+    let under = Rect::of(&mark_of(scene, list));
+    let wide = under.width / f64::from(boxes);
+    for n in 0..boxes {
+        let at = Rect::new(
+            wide.mul_add(f64::from(n), under.x),
+            under.bottom() + 5.0,
+            wide - 8.0,
+            60.0,
+        );
+        theirs(scene, &format!("p{n}"), "rectangle", at, "#ffc9c9");
+    }
+}
+
+#[test]
+fn a_new_overlap_with_their_drawing_is_told_once() {
+    for text in ["", "And one more."] {
+        let mut scene = Scene::default();
+        let mut ids = numbered();
+        replied(&mut scene, &mut ids, "A list.", &[listing("Pros")]);
+        theirs_under(&mut scene, "Pros", 1);
+        let notes = replied(&mut scene, &mut ids, text, &[adding("Pros")]);
+        let found = faults(&notes);
+        assert_eq!(found.len(), 1, "{notes:?}");
+        assert!(
+            found.iter().all(|note| note.contains("your \"Pros\"")
+                && note.contains("their \"")
+                && note.contains("if you don't mean it, move \"Pros\"")),
+            "{notes:?}"
+        );
+        let next = replied(
+            &mut scene,
+            &mut ids,
+            "A cache.",
+            &[thing("Cache", Some((Side::LeftOf, "Pros")))],
+        );
+        assert_eq!(faults(&next), Vec::<&str>::new(), "{next:?}");
+    }
+}
+
+#[test]
+fn only_the_worst_three_faults_are_told_and_the_rest_counted() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    replied(&mut scene, &mut ids, "A list.", &[listing("Pros")]);
+    theirs_under(&mut scene, "Pros", 5);
+    let notes = replied(&mut scene, &mut ids, "", &[adding("Pros")]);
+    let found = faults(&notes);
+    assert_eq!(found.len(), 4, "{notes:?}");
+    assert_eq!(
+        found.last(),
+        Some(&"fyi: and 2 more; look shows them"),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn a_move_that_lands_on_something_is_told() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    replied(&mut scene, &mut ids, "A cache.", &[thing("Cache", None)]);
+    let wall = Rect::new(2_000.0, -3_000.0, 9_000.0, 9_000.0);
+    theirs(&mut scene, "wall", "rectangle", wall, "#ffc9c9");
+    let want = want(Wanted::Move {
+        target: "Cache".to_owned(),
+        place: Some(Place {
+            side: Side::At,
+            of: "Z5".to_owned(),
+        }),
+        diagram: None,
+    });
+    let notes = replied(&mut scene, &mut ids, "", &[want]);
+    assert_eq!(faults(&notes).len(), 1, "{notes:?}");
+    assert!(
+        notes.iter().any(|n| n.starts_with("cells: \"Cache\" Z5")),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn overlaps_that_are_meant_are_not_told() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    let frame = Rect::new(-200.0, -200.0, 2_000.0, 1_500.0);
+    theirs(&mut scene, "frame", "rectangle", frame, "transparent");
+    let first = replied(
+        &mut scene,
+        &mut ids,
+        "A service with a worker in it.",
+        &[
+            thing("Service", None),
+            thing("Worker", Some((Side::Inside, "Service"))),
+        ],
+    );
+    let second = replied(&mut scene, &mut ids, "That one.", &[ring(&["Worker"])]);
+    for notes in [first, second] {
+        assert_eq!(faults(&notes), Vec::<&str>::new(), "{notes:?}");
+    }
+}
+
+#[test]
+fn a_stop_names_what_a_move_to_make_room_had_taken() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    say(&mut scene, &mut ids, &[thing("A", None)]);
+    let a = Rect::of(&mark_of(&scene, "A"));
+    for (name, at) in ["East", "West", "North", "South"].iter().zip(walls(a)) {
+        let made = mark((*name).to_owned(), Kind::Box, at, name, Colour::Plain);
+        scene.draw(Item {
+            mark: made,
+            name: (*name).to_owned(),
+            sentence: 1,
+            around: Vec::new(),
+            diagram: None,
+        });
+    }
+    fake_page::draw(&mut scene);
+    let new = [thing("B", Some((Side::RightOf, "A")))];
+    let (_, notes) = place(&mut scene, &mut Book::default(), 2, "", &new, &mut ids);
+    assert!(
+        notes.iter().any(|n| n.starts_with("moved \"East\"")),
+        "{notes:?}"
+    );
+    scene.drop_unfinished(|n| n == 2);
+    let gone = scene.taken_back();
+    assert!(
+        gone.contains(&"the move of \"East\"".to_owned()),
+        "{gone:?}"
+    );
+}
+
+#[test]
+fn what_the_app_moved_unasked_is_told_as_such() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    say(&mut scene, &mut ids, &[thing("A", None), thing("B", None)]);
+    let before = Before::of(&scene);
+    let moved = mark_of(&scene, "B").shifted(0, 600);
+    scene.change("glide".to_owned(), 2, moved, Vec::new());
+    let mut notes = Vec::new();
+    before.outcome(&scene, &[], &mut notes);
+    assert!(
+        notes.len() == 1
+            && notes
+                .iter()
+                .all(|n| n.starts_with("the app also moved \"B\" ")),
+        "{notes:?}"
+    );
+}

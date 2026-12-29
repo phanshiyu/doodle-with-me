@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::domain::page::{Change, Element, Json, Mark, Shape, Stepped};
+use crate::domain::page::{Change, Element, Json, Kind, Mark, Shape, Stepped};
 use crate::domain::talk::Picture;
 
 mod cells;
@@ -22,7 +22,7 @@ mod theirs;
 mod things;
 
 pub(crate) use cells::{CELL, Cell, Cells, SPARE, cells_of};
-pub(crate) use check::{check, crossings};
+pub(crate) use check::{Fault, check, crossings};
 pub(crate) use geometry::{Point, Rect, cross, length, path_of, pixel};
 pub(crate) use look::Snapshot;
 pub(crate) use news::Changes;
@@ -239,6 +239,9 @@ impl Scene {
 
     /// The cell of each of these that isn't a line, in one short note.
     pub(crate) fn cells_line(&self, ids: &[String]) -> Option<String> {
+        if ids.is_empty() {
+            return None;
+        }
         let found: Vec<String> = self
             .things()
             .iter()
@@ -744,11 +747,23 @@ impl Scene {
                         for name in what {
                             self.take_back(format!("the change to \"{}\"", name.replace('"', "'")));
                         }
-                    } else if let Some(name) = before
-                        .first()
-                        .and_then(|(i, _)| self.name_of(&i.mark.shape))
-                    {
-                        self.take_back(format!("the move of {name}"));
+                    } else {
+                        // The first is the one asked for; the rest it took with it. Arrows and
+                        // rings only follow.
+                        let went = before.iter().enumerate().filter(|(i, (old, _))| {
+                            let kind = old.mark.kind;
+                            let now = self.item(&old.mark.shape).map(|item| &item.mark);
+                            *i == 0
+                                || (!kind.joins()
+                                    && kind != Kind::Ring
+                                    && now.is_some_and(|n| (n.x, n.y) != (old.mark.x, old.mark.y)))
+                        });
+                        let names: Vec<String> = went
+                            .filter_map(|(_, (old, _))| self.name_of(&old.mark.shape))
+                            .collect();
+                        for name in names {
+                            self.take_back(format!("the move of {name}"));
+                        }
                     }
                     for (old, parent) in before {
                         let shape = old.mark.shape.clone();

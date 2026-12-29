@@ -820,8 +820,11 @@ impl<O: Outside> Session<O> {
             return;
         };
         live.thinking_at_ms = None;
+        // What they did, read before this sentence is placed, so that none of it is the pen's.
+        let news = self.news(Asker::Call(call));
+        let before = (!asked.boxes.is_empty()).then(|| pen::Before::of(&self.scene));
         let shapes = &mut self.shapes;
-        let (strokes, notes) = pen::place(
+        let (strokes, mut notes) = pen::place(
             &mut self.scene,
             &mut self.book,
             sentence,
@@ -832,11 +835,11 @@ impl<O: Outside> Session<O> {
                 format!("s{shapes}")
             },
         );
-        live.seeing.changed(strokes.len());
-        let mut notes = notes;
-        let made: Vec<String> = strokes.iter().map(|s| s.shape.clone()).collect();
-        notes.extend(self.scene.cells_line(&made));
+        if let Some(before) = before {
+            before.outcome(&self.scene, &asked.boxes, &mut notes);
+        }
         let Some(live) = &mut self.live else { return };
+        live.seeing.changed(strokes.len());
         let silent = asked.text.is_empty();
         if !silent {
             live.call.speech.speak(sentence, &asked.text);
@@ -853,7 +856,9 @@ impl<O: Outside> Session<O> {
                 ..Voicing::default()
             },
         );
-        asked.reply.send(Sayed::Queued { notes }).ok();
+        if asked.reply.send(Sayed::Queued { notes, news }).is_err() {
+            self.untell(Asker::Call(call));
+        }
         self.send_silent();
     }
 

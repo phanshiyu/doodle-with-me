@@ -43,6 +43,12 @@ struct Call {
     sentence: u64,
     /// Every sentence's strokes, as the page would be sent them.
     said: Vec<Value>,
+    /// What each reply said was wrong.
+    told: Vec<String>,
+    /// How much longer the replies are for telling how it came out, in characters.
+    longer: usize,
+    /// The longest it took to work that out, in milliseconds.
+    slowest_ms: f64,
 }
 
 impl Call {
@@ -53,6 +59,9 @@ impl Call {
             shapes: 0,
             sentence: 0,
             said: Vec::new(),
+            told: Vec::new(),
+            longer: 0,
+            slowest_ms: 0.0,
         }
     }
 
@@ -105,8 +114,11 @@ impl Call {
     /// words.
     fn say(&mut self, text: &str, wants: &[Want]) -> u64 {
         self.sentence = self.sentence.saturating_add(1);
+        let started = Instant::now();
+        let before = Before::of(&self.scene);
+        let mut took = started.elapsed();
         let shapes = &mut self.shapes;
-        let (planned, _) = place(
+        let (planned, mut notes) = place(
             &mut self.scene,
             &mut self.book,
             self.sentence,
@@ -117,6 +129,20 @@ impl Call {
                 format!("s{shapes}")
             },
         );
+        // What a reply was before it told how it came out: the notes and the cells of what was
+        // drawn.
+        let made: Vec<String> = planned.iter().map(|p| p.shape.clone()).collect();
+        let length = |notes: &[String]| notes.iter().map(String::len).sum::<usize>();
+        let cells = self.scene.cells_line(&made).map_or(0, |line| line.len());
+        let had = length(&notes).saturating_add(cells);
+        let started = Instant::now();
+        before.outcome(&self.scene, wants, &mut notes);
+        took = took.saturating_add(started.elapsed());
+        let more = length(&notes).saturating_sub(had);
+        self.longer = self.longer.saturating_add(more);
+        self.slowest_ms = self.slowest_ms.max(took.as_secs_f64() * 1_000.0);
+        self.told
+            .extend(notes.into_iter().filter(|note| note.starts_with("fyi: ")));
         // A voice at about three words a second.
         let words: Vec<Word> = text
             .split_whitespace()
@@ -308,6 +334,47 @@ fn eval_diagrams() {
             s.silence_ms
         );
     }
+}
+
+/// A diagram shown a part at a time, or changed, must not be told of faults it doesn't have:
+/// parts still to come are no fault of the ones there.
+#[test]
+fn the_replies_about_clean_boards_report_no_fault() {
+    let mut lines = Vec::new();
+    let (mut clean, mut told, mut longer, mut sentences) = (0_usize, 0_usize, 0_usize, 0_u64);
+    let mut slowest = (0.0_f64, 0_usize, "");
+    for case in CASES {
+        let (score, call) = run(case);
+        let parts = call.scene.items().len();
+        if parts > slowest.1 {
+            slowest = (call.slowest_ms, parts, case.name);
+        }
+        if score.faults.is_empty() {
+            clean = clean.saturating_add(1);
+            told = told.saturating_add(call.told.len());
+            longer = longer.saturating_add(call.longer);
+            sentences = sentences.saturating_add(call.sentence);
+        }
+        for note in &call.told {
+            lines.push(format!(
+                "  {} ({} faults at the end): {note}",
+                case.name,
+                score.faults.len()
+            ));
+        }
+    }
+    let average = u64::try_from(longer)
+        .unwrap_or(u64::MAX)
+        .checked_div(sentences)
+        .unwrap_or(0);
+    lines.push(format!(
+        "clean boards {clean}, fault notes on them {told}, replies longer by {average} characters \
+         on average\nlargest board ({}, {} things): at most {:.1} ms added to a sentence",
+        slowest.2, slowest.1, slowest.0
+    ));
+    let report = lines.join("\n");
+    assert!(writeln!(std::io::stdout(), "\n{report}").is_ok());
+    assert_eq!(told, 0, "{report}");
 }
 
 #[test]

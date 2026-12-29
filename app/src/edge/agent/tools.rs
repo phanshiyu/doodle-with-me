@@ -107,7 +107,8 @@ forgotten it. (guess) means the app read it from a freehand stroke: if it \
 matters and you are not sure, ask briefly, such as \"Did you mean the cache?\" Call look before you change things if you are not sure what is \
 there.
 
-After a finished part of a diagram, call look once at most: the plan was checked already, and \
+The notes of say already tell what a sentence brought about. After a finished part of a \
+diagram, call look once at most: the plan was checked already, and \
 each look makes them wait. Fix what it reports with move, erase or a new drawing, and don't talk about the \
 check. Not after every sentence: it takes time.
 
@@ -170,7 +171,9 @@ pub(super) fn list() -> Value {
                 and this sentence was not said: read said, on_board and heard_of_you and answer. \
                 With no said, call listen if they are talking, otherwise say it again. not_said \
                 names earlier sentences their words threw away unheard. unsure true with \
-                said means what it means for listen. notes say what could not be drawn and why.",
+                said means what it means for listen. notes say how it came out, for you alone: no \
+                apology, no mention aloud. Leave what you meant; otherwise put it right in a later \
+                sentence, and never stop talking to tidy. on_board and not_drawn are as for listen.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -852,6 +855,11 @@ fn about(told: Told, news: News, value: &mut serde_json::Map<String, Value>) -> 
     if !told.not_said.is_empty() {
         value.insert("not_said".to_owned(), json!(told.not_said));
     }
+    board_news(news, value)
+}
+
+/// What the person did on the board, and the pictures of it.
+fn board_news(news: News, value: &mut serde_json::Map<String, Value>) -> Vec<Picture> {
     if !news.on_board.is_empty() {
         value.insert("on_board".to_owned(), json!(news.on_board));
     }
@@ -1012,7 +1020,7 @@ fn listened(answer: Listened) -> Value {
 
 fn sayed(mut answer: Sayed, extra: usize) -> Value {
     if extra > 0
-        && let Sayed::Queued { notes } = &mut answer
+        && let Sayed::Queued { notes, .. } = &mut answer
     {
         notes.push(format!(
             "only the first {MOST_DRAWN} things were drawn; draw the other {extra} in your next \
@@ -1020,8 +1028,15 @@ fn sayed(mut answer: Sayed, extra: usize) -> Value {
         ));
     }
     match answer {
-        Sayed::Queued { notes } if notes.is_empty() => text(&json!({ "queued": true }), false),
-        Sayed::Queued { notes } => text(&json!({ "queued": true, "notes": notes }), false),
+        Sayed::Queued { notes, news } => {
+            let mut value = serde_json::Map::new();
+            value.insert("queued".to_owned(), Value::Bool(true));
+            if !notes.is_empty() {
+                value.insert("notes".to_owned(), json!(notes));
+            }
+            let pictures = board_news(news, &mut value);
+            pictured(&Value::Object(value), pictures)
+        }
         Sayed::CutIn(told, news) => cut_in(told, news),
         Sayed::Refused(why) => failure(&why),
         Sayed::Ended => ended(),
@@ -1115,7 +1130,11 @@ mod tests {
             matches!(&asked, Ok(Asked::Say { draw, extra: 2, .. }) if draw.len() == 3),
             "{asked:?}"
         );
-        let told = sayed(Sayed::Queued { notes: Vec::new() }, 2).to_string();
+        let queued = Sayed::Queued {
+            notes: Vec::new(),
+            news: News::default(),
+        };
+        let told = sayed(queued, 2).to_string();
         assert!(
             told.contains("the other 2 in your next sentences"),
             "{told}"

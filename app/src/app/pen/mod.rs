@@ -13,6 +13,7 @@ use crate::app::layout::route::{self, End};
 use crate::app::layout::{Book, Diagram, SHAPE_GAP, STANDS, list_size};
 use spots::World;
 
+mod report;
 mod show;
 mod spots;
 mod theirs;
@@ -32,6 +33,8 @@ const fn said(side: Side) -> &'static str {
 const fn layout_gap() -> f64 {
     spots::GAP_X / 2.0
 }
+
+pub(crate) use report::Before;
 
 /// The most things one sentence draws.
 pub(crate) const MOST_SHOWN: usize = 3;
@@ -669,7 +672,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             ));
         } else if found.is_none() {
             self.notes.push(format!(
-                "there is no free cell near {}, so \"{what}\" lies on something",
+                "there is no free cell near {} for \"{what}\"",
                 cells.name()
             ));
         }
@@ -895,13 +898,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         let path = if through.is_empty() {
             route::route(end(&a), end(&b), &solid, twin)
         } else {
-            let path = route::via(end(&a), end(&b), &through);
-            if solid.iter().any(|r| r.grown(-4.0).crossed(&path)) {
-                self.notes.push(format!(
-                    "\"{called}\" goes through something on the way you gave"
-                ));
-            }
-            path
+            route::via(end(&a), end(&b), &through)
         };
         let name = self.name(&called);
         let shape = (self.next)();
@@ -1359,19 +1356,6 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         let (width, height) = list_size(&new.label, &new.rows);
         new.width = new.width.max(pixel(width));
         new.height = pixel(height);
-        let grown = Rect::of(&new);
-        let covered = self.scene.things().iter().any(|t| {
-            t.id != thing.id
-                && takes_room(t.kind)
-                && !t.rect.contains(grown)
-                && t.rect.touches(grown, 0.0)
-        });
-        if covered {
-            self.notes.push(format!(
-                "\"{}\" now lies on something; move one of them",
-                thing.name
-            ));
-        }
         let id = (self.next)();
         self.made.push(id.clone());
         self.scene

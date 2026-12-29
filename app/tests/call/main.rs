@@ -20,6 +20,7 @@ const TESTS: &[Test] = &[
     ("a_whole_call", scenes::a_whole_call),
     ("a_second_tab_takes_over", scenes::a_second_tab_takes_over),
     ("the_board_is_seen", looking::the_board_is_seen),
+    ("told_between_says", looking::told_between_says),
     ("what_a_stop_takes_back", looking::what_a_stop_takes_back),
     ("tidying_without_words", looking::tidying_without_words),
     (
