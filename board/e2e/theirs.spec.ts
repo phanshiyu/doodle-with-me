@@ -1,10 +1,11 @@
 // The person's things changed on their say, with the real editor: one step to undo, and theirs wins.
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 import { tone, type FakeApp } from "../dev/fake-app.mjs";
 import { parseToApp } from "../src/protocol/parse";
 import type { Change, Mark, WireElement } from "../src/protocol/messages";
-import { joinCall, open, received, waitFor } from "./support";
+import { joinCall, open, received, SHOTS, waitFor } from "./support";
 
 type Body = (page: Page, app: FakeApp) => Promise<void>;
 
@@ -387,3 +388,115 @@ onCall("a loose arrow is given its new way and tied, and undo lets it go again",
   await undo(page);
   await same(app, before);
 });
+
+/** How far a point is outside a box: less than nothing is inside it. */
+const outside = ([px, py]: [number, number], box: WireElement): number => {
+  const [left, top, width, height] = ["x", "y", "width", "height"].map((field) => Number(box[field]));
+  const dx = Math.max((left ?? 0) - px, px - (left ?? 0) - (width ?? 0));
+  const dy = Math.max((top ?? 0) - py, py - (top ?? 0) - (height ?? 0));
+  return dx > 0 || dy > 0 ? Math.hypot(Math.max(0, dx), Math.max(0, dy)) : Math.max(dx, dy);
+};
+
+const arrows = (app: FakeApp): WireElement[] => [...board(app).values()].flatMap((e) => (e?.type === "arrow" ? [e] : []));
+
+/** Both ends of each arrow that is tied there lie on or just outside their shape. */
+const expectOnEdges = (app: FakeApp): void => {
+  for (const arrow of arrows(app)) {
+    const points: unknown = arrow["points"];
+    const listed: unknown[] = Array.isArray(points) ? points : [];
+    const at = (point: unknown): [number, number] => {
+      const [px, py] = Array.isArray(point) ? point.map(Number) : [];
+      return [Number(arrow["x"]) + (px ?? 0), Number(arrow["y"]) + (py ?? 0)];
+    };
+    for (const [field, point] of [["startBinding", listed[0]], ["endBinding", listed.at(-1)]] as const) {
+      const binding: unknown = arrow[field];
+      if (typeof binding !== "object" || binding === null || !("elementId" in binding)) continue;
+      const shape = board(app).get(String(binding.elementId));
+      expect(shape).toBeDefined();
+      if (shape === undefined) continue;
+      expect(outside(at(point), shape)).toBeGreaterThan(-1);
+      expect(outside(at(point), shape)).toBeLessThan(14);
+    }
+  }
+};
+
+const arrowDrawn = async (page: Page, app: FakeApp, from: [number, number], to: [number, number]): Promise<void> => {
+  const count = arrows(app).length;
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("a");
+  await drag(page, from, to);
+  await expect.poll(() => arrows(app).length).toBe(count + 1);
+  await page.keyboard.press("Escape");
+};
+
+onCall("arrows they tied end on the edges again after their boxes move and change size", async (page, app) => {
+  const server = await rectangle(page, app, 300, 320);
+  const data = await rectangle(page, app, 640, 200);
+  const photos = await rectangle(page, app, 600, 480);
+  await arrowDrawn(page, app, [466, 350], [634, 260]);
+  await arrowDrawn(page, app, [466, 400], [594, 500]);
+  // One tied at one end only.
+  await arrowDrawn(page, app, [300, 180], [380, 314]);
+  await page.waitForTimeout(600);
+  expect(arrows(app).filter((a) => a["endBinding"] !== null)).toHaveLength(3);
+  const before = looks(app);
+  adjust(app, 1, [
+    { id: server, at: [300, 400], size: [210, 130] },
+    { id: data, at: [760, 160], size: [210, 130] },
+    { id: photos, at: [760, 520], size: [210, 130] },
+  ]);
+  await waitFor(app, "played");
+  await expect.poll(() => x(app, data)).toBe(760);
+  await page.waitForTimeout(600);
+  expectOnEdges(app);
+  await page.screenshot({ path: join(SHOTS, "tied-after-change.png") });
+  await undo(page);
+  await same(app, before);
+});
+
+onCall("an arrow with a bend keeps it, and ends on the edges", async (page, app) => {
+  const one = await rectangle(page, app, 300, 300);
+  const two = await rectangle(page, app, 700, 500);
+  await page.keyboard.press("a");
+  await page.mouse.click(466, 350);
+  await page.mouse.click(780, 350);
+  await page.mouse.click(780, 494);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => arrows(app).length).toBe(1);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  adjust(app, 1, [{ id: two, at: [800, 560], size: [200, 120] }]);
+  await waitFor(app, "played");
+  await expect.poll(() => x(app, two)).toBe(800);
+  await page.waitForTimeout(600);
+  expectOnEdges(app);
+  expect(arrows(app)[0]?.["points"]).toHaveLength(3);
+  expect(board(app).get(one)).toBeDefined();
+});
+
+/** Whether a place of the board is within what the person last saw. */
+const inView = (app: FakeApp, at: { x: number; y: number; width: number; height: number }): boolean => {
+  const view = received(app, "view").at(-1);
+  return view !== undefined && at.x >= view.x && at.y >= view.y && at.x + at.width <= view.x + view.width && at.y + at.height <= view.y + view.height;
+};
+
+for (const [device, size, left] of [["a desktop", { width: 1440, height: 900 }, 400], ["a phone", { width: 390, height: 780 }, 60]] as const) {
+  onCall(`the view takes in all a change touches on ${device}`, async (page, app) => {
+    await page.setViewportSize(size);
+    const api = agentBox("s1", 60, 250, "API");
+    const cdn = agentBox("s2", 60, 400, "CDN");
+    await agentDraws(app, 1, [api, cdn]);
+    const mine = await (async () => {
+      await page.getByRole("button", { name: "Rectangle" }).or(page.locator('[data-testid="toolbar-rectangle"]')).first().click({ force: true });
+      await drag(page, [left, 520], [left + 160, 600]);
+      const found = (): string | undefined => [...board(app).keys()].find((id) => !id.startsWith("s") && board(app).get(id)?.type === "rectangle");
+      await expect.poll(found).toBeDefined();
+      return found() ?? "";
+    })();
+    const low = { ...cdn, y: size.height + 60 };
+    together(app, 2, [{ id: mine, at: [left, 520] }], [low]);
+    await waitFor(app, "played", 2);
+    await expect.poll(() => inView(app, low)).toBe(true);
+    expect(inView(app, { x: left, y: 520, width: 160, height: 80 })).toBe(true);
+  });
+}

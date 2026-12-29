@@ -16,6 +16,7 @@ import { markElements, measureLabel, pointsOf, receivedElements, roomFor, type E
 import { Images } from "./images";
 import { LabelSizes } from "./label-size";
 import { pictures } from "./picture";
+import { rerouted, type Moved } from "./reroute";
 import type { Area } from "./view";
 
 export interface Spot {
@@ -42,19 +43,23 @@ interface Step {
 
 const isLinear = (element: Element): element is Linear => element.type === "arrow" || element.type === "line";
 
+/** The room all of these take, or none of none. */
+const together = (areas: readonly Area[]): Area | undefined => {
+  if (areas.length === 0) return undefined;
+  const x = Math.min(...areas.map((area) => area.x));
+  const y = Math.min(...areas.map((area) => area.y));
+  return {
+    x,
+    y,
+    width: Math.max(...areas.map((area) => area.x + area.width)) - x,
+    height: Math.max(...areas.map((area) => area.y + area.height)) - y,
+  };
+};
+
 /** The room a mark takes, with what is drawn with it. */
 const areaOf = (mark: Mark): Area => {
   const own = roomOf(mark);
-  return (mark.with ?? []).map(roomOf).reduce((all, other) => {
-    const x = Math.min(all.x, other.x);
-    const y = Math.min(all.y, other.y);
-    return {
-      x,
-      y,
-      width: Math.max(all.x + all.width, other.x + other.width) - x,
-      height: Math.max(all.y + all.height, other.y + other.height) - y,
-    };
-  }, own);
+  return together([own, ...(mark.with ?? []).map(roomOf)]) ?? own;
 };
 
 const roomOf = (mark: Mark): Area => {
@@ -67,6 +72,20 @@ const roomOf = (mark: Mark): Area => {
 };
 
 const mix = (from: number, to: number, k: number): number => from + (to - from) * k;
+
+/** Where everything a change touches will be, the agent's part included. */
+const changeArea = (stroke: Adjust, step: Step): Area | undefined =>
+  together([
+    ...stroke.changes.flatMap((change) => {
+      const old = step.before.get(change.id);
+      if (old === undefined || step.left.has(change.id)) return [];
+      const [x, y] = change.at ?? [old.x, old.y];
+      const [width, height] = change.size ?? [old.width, old.height];
+      return [{ x, y, width, height }];
+    }),
+    ...stroke.also.map(areaOf),
+  ]);
+
 
 /** What is drawn with a mark, shifted with it. */
 const shifted = (mark: Mark, dx: number, dy: number): Mark => ({ ...mark, x: mark.x + dx, y: mark.y + dy });
@@ -459,15 +478,15 @@ export class Board {
     return released;
   }
 
-  /** Shifts the ends of the person's arrows by however far what they are tied to has gone. */
+  /** Takes the person's arrows along with what they are tied to. */
   #follow(before: readonly Element[], shapes: ReadonlySet<string>, released: ReadonlySet<string>): void {
     const was = new Map(before.map((element) => [element.id, element]));
     const now = new Map(this.#scene().map((element) => [element.id, element]));
-    const shift = (end: { elementId: string } | null): Point => {
+    const tiedTo = (end: { elementId: string } | null): Moved | undefined => {
       const old = end === null ? undefined : was.get(end.elementId);
       const new_ = end === null ? undefined : now.get(end.elementId);
-      if (old === undefined || new_ === undefined || !shapes.has(old.id)) return [0, 0];
-      return [new_.x + new_.width / 2 - old.x - old.width / 2, new_.y + new_.height / 2 - old.y - old.height / 2];
+      if (old === undefined || new_ === undefined || new_.isDeleted) return undefined;
+      return shapes.has(old.id) ? { was: old, is: new_ } : { was: new_, is: new_ };
     };
     const next = new Map<string, Element>();
     for (const arrow of before) {
@@ -475,14 +494,8 @@ export class Board {
       // The lines a moving thing is made of are its own, and move with it.
       if (!isLinear(arrow) || shapes.has(unitOf(arrow)) || current === undefined || !isLinear(current)) continue;
       if (released.has(arrow.id) || current.isDeleted) continue;
-      const [sx, sy] = shift(arrow.startBinding);
-      const [ex, ey] = shift(arrow.endBinding);
-      const old = pointsOf(arrow);
-      const moved = old.map(([x, y], i): Point => {
-        const [dx, dy] = i === 0 ? [sx, sy] : i === old.length - 1 ? [ex, ey] : [(sx + ex) / 2, (sy + ey) / 2];
-        return [x + dx - sx, y + dy - sy];
-      });
-      next.set(arrow.id, { ...newElementWith(current, { x: arrow.x + sx, y: arrow.y + sy }), points: moved });
+      const way = rerouted(arrow, current, tiedTo(arrow.startBinding), tiedTo(arrow.endBinding));
+      if (way !== undefined) next.set(arrow.id, way);
     }
     this.#put(next);
   }
@@ -553,6 +566,7 @@ export class Board {
     this.#follow([...step.before.values()], new Set([...moving, ...own]), new Set([...released, ...given]));
     const lead = [...next.values()][0];
     if (lead !== undefined) this.#aimed({ x: lead.x + lead.width, y: lead.y + lead.height }, share < 1);
+    const area = changeArea(stroke, step);
     if (share >= 1) {
       this.#steps.delete(id);
       this.#letGo.delete(id);
@@ -561,7 +575,7 @@ export class Board {
     } else {
       for (const shape of own) this.#drawing.add(shape);
     }
-    return lead === undefined ? undefined : { x: lead.x, y: lead.y, width: lead.width, height: lead.height };
+    return area;
   }
 
   /** One of the agent's marks, `k` of the way from where it was. */
