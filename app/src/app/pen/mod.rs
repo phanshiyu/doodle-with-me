@@ -1490,7 +1490,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
 }
 
 /// The words a sentence is likely to name a new thing with.
-fn naming(wanted: &Wanted) -> Option<String> {
+pub(crate) fn naming(wanted: &Wanted) -> Option<String> {
     match wanted {
         Wanted::Thing { label, .. } => Some(label.clone()),
         Wanted::Link { label, to, .. } => Some(if label.is_empty() { to } else { label }.clone()),

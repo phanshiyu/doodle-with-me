@@ -317,9 +317,13 @@ pub(crate) fn speech_dies_and_a_new_call_follows() -> Option<()> {
     // The new one needs a moment before it listens.
     pause(1_000);
     // The new process counts sound from nothing, and the app still takes its turns.
-    let cut = mcp.tool("say", &json!({ "text": "Two." }));
+    let cut = mcp.tool(
+        "say",
+        &json!({ "text": "Two.", "draw": [{ "kind": "box", "label": "Store" }] }),
+    );
     let cut = mcp.result(cut);
     assert_eq!(cut.get("cut_in"), Some(&json!(true)), "{cut}");
+    assert_eq!(cut.get("not_drawn"), Some(&json!(["\"Store\""])), "{cut}");
     let listen = mcp.tool("listen", &json!({}));
     page.say(QUEUE, 700);
     assert_eq!(mcp.result(listen).get("said"), Some(&json!("Add a queue.")));

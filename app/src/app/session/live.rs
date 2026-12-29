@@ -730,12 +730,20 @@ impl<O: Outside> Session<O> {
     }
 
     fn cut_in(&mut self, call: u64, told: Told) {
-        let news = self.news(Asker::Call(call));
+        let mut news = self.news(Asker::Call(call));
         let Some(live) = &mut self.live else { return };
         live.seeing.told();
-        if let Some(asked) = live.says.remove(&call)
-            && asked.reply.send(Sayed::CutIn(told, news)).is_err()
-        {
+        let Some(asked) = live.says.remove(&call) else {
+            return;
+        };
+        // Nothing of the refused sentence is on the board, and the agent may think it is.
+        for name in asked.boxes.iter().filter_map(|w| pen::naming(&w.wanted)) {
+            let name = format!("\"{}\"", name.replace('"', "'"));
+            if !news.not_drawn.contains(&name) {
+                news.not_drawn.push(name);
+            }
+        }
+        if asked.reply.send(Sayed::CutIn(told, news)).is_err() {
             self.untell(Asker::Call(call));
             self.turn(Input::Cancel { call });
         }

@@ -168,7 +168,7 @@ pub(super) fn list() -> Value {
                 answer needs. It returns as soon as the sentence is queued, so call \
                 say again straight away until the answer is complete. Write [chuckle], [laugh] or \
                 [sigh] in the text where you mean one, rarely: the voice may act it out. If it returns cut_in, the person spoke \
-                and this sentence was not said: read said, on_board and heard_of_you and answer. \
+                and this sentence was not said or drawn: read said, on_board and heard_of_you and answer. \
                 With no said, call listen if they are talking, otherwise say it again. not_said \
                 names earlier sentences their words threw away unheard. unsure true with \
                 said means what it means for listen. notes say how it came out, for you alone: no \
