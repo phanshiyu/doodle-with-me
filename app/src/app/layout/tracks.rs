@@ -13,7 +13,7 @@ use super::graph::{End, Input, Placed};
 use super::keep;
 use super::promises::{
     AIR, APART, CLEAR, HEAD_ROOM, LINE_HEAD, LOOP_WIDE, SHAPE_GAP, STACK, around, borders,
-    count_at, name_at, sides, turns_of,
+    count_at, name_at, oval_reach, sides, turns_of,
 };
 
 /// The room between two tracks: more than two arrows side by side must have.
@@ -292,9 +292,14 @@ impl Grid {
         let mut found = Vec::new();
         for side in 0..4 {
             let across = !level(side);
-            // Near the corner of a cloud an arrow would stop short of the outline.
+            // Near the corner of a cloud an arrow would stop short of the outline, and run
+            // along it more than into it.
             let long = if across { rect.width } else { rect.height };
-            let off = if rounded { long * 0.3 } else { 6.0 };
+            let off = if rounded {
+                long / 2.0 - oval_reach(rect, across)
+            } else {
+                6.0
+            };
             let (from, to, start, most) = if across {
                 (rect.x + off, rect.right() - off, self.left, self.columns)
             } else {

@@ -3,7 +3,7 @@
 
 use crate::app::layout::{Diagram, Piece, Status, is_area};
 use crate::domain::page::{Kind, Mark};
-use crate::scene::{Item, Rect, Thing, pixel};
+use crate::scene::{Item, Rect, Thing, path_of, pixel};
 
 use super::{MOST_SHOWN, Plan, along, stands, way_between};
 
@@ -592,9 +592,16 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             ) else {
                 continue;
             };
-            let way = way_between(&things, a, b, &old);
-            let mut mark = along(old, &way);
-            mark.label.clone_from(&piece.mark.label);
+            // The plan's own way goes round every part it has.
+            let mark = self
+                .planned_arrow(diagram, &arrow, &old)
+                .filter(|m| !new.rect.grown(-4.0).crossed(&path_of(m)))
+                .unwrap_or_else(|| {
+                    let way = way_between(&things, a, b, &old);
+                    let mut mark = along(old, &way);
+                    mark.label.clone_from(&piece.mark.label);
+                    mark
+                });
             others.push(mark);
         }
         if others.is_empty() {
@@ -606,8 +613,47 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         self.scene.change(id, self.sentence, first, others);
     }
 
+    /// Brings every arrow on the board that is out of date up to its plan, in one stroke: its
+    /// plan's way where its ends stand as planned, else the way it has, and what it says.
+    fn retie(&mut self, diagram: usize) {
+        let Some(found) = self.book.diagrams.get(diagram) else {
+            return;
+        };
+        let mut marks: Vec<Mark> = found
+            .pieces
+            .iter()
+            .filter(|p| p.tied && found.status(&p.key, self.scene) == Status::Stale)
+            .filter_map(|p| {
+                let shape = found.shape(&p.key)?;
+                let old = self.scene.item(shape)?.mark.clone();
+                let new = self.planned_arrow(diagram, shape, &old).unwrap_or_else(|| {
+                    let mut new = p.mark.clone();
+                    new.name(shape);
+                    new.from.clone_from(&old.from);
+                    new.to.clone_from(&old.to);
+                    (new.x, new.y) = (old.x, old.y);
+                    (new.width, new.height) = (old.width, old.height);
+                    new.points.clone_from(&old.points);
+                    new
+                });
+                (new != old).then_some(new)
+            })
+            .collect();
+        if marks.is_empty() {
+            return;
+        }
+        let first = marks.remove(0);
+        let id = (self.next)();
+        self.made.push(id.clone());
+        self.scene.change(id, self.sentence, first, marks);
+    }
+
     /// Glides a part that is on the board to what its plan now says, with the arrows on it.
     fn update(&mut self, diagram: usize, key: &str) {
+        if self.piece(diagram, key).is_some_and(|p| p.tied) {
+            self.retie(diagram);
+            return;
+        }
         let (Some(piece), Some(shape)) = (
             self.book
                 .diagrams
@@ -625,21 +671,13 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             return;
         };
         let was = Rect::of(&old);
-        if !piece.tied && self.onto_theirs(&piece, was) {
+        if self.onto_theirs(&piece, was) {
             return;
         }
         let mut new = piece.mark.clone();
         new.name(&shape);
         new.from.clone_from(&old.from);
         new.to.clone_from(&old.to);
-        if piece.tied {
-            // Its way follows its ends; only what it says and how it looks change.
-            new.x = old.x;
-            new.y = old.y;
-            new.width = old.width;
-            new.height = old.height;
-            new.points.clone_from(&old.points);
-        }
         let mut also = Vec::new();
         if !old.kind.joins() && old.kind != Kind::Ring {
             let moved = [new.clone()];
@@ -654,7 +692,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         }
         let id = (self.next)();
         self.made.push(id.clone());
-        let moved = !piece.tied && was != Rect::of(&new);
+        let moved = was != Rect::of(&new);
         self.scene.change(id, self.sentence, new, also);
         if moved {
             self.go_round(diagram, &shape);

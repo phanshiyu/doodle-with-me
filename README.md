@@ -23,6 +23,7 @@ https://github.com/user-attachments/assets/18ad3a91-9ef0-4d5e-8322-472a50767a2c
 - It has read your code, so it can draw the mess you already have.
 - It uses the skills you already have. Got one for system design? It'll have opinions about your database too.
 - You circle something and say "put it here". It knows where "here" is.
+- Your boxes are a mess? Ask it to clean up your drawing. It won't touch your art unasked, and one undo brings your mess back.
 - You can cut it off mid-sentence. It shuts up and stops drawing, which is more than most meetings manage.
 - You say "mm-hm" and it keeps going, like a person.
 - Soon: it keeps notes on what you decided, what you binned and what you're both avoiding, and hands you a proper plan at the end. That part won't be stupid.

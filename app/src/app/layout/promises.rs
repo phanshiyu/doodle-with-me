@@ -3,8 +3,9 @@
 //! count.
 
 use std::collections::BTreeMap;
+use std::f64::consts::FRAC_1_SQRT_2;
 
-use crate::domain::page::Head;
+use crate::domain::page::{Form, Head, Kind};
 use crate::scene::{Point, Rect, length, path_of};
 
 use super::geometry::{FONT, count, room};
@@ -65,8 +66,8 @@ pub(super) fn name_at(area: Rect, label: &str) -> Rect {
 /// A promise broken, and by what, in the diagram's own names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Broken {
-    /// `shapes`, `through`, `words`, `beside`, `line`, `crossing`, `touching`, `edge`, `head` or
-    /// `loop`.
+    /// `shapes`, `through`, `words`, `beside`, `line`, `crossing`, `touching`, `edge`, `head`,
+    /// `loop` or `into`.
     pub(crate) rule: &'static str,
     pub(crate) what: String,
     /// The keys of what the arrow that broke it joins, when an arrow did.
@@ -547,6 +548,32 @@ impl<'a> Board<'a> {
         }
     }
 
+    /// Arrows that run along a shape where they should go into it, or out of it.
+    fn goes_in(&mut self) {
+        let mut found = Vec::new();
+        for (_, way) in self.ways.iter().enumerate().filter(|&(i, _)| self.asked(i)) {
+            let first = way.turns.first().zip(way.turns.get(1));
+            let last = way.turns.iter().rev().nth(1).zip(way.turns.last());
+            let along = [
+                (way.ends[0], first.map(|(&end, &next)| (next, end))),
+                (way.ends[1], last.map(|(&next, &end)| (next, end))),
+            ]
+            .into_iter()
+            .any(|(key, stretch)| {
+                let shape = self.all.get(key);
+                shape
+                    .zip(stretch)
+                    .is_some_and(|(shape, (next, end))| !straight_on(shape, next, end))
+            });
+            if along {
+                found.push(way.piece.name.clone());
+            }
+        }
+        for what in found {
+            self.broke("into", what);
+        }
+    }
+
     /// An arrow from a thing back to itself has to be seen as a loop: outside it, and open.
     fn loops_open(&mut self) {
         let mut found = Vec::new();
@@ -574,6 +601,55 @@ impl<'a> Board<'a> {
             self.broke("loop", what);
         }
     }
+}
+
+/// How far to either side of the middle of a side an arrow may meet a shape that is not
+/// square-cornered, `across` its top or bottom, and still go straight enough into its outline.
+pub(super) fn oval_reach(rect: Rect, across: bool) -> f64 {
+    let (wide, tall) = (rect.width / 2.0, rect.height / 2.0);
+    let along = if across { wide } else { tall };
+    // At most the middle two fifths, and less where the outline slopes away sooner.
+    (along * 0.9 * along / wide.hypot(tall).max(1.0)).min(along * 0.4)
+}
+
+/// Whether the stretch from `next` to the arrow's `end` at `shape` goes into it within 45 degrees
+/// of straight on. A shape that is not square-cornered is taken as the oval that fills its room.
+fn straight_on(shape: &Piece, next: Point, end: Point) -> bool {
+    let rect = shape.rect();
+    let (run, rise) = (end.0 - next.0, end.1 - next.1);
+    let long = run.hypot(rise);
+    if long < 1.0 {
+        return true;
+    }
+    let near = |(x, y): Point| {
+        let toward = -(run.mul_add(x, rise * y)) / (long * x.hypot(y).max(1e-9));
+        toward >= FRAC_1_SQRT_2 - 1e-3
+    };
+    let mark = &shape.mark;
+    let oval = matches!(mark.kind, Kind::Circle | Kind::Diamond)
+        || matches!(
+            mark.form,
+            Some(Form::Cloud | Form::Person | Form::Start | Form::End)
+        );
+    if oval {
+        let (x, y) = rect.centre();
+        let (wide, tall) = (rect.width.max(1.0) / 2.0, rect.height.max(1.0) / 2.0);
+        return near(((end.0 - x) / (wide * wide), (end.1 - y) / (tall * tall)));
+    }
+    // The side it stops at. From inside, as out to an area that holds where it starts, the way in
+    // is the way out.
+    let out = if rect.grown(-0.5).holds(end) {
+        -1.0
+    } else {
+        1.0
+    };
+    let sides = sides(rect);
+    let normals = [(0.0, -out), (0.0, out), (-out, 0.0), (out, 0.0)];
+    let far = sides.map(|side| away(end, &<[Point; 2]>::from(side)));
+    let least = far.into_iter().fold(f64::INFINITY, f64::min);
+    far.into_iter()
+        .zip(normals)
+        .any(|(distance, normal)| distance <= least + 1.0 && near(normal))
 }
 
 /// The four sides of an area, as stretches.
@@ -610,6 +686,7 @@ impl Board<'_> {
         self.edges_clear();
         self.heads_full();
         self.loops_open();
+        self.goes_in();
     }
 }
 

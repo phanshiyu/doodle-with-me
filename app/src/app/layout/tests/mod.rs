@@ -736,7 +736,7 @@ fn a_change_that_adds_a_lot_is_laid_out_afresh_with_the_title_right_above() {
 }
 
 /// How many of the made-up graphs may break each promise, of every thousand.
-const MAY_BREAK: [(&str, usize); 10] = [
+const MAY_BREAK: [(&str, usize); 11] = [
     ("shapes", 1),
     ("through", 5),
     ("words", 1),
@@ -747,6 +747,7 @@ const MAY_BREAK: [(&str, usize); 10] = [
     ("edge", 1),
     ("head", 1),
     ("loop", 1),
+    ("into", 1),
 ];
 
 /// Made-up graphs of every kind, small and large and dense, some given counts after they are

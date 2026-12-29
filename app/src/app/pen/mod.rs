@@ -10,7 +10,7 @@ use crate::scene::{
 };
 
 use crate::app::layout::route::{self, End};
-use crate::app::layout::{Book, Diagram, SHAPE_GAP, list_size};
+use crate::app::layout::{Book, Diagram, SHAPE_GAP, STANDS, list_size};
 use spots::World;
 
 mod show;
@@ -133,7 +133,7 @@ const fn end(thing: &Thing) -> End {
 fn stands(at: Option<Rect>, planned: Option<Rect>) -> bool {
     at.zip(planned).is_some_and(|(at, planned)| {
         let ((x, y), (px, py)) = (at.centre(), planned.centre());
-        (x - px).abs() < 24.0 && (y - py).abs() < 24.0
+        (x - px).abs() < STANDS && (y - py).abs() < STANDS
     })
 }
 

@@ -11,7 +11,7 @@ use super::*;
 use crate::app::layout::Book;
 use crate::domain::page::{Stroke, ToPage, Word};
 use crate::domain::talk::{Planning, Want, Wanted};
-use crate::scene::fake_page;
+use crate::scene::{fake_page, path_of};
 
 mod counts;
 mod large;
@@ -72,6 +72,31 @@ impl Call {
             .filter(|p| p.starts_with("line"))
             .collect();
         assert!(unread.is_empty(), "{name}: {unread:?}");
+        // As in a call, the pen takes what has to move there without a word.
+        let out = self.book.get(name).and_then(|d| self.book.diagrams.get(d));
+        if let Some(target) = out.and_then(|d| d.to_glide(&self.scene, stock.relaid)) {
+            let diagram = Some(name.to_owned());
+            let settle = Wanted::Move {
+                target,
+                place: None,
+                diagram,
+            };
+            self.say("", &[want(settle)]);
+        }
+        // And the agent takes off what the plan no longer has, as it is told to: the board is
+        // only as clean as the plan once it has.
+        let gone: Vec<Want> = stock
+            .gone
+            .iter()
+            .map(|target| {
+                want(Wanted::Erase {
+                    target: target.clone(),
+                })
+            })
+            .collect();
+        if !gone.is_empty() {
+            self.say("Those are no longer part of it.", &gone);
+        }
         // What is new to show, then what has to be brought up to the plan.
         [stock.order, stock.changed, stock.moved].concat()
     }
@@ -282,6 +307,33 @@ fn eval_diagrams() {
             s.name,
             s.silence_ms
         );
+    }
+}
+
+#[test]
+fn after_a_change_the_arrows_on_the_board_go_the_way_the_plan_has_them() {
+    // The first case is a plan, shown, and then changed.
+    let changed = CASES.first().map(run);
+    assert!(changed.is_some());
+    let Some((_, call)) = changed else { return };
+    let things = call.scene.things();
+    for diagram in &call.book.diagrams {
+        for piece in diagram.pieces.iter().filter(|p| p.ends.is_some()) {
+            let drawn = things
+                .iter()
+                .find(|t| diagram.shape(&piece.key) == Some(t.id.as_str()));
+            let planned = path_of(&piece.mark);
+            assert!(
+                drawn.is_some_and(|t| t.path.len() == planned.len()
+                    && t.path
+                        .iter()
+                        .zip(&planned)
+                        .all(|(a, b)| (a.0 - b.0).hypot(a.1 - b.1) < 24.0)),
+                "{}: {:?} for {planned:?}",
+                piece.name,
+                drawn.map(|t| &t.path)
+            );
+        }
     }
 }
 
