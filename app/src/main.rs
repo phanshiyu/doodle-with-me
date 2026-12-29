@@ -51,7 +51,7 @@ const MOST_LINE: u64 = 1 << 20;
 #[error(
     "usage: doodle-with-me [--models PATH] [--speech PATH] [--ears NAME] [--words NAME] \
      [--voice NAME] [--browser PROGRAM | --no-browser] [--port NUMBER], \
-     or doodle-with-me setup [--http] [--voice chatterbox|kokoro|auto] | check | remove | calls | hook, \
+     or doodle-with-me setup [--http | --stdio] [--voice chatterbox|kokoro|auto] | check | remove | calls | hook, \
      or doodle-with-me serve --port NUMBER --token FILE [what each app is started with]"
 )]
 struct Usage;
@@ -107,12 +107,13 @@ fn arguments(mut given: impl Iterator<Item = OsString>) -> Option<Mode> {
     Some(Mode::Serve(options))
 }
 
-/// `setup`, with `--http` and `--voice` in either order.
+/// `setup`, with `--http` or `--stdio` and `--voice`, in either order.
 fn setting_up(mut given: impl Iterator<Item = OsString>) -> Option<Mode> {
-    let (mut http, mut voice) = (false, None);
+    let (mut way, mut voice) = (None, None);
     while let Some(argument) = given.next() {
         match argument.to_str()? {
-            "--http" if !http => http = true,
+            "--http" if way.is_none() => way = Some(setup::Way::Http),
+            "--stdio" if way.is_none() => way = Some(setup::Way::Stdio),
             "--voice" if voice.is_none() => {
                 voice = Some(match given.next()?.to_str()? {
                     "chatterbox" => "chatterbox",
@@ -124,7 +125,7 @@ fn setting_up(mut given: impl Iterator<Item = OsString>) -> Option<Mode> {
             _ => return None,
         }
     }
-    Some(Mode::Tend(setup::Command::Setup { http, voice }))
+    Some(Mode::Tend(setup::Command::Setup { way, voice }))
 }
 
 /// The port, the file with the secret, and the rest for each app.
@@ -384,23 +385,27 @@ mod tests {
         assert_eq!(
             parse(&["setup"]),
             Some(Mode::Tend(setup::Command::Setup {
-                http: false,
+                way: None,
                 voice: None,
             }))
         );
-        assert_eq!(
-            parse(&["setup", "--http"]),
-            Some(Mode::Tend(setup::Command::Setup {
-                http: true,
-                voice: None,
-            }))
-        );
+        for (flag, way) in [("--http", setup::Way::Http), ("--stdio", setup::Way::Stdio)] {
+            assert_eq!(
+                parse(&["setup", flag]),
+                Some(Mode::Tend(setup::Command::Setup {
+                    way: Some(way),
+                    voice: None,
+                }))
+            );
+        }
+        assert_eq!(parse(&["setup", "--http", "--stdio"]), None);
+        assert_eq!(parse(&["setup", "--stdio", "--http"]), None);
         assert_eq!(parse(&["setup", "--http", "--http"]), None);
         assert_eq!(parse(&["setup", "--shout"]), None);
         assert_eq!(
             parse(&["setup", "--voice", "kokoro", "--http"]),
             Some(Mode::Tend(setup::Command::Setup {
-                http: true,
+                way: Some(setup::Way::Http),
                 voice: Some("kokoro-heart"),
             }))
         );

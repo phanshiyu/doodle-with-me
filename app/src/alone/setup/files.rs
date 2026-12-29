@@ -22,6 +22,9 @@ pub(super) struct Record {
     /// The port of the local server, when Claude Code was given an address.
     #[serde(default)]
     pub(super) http: Option<u16>,
+    /// The person asked for `--stdio`. Older records never say, as there was no such choice.
+    #[serde(default)]
+    pub(super) stdio: bool,
     /// The voice the person chose, if they chose one.
     #[serde(default)]
     pub(super) voice: Option<String>,

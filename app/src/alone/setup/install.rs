@@ -10,7 +10,7 @@ use super::claude::{Server, on_path};
 use super::files::{self, Record, Restore};
 use super::local;
 use super::settings::{self, Ours};
-use super::{Machine, Talk, calls, claude};
+use super::{Machine, Talk, Way, calls, claude};
 
 const SKILL: &str = include_str!("../../../../skill/SKILL.md");
 /// Where Homebrew and the system put espeak-ng, as speech looks for it.
@@ -82,6 +82,10 @@ struct Plan {
     added: settings::Added,
     server: Server,
     local: Option<Local>,
+    /// The person asked for this way, now or before.
+    stdio: bool,
+    /// A server started at login is to be stopped and taken away.
+    leaving: bool,
     program: String,
     /// The server Claude Code has under our name now.
     has: Option<Server>,
@@ -108,7 +112,8 @@ impl Plan {
     }
 
     fn changes(&self) -> bool {
-        self.local_changes()
+        self.leaving
+            || self.local_changes()
             || self.settings_change()
             || self.server_changes()
             || self.skill_changes()
@@ -127,7 +132,7 @@ fn chosen(record: Option<&Record>, asked: Option<&str>) -> Option<String> {
 fn plan(
     machine: &Machine,
     record: Option<&Record>,
-    http: bool,
+    way: Option<Way>,
     asked: Option<&str>,
 ) -> Result<Plan, String> {
     let voice = chosen(record, asked);
@@ -137,9 +142,14 @@ fn plan(
     let program = text(&machine.program)?.to_owned();
     let used = record.and_then(|record| record.http);
     // Once chosen it stays: an update doesn't have to be told again.
-    let local = (http || used.is_some())
+    let stdio = way.map_or_else(
+        || record.is_some_and(|record| record.stdio),
+        |way| way == Way::Stdio,
+    );
+    let leaving = stdio && (machine.login.file().exists() || machine.token().exists());
+    let local = (!stdio)
         .then(|| {
-            let port = local::port(used)?;
+            let port = local::port(used, machine.login.port)?;
             let file = machine.login.file();
             Ok::<_, String>(Local {
                 port,
@@ -187,29 +197,42 @@ fn plan(
         added,
         server,
         local,
+        stdio,
+        leaving,
         program,
         has,
         skill,
     })
 }
 
-fn show(machine: &Machine, plan: &Plan, talk: &mut Talk<'_>) {
+fn show(machine: &Machine, record: Option<&Record>, plan: &Plan, talk: &mut Talk<'_>) {
     let program = &plan.program;
     talk.say("Setup will:");
     if let Some(local) = &plan.local {
         talk.say(&format!(
-            "\n1. Start a small server when you log in. It listens on this computer only, on port {}\n   (this adds {}).\n   Give Claude Code its address and a secret, for all your projects\n   (claude mcp add --scope user, which writes {}):\n   {}",
+            "\n1. Start a small server when you log in. It listens on this computer only, on port {}\n   (this adds {}).\n   macOS may show a \"background item added\" notice. That's this.\n   Give Claude Code its address and a secret, for all your projects\n   (claude mcp add --scope user, which writes {}):\n   {}",
             local.port,
             machine.login.file().display(),
             machine.claude.state.display(),
             plan.server.url
         ));
+        if record.is_some_and(|record| record.http.is_none()) {
+            talk.say(&format!(
+                "\n   This is a change. Until now Claude Code started the program itself; from now on it\n   uses this server. To keep it the old way, say no and run:\n   {STDIO}"
+            ));
+        }
     } else {
         talk.say(&format!(
         "\n1. Add the whiteboard's tools to Claude Code, for all your projects\n   (claude mcp add --scope user, which writes {}):\n   {program} {}",
         machine.claude.state.display(),
         plan.server.args.join(" ")
         ));
+        if plan.leaving {
+            talk.say(&format!(
+                "   It also stops the server that starts when you log in, and deletes\n   {} and its secret.",
+                machine.login.file().display()
+            ));
+        }
     }
     talk.say(&format!(
         "\n2. Add to {}:\n   - a hook before each tool call, so you can cut in, and when a session is\n     compacted or resumed: {program} hook\n   - permission for the call's own tools (\"{}\"), so they don't stop to ask",
@@ -224,6 +247,83 @@ fn show(machine: &Machine, plan: &Plan, talk: &mut Talk<'_>) {
         "\n   A dated copy of each settings file is kept in {}",
         machine.backups().display()
     ));
+}
+
+/// What to run to have Claude Code start the program itself.
+const STDIO: &str = "npx doodle-with-me@beta --stdio";
+
+/// What was there before the server changed, so that it can be put back.
+struct Kept {
+    record: Option<String>,
+    token: Option<String>,
+    login: Option<String>,
+}
+
+impl Kept {
+    fn of(machine: &Machine) -> Result<Self, String> {
+        let read = |path: &Path| files::read(path).map_err(cannot(path));
+        Ok(Self {
+            record: read(&machine.record())?,
+            token: read(&machine.token())?,
+            login: read(&machine.login.file())?,
+        })
+    }
+
+    /// Best effort: what can't be put back is left for `remove`.
+    fn put_back(&self, machine: &Machine, port: Option<u16>) {
+        let put = |path: &Path, text: Option<&String>| {
+            text.map_or_else(
+                || std::fs::remove_file(path),
+                |text| files::write(path, text),
+            )
+            .ok();
+        };
+        machine.login.stop();
+        put(&machine.token(), self.token.as_ref());
+        put(&machine.login.file(), self.login.as_ref());
+        if self.login.is_some()
+            && let Some(port) = port
+        {
+            machine.login.start(port).ok();
+        }
+        put(&machine.record(), self.record.as_ref());
+    }
+}
+
+/// Starts the server if there is to be one, and points Claude Code at what it should use.
+fn connect(machine: &Machine, plan: &Plan) -> Result<(), String> {
+    if let Some(local) = &plan.local {
+        let (token, file) = (machine.token(), machine.login.file());
+        files::write(&token, &local.token).map_err(cannot(&token))?;
+        files::write(&file, &local.description).map_err(cannot(&file))?;
+        machine.login.start(local.port)?;
+    }
+    if plan.server_changes() {
+        files::backup(&machine.claude.state, &machine.backups())
+            .map_err(cannot(&machine.claude.state))?;
+        if plan.has.is_some() {
+            machine.claude.remove_server()?;
+        }
+        if let Err(why) = machine.claude.add_server(&plan.server) {
+            if let Some(has) = &plan.has {
+                machine.claude.add_server(has).ok();
+            }
+            return Err(why);
+        }
+    }
+    Ok(())
+}
+
+/// Stops the server that starts at login, and takes away what it needed.
+fn unserve(machine: &Machine) -> Result<(), String> {
+    let login = machine.login.file();
+    if login.exists() {
+        machine.login.stop();
+        std::fs::remove_file(&login).map_err(cannot(&login))?;
+    }
+    // It may never have been made.
+    std::fs::remove_file(machine.token()).ok();
+    Ok(())
 }
 
 /// Writes what the plan says into Claude Code.
@@ -253,24 +353,26 @@ fn apply(machine: &Machine, record: Option<&Record>, plan: &Plan) -> Result<(), 
         permission: plan.added.permission || record.is_some_and(|r| r.permission),
         restore,
         http: plan.local.as_ref().map(|local| local.port),
+        stdio: plan.stdio,
         skill: Some(SKILL.to_owned()),
         voice: plan.voice.clone(),
     };
+    let kept = Kept::of(machine)?;
     // First, so that whatever happens next can be undone.
     files::save(&machine.record(), &next).map_err(cannot(&machine.record()))?;
-    if let Some(local) = &plan.local {
-        let (token, file) = (machine.token(), machine.login.file());
-        files::write(&token, &local.token).map_err(cannot(&token))?;
-        files::write(&file, &local.description).map_err(cannot(&file))?;
-        machine.login.start(local.port)?;
+    if let Err(why) = connect(machine, plan) {
+        kept.put_back(machine, record.and_then(|record| record.http));
+        return Err(if plan.local.is_some() {
+            format!(
+                "{why}\nNothing was changed. To set it up without a server that starts at login, \
+                 run:\n  {STDIO}"
+            )
+        } else {
+            why
+        });
     }
-    if plan.server_changes() {
-        files::backup(&machine.claude.state, &machine.backups())
-            .map_err(cannot(&machine.claude.state))?;
-        if plan.has.is_some() {
-            machine.claude.remove_server()?;
-        }
-        machine.claude.add_server(&plan.server)?;
+    if plan.leaving {
+        unserve(machine)?;
     }
     if plan.settings_change() {
         files::backup(&plan.settings, &machine.backups()).map_err(cannot(&plan.settings))?;
@@ -346,7 +448,7 @@ fn voice(talk: &mut Talk<'_>) {
 pub(super) fn setup(
     machine: &Machine,
     talk: &mut Talk<'_>,
-    http: bool,
+    way: Option<Way>,
     asked: Option<&str>,
 ) -> Result<bool, String> {
     let version = machine.claude.version().map_err(|why| {
@@ -356,13 +458,13 @@ pub(super) fn setup(
         return Err(format!("{} is missing", machine.speech().display()));
     }
     let record = files::load(&machine.record()).map_err(cannot(&machine.record()))?;
-    let plan = plan(machine, record.as_ref(), http, asked)?;
+    let plan = plan(machine, record.as_ref(), way, asked)?;
     talk.say(&format!(
         "doodle-with-me {}, Claude Code {version}\n",
         env!("CARGO_PKG_VERSION")
     ));
     if plan.changes() {
-        show(machine, &plan, talk);
+        show(machine, record.as_ref(), &plan, talk);
         talk.say(&format!(
             "\n4. Download the speech models into {}:",
             machine.models().display()
@@ -378,6 +480,11 @@ pub(super) fn setup(
         sweep(machine);
         talk.say("Claude Code is set up.");
     } else {
+        // Asking for the way it already is must still be remembered.
+        if let Some(mut record) = record.filter(|record| record.stdio != plan.stdio) {
+            record.stdio = plan.stdio;
+            files::save(&machine.record(), &record).map_err(cannot(&machine.record()))?;
+        }
         talk.say("Claude Code is already set up.");
     }
     if !models(machine, talk, "--fetch", plan.voice.as_deref())? {
@@ -478,12 +585,7 @@ pub(super) fn remove(machine: &Machine, talk: &mut Talk<'_>) -> Result<bool, Str
         }
         _ => {}
     }
-    let login = machine.login.file();
-    if login.exists() {
-        machine.login.stop();
-        std::fs::remove_file(&login).map_err(cannot(&login))?;
-    }
-    std::fs::remove_file(machine.token()).ok();
+    unserve(machine)?;
     leave_skill(machine, record.as_ref(), talk)?;
 
     let kept = machine.models();

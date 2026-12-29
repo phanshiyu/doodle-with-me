@@ -1,5 +1,5 @@
-//! For computers where Claude Code may only reach a server at an address of its own: macOS starts
-//! ours when the person logs in, and Claude Code is given its address and a secret.
+//! The usual way: macOS starts our server when the person logs in, and Claude Code is given its
+//! address and a secret.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -25,6 +25,8 @@ const ANSWER: Duration = Duration::from_secs(10);
 pub(super) struct Login {
     pub(super) folder: PathBuf,
     pub(super) launchctl: PathBuf,
+    /// The port to take if it is free.
+    pub(super) port: u16,
 }
 
 impl Login {
@@ -32,6 +34,7 @@ impl Login {
         Self {
             folder: home.join("Library/LaunchAgents"),
             launchctl: PathBuf::from("/bin/launchctl"),
+            port: PORT,
         }
     }
 
@@ -96,12 +99,12 @@ fn user() -> Option<String> {
     (!user.is_empty() && user.bytes().all(|byte| byte.is_ascii_digit())).then_some(user)
 }
 
-/// The port of last time, or a free one.
-pub(super) fn port(before: Option<u16>) -> Result<u16, String> {
+/// The port of last time, or else `wanted` if it is free, or any free one.
+pub(super) fn port(before: Option<u16>, wanted: u16) -> Result<u16, String> {
     if let Some(port) = before {
         return Ok(port);
     }
-    [PORT, 0]
+    [wanted, 0]
         .iter()
         .find_map(|port| {
             let free = TcpListener::bind((Ipv4Addr::LOCALHOST, *port)).ok()?;

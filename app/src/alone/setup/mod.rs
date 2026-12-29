@@ -22,11 +22,20 @@ use crate::domain::home::support;
 use claude::Claude;
 use local::Login;
 
+/// How Claude Code reaches us.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Way {
+    /// It is given the address of a small server that starts at login.
+    Http,
+    /// It starts the program itself.
+    Stdio,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Command {
-    /// With `http`, Claude Code is given an address and not a program to start.
     Setup {
-        http: bool,
+        /// The way asked for. Without one, the last choice stands, and `Http` is the first.
+        way: Option<Way>,
         /// The voice asked for: kept across updates. `auto` forgets an earlier choice.
         voice: Option<&'static str>,
     },
@@ -143,7 +152,7 @@ pub(crate) fn run(command: &Command) -> bool {
         out: &mut out,
     };
     let done = machine().and_then(|machine| match command {
-        Command::Setup { http, voice } => install::setup(&machine, &mut talk, *http, *voice),
+        Command::Setup { way, voice } => install::setup(&machine, &mut talk, *way, *voice),
         Command::Check => Ok(check::run(&machine, &mut talk)),
         Command::Remove => install::remove(&machine, &mut talk),
         Command::Calls => calls::run(&machine.project, &mut talk).map(|()| true),

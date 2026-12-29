@@ -26,20 +26,24 @@ Also:
 
 macOS on Apple chips comes first. Anywhere else it says so and stops.
 
-## Where Claude Code may not start programs
-
-Some companies let Claude Code reach tool servers at an address on your own computer, but not start one. Then:
+## How Claude Code reaches it
 
 ```sh
-npx doodle-with-me --http
+npx doodle-with-me            # a small server on your computer
+npx doodle-with-me --stdio    # Claude Code starts the program itself
 ```
 
-- macOS starts a small server when you log in. It listens on 127.0.0.1 only. Setup gives Claude Code its address and a secret. Everything else, such as the hook and the skill, is the same.
+The server is the usual way. It also works where a company lets Claude Code reach tool servers at an address on your own computer but not start one.
+
+- macOS starts the small server when you log in, and may show a "background item added" notice. It listens on 127.0.0.1 only. Setup gives Claude Code its address and a secret. The hook and the skill are the same either way.
 - The server is only a door. For each Claude Code session it starts the ordinary app, in the folder that session is in, and passes messages along. macOS itself says which process is calling and where it is, so nobody has to be trusted to say so. The app ends when its session does.
 - It turns away anything without the secret, anything a web page sends (`Origin`), and any name but 127.0.0.1 and localhost.
 - The secret is in a file only you can read, and in Claude Code's own settings.
 - A long wait keeps showing signs of life, because Claude Code gives up on a silent answer after a minute.
-- Updating keeps the choice, the address and the secret. `remove` takes the server out too.
+- `--stdio` is for people who'd rather not have a server start at login. Switching to it stops the server and deletes its login item and secret. `--http` switches back.
+- Your choice stays through updates, with the address and the secret. If you set up an older version and never chose, updating moves you to the server, and setup says so before it asks.
+- If macOS or a company policy refuses the login item, setup says so, puts back what was there and gives you the `--stdio` command.
+- `remove` and `check` work either way.
 
 This is for a policy that allows such addresses. If yours forbids tool servers altogether, it isn't a way round that.
 

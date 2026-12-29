@@ -4,7 +4,7 @@ Three programs work together, plus your agent. Each has a drawing of its parts a
 
 ## The pieces
 
-- **The app** runs the call. Your agent starts it, and it quits when your agent does. Until you ask for a whiteboard, it does nothing. Run by you, it also does setup, check, remove and the list of saved calls.
+- **The app** runs the call. A small server on your computer, started when you log in, starts one for each agent session, and it quits when the session does. With `setup --stdio` your agent starts it itself. Until you ask for a whiteboard, it does nothing. Run by you, it also does setup, check, remove and the list of saved calls.
 - **Speech** listens and talks. It's a separate program, so if it crashes, your call and your drawing survive and the app starts it again. You can swap its models by name.
 - **The board** is the page in your browser: Excalidraw, plus the call.
 - **The hook** is a tiny command your agent runs before each thing it does. It asks the app, "did they say something?" That's how you can interrupt an agent that's busy.
@@ -62,4 +62,5 @@ Two pieces sit outside the drawings: `npm/`, which `npx` runs to put the program
 ## What gets installed
 
 - `~/Library/Application Support/doodle-with-me/`: the two programs (`bin/`), the speech models (`models/`), a note of what setup did and dated copies of the settings it changed.
+- A login item (`~/Library/LaunchAgents/`) that starts the small server, and its secret. Not with `--stdio`.
 - In Claude Code, for all your projects: the tools (`claude mcp add --scope user`), a hook on `PreToolUse` and `SessionStart`, permission for the tools so they don't ask each time, and the skill.

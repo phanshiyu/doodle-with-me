@@ -38,7 +38,7 @@ npx doodle-with-me@beta
 
 It shows you what it's about to add to Claude Code and asks before touching anything. Then it downloads about 1.4 GB of ears and voice. `npx doodle-with-me@beta check` tells you what's broken, `remove` makes it all go away. Macs with Apple chips only, for now.
 
-Work laptop that won't let Claude Code start programs, only visit addresses? `npx doodle-with-me@beta --http`.
+Don't want a little server moving in every time you log in? `npx doodle-with-me@beta --stdio` makes Claude Code start the program itself, like it's 2025.
 
 It uses the agent you already have, starting with Claude Code, so there's no extra API key. Your voice stays on your computer. Your words go to your agent, the same as if you had typed them.
 

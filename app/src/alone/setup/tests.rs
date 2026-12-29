@@ -7,13 +7,20 @@ use std::path::{Path, PathBuf};
 
 use super::claude::Claude;
 use super::local::Login;
-use super::{Machine, Talk, calls, check, install};
+use super::{Machine, Talk, Way, calls, check, install};
 
 /// A home folder that goes away with the test.
 struct Home(PathBuf);
 
 impl Drop for Home {
     fn drop(&mut self) {
+        // No server of a test may stay.
+        if let Ok(server) = fs::read_to_string(self.0.join("stand-in/running")) {
+            std::process::Command::new("/bin/kill")
+                .args(["-9", &server])
+                .status()
+                .ok();
+        }
         fs::remove_dir_all(&self.0).ok();
     }
 }
@@ -59,6 +66,8 @@ import os, plistlib, signal, subprocess, sys
 here = os.path.dirname(os.path.abspath(__file__))
 running = os.path.join(here, "running")
 if sys.argv[1] == "bootstrap":
+    if os.path.exists(os.path.join(here, "refuse")):
+        sys.exit(1)
     if os.path.exists(running):
         sys.exit(5)
     arguments = plistlib.load(open(sys.argv[3], "rb"))["ProgramArguments"]
@@ -110,6 +119,7 @@ impl Home {
             login: Login {
                 folder: self.0.join("Library/LaunchAgents"),
                 launchctl: self.0.join("stand-in/launchctl"),
+                port: 0,
             },
             program: bin.join("doodle-with-me"),
             project: self.0.join("project"),
@@ -142,12 +152,18 @@ fn typed<T>(answers: &str, run: impl FnOnce(&mut Talk<'_>) -> T) -> (T, String) 
 }
 
 fn set_up(machine: &Machine, answers: &str) -> (Result<bool, String>, String) {
-    typed(answers, |talk| install::setup(machine, talk, false, None))
+    set_up_as(machine, None, answers)
+}
+
+fn set_up_as(machine: &Machine, way: Option<Way>, answers: &str) -> (Result<bool, String>, String) {
+    typed(answers, |talk| install::setup(machine, talk, way, None))
 }
 
 fn take_out(machine: &Machine, answers: &str) -> (Result<bool, String>, String) {
     typed(answers, |talk| install::remove(machine, talk))
 }
+
+const PLIST: &str = "Library/LaunchAgents/io.github.phanshiyu.doodle-with-me.plist";
 
 const MINE: &str = "{\n  \"model\": \"opus\",\n  \"hooks\": {\n    \"Stop\": [\n      {\"hooks\": [{\"type\": \"command\", \"command\": \"say done\"}]}\n    ]\n  }\n}\n";
 
@@ -177,7 +193,8 @@ fn setup_then_remove_leaves_the_settings_byte_for_byte() {
         settings.contains("say done") && settings.contains("\"hook\""),
         "{settings}"
     );
-    assert!(home.read(".claude.json").contains("--models"));
+    assert!(home.read(".claude.json").contains("\"type\": \"http\""));
+    assert!(home.read(PLIST).contains("--models"));
     assert!(
         home.read(".claude/skills/doodle-with-me/SKILL.md")
             .contains("doodle with me")
@@ -245,7 +262,7 @@ fn an_update_points_at_the_new_version_and_still_undoes_to_the_start() {
         settings.contains("bin/0.2.0/") && !settings.contains("bin/0.1.0/"),
         "{settings}"
     );
-    assert!(home.read(".claude.json").contains("bin/0.2.0/"));
+    assert!(home.read(PLIST).contains("bin/0.2.0/"));
     assert!(
         !home.support().join("bin/0.1.0").exists(),
         "the old program stayed"
@@ -382,11 +399,11 @@ fn the_default_microphone_and_speaker_are_found() {
 }
 
 #[test]
-fn an_address_is_given_when_no_program_may_be_started_and_all_of_it_goes_again() {
+fn the_server_comes_with_a_secret_of_its_own_and_goes_whole() {
     let home = Home::new("http");
     home.write_settings(MINE);
     let first = home.machine("0.1.0");
-    let (done, shown) = typed("y\n", |talk| install::setup(&first, talk, true, None));
+    let (done, shown) = set_up(&first, "y\n");
     assert_eq!(done, Ok(true), "{shown}");
     assert!(
         shown.contains("http://127.0.0.1:") && shown.contains("LaunchAgents"),
@@ -436,4 +453,173 @@ fn an_address_is_given_when_no_program_may_be_started_and_all_of_it_goes_again()
             .is_ok_and(|mut left| left.next().is_none())
     );
     assert!(!home.support().exists());
+}
+
+/// What shows that Claude Code starts the program itself, and no server is left.
+fn starts_the_program(home: &Home, version: &str) {
+    let state = home.read(".claude.json");
+    assert!(
+        state.contains(&format!("bin/{version}/doodle-with-me"))
+            && state.contains("--models")
+            && !state.contains("127.0.0.1"),
+        "{state}"
+    );
+    assert!(!home.0.join(PLIST).exists(), "the login item stayed");
+    assert!(!home.support().join("token").exists(), "the secret stayed");
+    assert!(!home.0.join("stand-in/running").exists(), "it still runs");
+}
+
+/// What shows that Claude Code is given the server's address.
+fn gives_the_address(home: &Home) {
+    let state = home.read(".claude.json");
+    assert!(
+        state.contains("127.0.0.1") && !state.contains("--models"),
+        "{state}"
+    );
+    assert!(home.0.join(PLIST).exists() && home.support().join("token").exists());
+    assert!(home.0.join("stand-in/running").exists());
+}
+
+fn taken_out_whole(home: &Home, machine: &Machine) {
+    let (done, shown) = take_out(machine, "y\ny\n");
+    assert_eq!(done, Ok(true), "{shown}");
+    assert_eq!(home.read(".claude/settings.json"), MINE);
+    assert!(!home.read(".claude.json").contains("doodle"));
+    assert!(!home.0.join("stand-in/running").exists(), "it still runs");
+    assert!(!home.0.join(PLIST).exists() && !home.support().exists());
+}
+
+/// The record as versions before `--stdio` wrote it, for a program Claude Code starts.
+fn as_an_older_version_left_it(home: &Home, machine: &Machine) {
+    assert_eq!(set_up_as(machine, Some(Way::Stdio), "y\n").0, Ok(true));
+    let record = machine.record();
+    let text = fs::read_to_string(&record).unwrap_or_default();
+    let old: String = text
+        .lines()
+        .filter(|line| !line.contains("\"stdio\""))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_ne!(old.lines().count(), text.lines().count());
+    assert!(fs::write(record, old).is_ok());
+    starts_the_program(home, "0.1.0");
+}
+
+#[test]
+fn an_older_setup_that_never_chose_moves_to_the_server_and_says_so() {
+    let home = Home::new("older");
+    home.write_settings(MINE);
+    as_an_older_version_left_it(&home, &home.machine("0.1.0"));
+    let newer = home.machine("0.2.0");
+    let (done, shown) = set_up(&newer, "n\n");
+    assert_eq!(done, Ok(false), "{shown}");
+    for part in [
+        "This is a change",
+        "npx doodle-with-me@beta --stdio",
+        "background item added",
+    ] {
+        assert!(shown.contains(part), "{part} in {shown}");
+    }
+    starts_the_program(&home, "0.1.0");
+    assert_eq!(set_up(&newer, "y\n").0, Ok(true));
+    gives_the_address(&home);
+    let (fine, shown) = typed("", |talk| check::run(&newer, talk));
+    // The stand-in only holds the port, so the tools are all that check can't get an answer from.
+    assert!(
+        !fine && shown.contains("tools: the local server"),
+        "{shown}"
+    );
+    taken_out_whole(&home, &newer);
+}
+
+#[test]
+fn a_chosen_way_stays_and_each_switch_leaves_nothing_of_the_other() {
+    let home = Home::new("switch");
+    home.write_settings(MINE);
+    let first = home.machine("0.1.0");
+    assert_eq!(set_up(&first, "y\n").0, Ok(true));
+    gives_the_address(&home);
+
+    let (done, shown) = set_up_as(&first, Some(Way::Stdio), "y\n");
+    assert_eq!(done, Ok(true), "{shown}");
+    assert!(shown.contains("stops the server"), "{shown}");
+    starts_the_program(&home, "0.1.0");
+
+    // A plain setup, as an update is, leaves the choice alone.
+    let second = home.machine("0.2.0");
+    let (done, shown) = set_up(&second, "y\n");
+    assert_eq!(done, Ok(true), "{shown}");
+    starts_the_program(&home, "0.2.0");
+    let (_, shown) = typed("", |talk| check::run(&second, talk));
+    assert!(shown.contains("tools: "), "{shown}");
+
+    assert_eq!(set_up_as(&second, Some(Way::Http), "y\n").0, Ok(true));
+    gives_the_address(&home);
+    assert_eq!(set_up(&second, "").0, Ok(true));
+    gives_the_address(&home);
+    taken_out_whole(&home, &second);
+}
+
+#[test]
+fn asking_for_the_way_it_already_is_is_remembered() {
+    let home = Home::new("remembered");
+    home.write_settings(MINE);
+    let machine = home.machine("0.1.0");
+    as_an_older_version_left_it(&home, &machine);
+    let (done, shown) = set_up_as(&machine, Some(Way::Stdio), "");
+    assert_eq!(done, Ok(true), "{shown}");
+    assert!(shown.contains("already set up"), "{shown}");
+    assert_eq!(set_up(&home.machine("0.2.0"), "y\n").0, Ok(true));
+    starts_the_program(&home, "0.2.0");
+    assert_eq!(take_out(&home.machine("0.2.0"), "y\ny\n").0, Ok(true));
+}
+
+fn refuse(home: &Home, refused: bool) {
+    let file = home.0.join("stand-in/refuse");
+    if refused {
+        assert!(fs::write(file, "").is_ok());
+    } else {
+        assert!(fs::remove_file(file).is_ok());
+    }
+}
+
+fn refused(machine: &Machine) {
+    let (done, shown) = set_up(machine, "y\n");
+    assert!(
+        done.as_ref()
+            .is_err_and(|why| why.contains("Nothing was changed")
+                && why.contains("npx doodle-with-me@beta --stdio")),
+        "{done:?} {shown}"
+    );
+}
+
+#[test]
+fn a_refused_login_item_leaves_nothing_half_set_up() {
+    let home = Home::new("refused");
+    home.write_settings(MINE);
+    refuse(&home, true);
+    let machine = home.machine("0.1.0");
+    refused(&machine);
+    assert!(!home.0.join(PLIST).exists() && !machine.record().exists());
+    assert!(!machine.token().exists() && !home.0.join(".claude.json").exists());
+    assert_eq!(home.read(".claude/settings.json"), MINE);
+    assert!(!home.0.join(".claude/skills").exists());
+
+    // What an older version had set up is still there and still its own.
+    refuse(&home, false);
+    as_an_older_version_left_it(&home, &machine);
+    let kept = |home: &Home| {
+        [
+            home.read(".claude.json"),
+            home.read(".claude/settings.json"),
+            fs::read_to_string(home.support().join("install.json")).unwrap_or_default(),
+        ]
+    };
+    let before = kept(&home);
+    refuse(&home, true);
+    let newer = home.machine("0.2.0");
+    refused(&newer);
+    assert_eq!(kept(&home), before);
+    starts_the_program(&home, "0.1.0");
+    assert_eq!(set_up_as(&newer, Some(Way::Stdio), "y\n").0, Ok(true));
+    starts_the_program(&home, "0.2.0");
 }
