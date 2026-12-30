@@ -97,4 +97,6 @@ The judge is never the model that drew it.
 - **Before anything is merged:** the cases with real speech models, for the parts it touches.
 - **Before a release:** everything, with real Claude. It uses up the owner's allowance, so it runs once on purpose, with a fixed set of cases. Each case runs three times.
 
+**The voice and the hearing can only get better.** `scripts/speech-gate` runs in the release workflow and stops it if the code or the models behind either one changed and nobody has compared them since. The comparison is `scripts/eval hearing` (about 90 minutes) and `scripts/eval voice` (about ten). Each one approves its part only when no score got worse than the version before by more than runs of one version differ among themselves. Scores that got worse aren't kept, so they can't become the new normal. What it can't tell is whether you like the voice, or how it does with real people in a real room.
+
 The scores live in the repo as a small table for each version. `scripts/eval` runs them and says plainly what got better, what got worse and what is too close to call.

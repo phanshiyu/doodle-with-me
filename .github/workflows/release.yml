@@ -30,6 +30,11 @@ jobs:
           test "$behind" = 0
           passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=ci-ok" --jq '[.check_runs[] | select(.conclusion == "success")] | length')
           test "$passed" -ge 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The voice and the hearing were compared with the version before, and nothing got worse.
+      - run: python3 -I scripts/speech-gate
 
   build:
     name: build the packages

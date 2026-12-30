@@ -1,0 +1,11 @@
+# Made by scripts/eval voice. middle, low and high are over the runs of one version.
+# beta-10: 3 runs
+version	half	group	score	middle	low	high
+beta-10	judge	long	clips	20	20	20
+beta-10	judge	long	far	0	0	0
+beta-10	judge	long	ready_ms	2906	2905	2918
+beta-10	judge	long	strays	0	0	1
+beta-10	judge	short	clips	40	40	40
+beta-10	judge	short	far	0	0	0
+beta-10	judge	short	ready_ms	1453	1451	1493
+beta-10	judge	short	strays	6	5	6

@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Scores how steady the voice is and how long a sentence takes to make, and says what got better
+and what got worse. The rules are in docs/evals.md.
+
+    scripts/eval voice --model DIR [--label NAME]
+
+DIR is the chatterbox-turbo folder. Sixty sentences are each said with three seeds, and each seed
+counts as a run. The table is docs/scores/voice.tsv. Run it when the Mac is free: speed is part of
+the score. It takes about ten minutes. It does not check the words, which the voice does itself
+for each sentence, or whether anybody likes it.
+"""
+import argparse, collections, importlib.machinery, importlib.util, math, os, subprocess, sys, tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+TABLE = os.path.join(ROOT, "docs", "scores", "voice.tsv")
+USUAL_HERTZ = 203
+# Semitones from the usual pitch: noticeable, and far out in either direction.
+STRAYS, FAR = 3, 7
+
+
+def module(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    made = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(made)
+    return made
+
+
+def measure(hearing, folder):
+    with tempfile.TemporaryDirectory(prefix="dv-") as into:
+        rows = os.path.join(into, "pitch.tsv")
+        env = dict(os.environ, DOODLE_CHATTERBOX=os.path.abspath(folder), DOODLE_PITCH=rows)
+        subprocess.run(hearing.heavy() + ["cargo", "test", "--locked", "--release", "-p", "doodle-speech", "--",
+                       "--ignored", "the_pitch_of_many_sentences"], cwd=ROOT, env=env, check=True)
+        if not os.path.exists(rows):
+            sys.exit("the measurement wrote nothing")
+        with open(rows) as f:
+            return [line.split("\t") for line in f.read().splitlines()[1:]]
+
+
+def scores(rows):
+    """One set of scores for each seed."""
+    runs = collections.defaultdict(collections.Counter)
+    times = collections.defaultdict(list)
+    for kind, seed, ms, hertz, _, _ in rows:
+        run = runs[seed]
+        # No pitch at all is as far out as it gets.
+        away = abs(12 * math.log2(float(hertz) / USUAL_HERTZ)) if float(hertz) > 0 else math.inf
+        run[("judge", kind, "clips")] += 1
+        run[("judge", kind, "strays")] += away > STRAYS
+        run[("judge", kind, "far")] += away > FAR
+        times[(seed, kind)].append(int(ms))
+    for (seed, kind), values in times.items():
+        runs[seed][("judge", kind, "ready_ms")] = sorted(values)[len(values) // 2]
+    return list(runs.values())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--label")
+    args = parser.parse_args()
+    hearing = module("hearing", os.path.join(HERE, "hearing"))
+    mark = hearing.gate().fingerprint("voice")
+    label = args.label or subprocess.run(["git", "describe", "--always", "--dirty"], cwd=ROOT, check=True, text=True,
+                                         stdout=subprocess.PIPE).stdout.strip()
+    runs = scores(measure(hearing, args.model))
+    if len(runs) < 3:
+        sys.exit("some of the sentences are missing")
+    rows = hearing.spread(runs)
+    old = hearing.read_table(TABLE)
+    old.pop(label, None)
+    versions = collections.OrderedDict(list(old.items())[-1:])
+    before = next(iter(versions.values()), None)
+    versions[label] = rows
+    for key, now in rows.items():
+        was = before.get(key) if before else None
+        print(*key[1:], now, f"was {was}: {hearing.verdict(was, now)}" if was else "")
+    hearing.settle("voice", TABLE, versions, collections.Counter(dict.fromkeys(versions, len(runs))), mark)
+
+
+if __name__ == "__main__":
+    main()

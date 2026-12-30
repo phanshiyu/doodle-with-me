@@ -31,6 +31,26 @@ if PATH="$fake:$PATH" scripts/eval drawing > /dev/null 2>&1; then
   exit 1
 fi
 rm -rf "$fake"
+# What keeps a worse voice or worse hearing out of a release has to notice one.
+python3 -I - <<'PY'
+import importlib.machinery, importlib.util
+loader = importlib.machinery.SourceFileLoader("hearing", "scripts/evals/hearing")
+hearing = importlib.util.module_from_spec(importlib.util.spec_from_loader("hearing", loader))
+loader.exec_module(hearing)
+key = ("judge", "speech", "lost")
+clips = {("judge", "speech", "clips"): (42, 42, 42)}
+for before, after, bad in [
+    ({key: (3, 3, 4)}, {key: (6, 5, 6)}, True),
+    ({key: (3, 3, 4)}, {key: (4, 4, 5)}, False),
+    ({key: (3, 3, 4)}, {}, False),
+    ({}, {key: (2, 2, 2)}, True),
+    ({("judge", "speech", "stop_ms"): (400, 400, 410)}, {}, True),
+]:
+    assert bool(hearing.worse({**clips, **before}, {**clips, **after})) == bad, (before, after)
+assert hearing.worse(clips, {("judge", "speech", "clips"): (10, 10, 10)})
+for part in ("hearing", "voice"):
+    assert hearing.gate().fingerprint(part)
+PY
 driftwall lint speech --strict
 driftwall lint app --strict
 

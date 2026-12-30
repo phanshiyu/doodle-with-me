@@ -10,13 +10,14 @@ plays what it says through the app's turn-taking. One run takes about half an ho
 shards. `--events` marks runs already recorded instead, one `--events` per run.
 
 The table is docs/scores/hearing.tsv. It keeps the scores of the version before and of this one; the
-next run compares with the last one in it. A difference no bigger than the spread between runs of
+next run compares with the last one in it. When nothing got worse this also approves the hearing for
+release (scripts/speech-gate); otherwise the table stays as it was. A difference no bigger than the spread between runs of
 one version is too close to call, so run at least three times. Settings are tuned on the practice
 half only; the judge half decides.
 
 Run it when the Mac is free: speed is part of the score.
 """
-import argparse, collections, os, shutil, subprocess, sys, time
+import argparse, collections, importlib.machinery, importlib.util, os, shutil, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CACHE = os.path.expanduser("~/Library/Caches/doodle-with-me-eval")
@@ -50,6 +51,15 @@ def group_of(category):
     if category == "over":
         return "speech over noise"
     return "traps"
+
+
+def gate():
+    """scripts/speech-gate, as a module."""
+    path = os.path.join(ROOT, "scripts", "speech-gate")
+    loader = importlib.machinery.SourceFileLoader("speech_gate", path)
+    made = importlib.util.module_from_spec(importlib.util.spec_from_loader("speech_gate", loader))
+    loader.exec_module(made)
+    return made
 
 
 def heavy():
@@ -126,10 +136,10 @@ def read_table(path):
     return rows
 
 
-def write_table(path, versions, runs):
+def write_table(path, versions, runs, name="hearing"):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
-        f.write("# Made by scripts/eval hearing. middle, low and high are over the runs of one version.\n")
+        f.write(f"# Made by scripts/eval {name}. middle, low and high are over the runs of one version.\n")
         for version, count in runs.items():
             f.write(f"# {version}: {count} runs\n")
         f.write("version\thalf\tgroup\tscore\tmiddle\tlow\thigh\n")
@@ -149,6 +159,54 @@ def verdict(before, after):
     if abs(difference) <= spread:
         return "same" if difference == 0 else "too close to call"
     return "better" if difference < 0 else "worse"
+
+
+def spread(runs):
+    """{key: (middle, lowest, highest)} over the runs of one version."""
+    rows = {}
+    for key in sorted(set().union(*runs)):
+        values = sorted(scores.get(key, 0) for scores in runs)
+        rows[key] = (values[len(values) // 2], values[0], values[-1])
+    return rows
+
+
+def worse(before, after):
+    """The scores of the judge half that got worse by more than the spread. A score of other clips
+    than before can't be compared, and counts as worse."""
+    found = []
+    for half, group, what in sorted({*(before or {}), *after}):
+        if not before or half != "judge" or what in NO_VERDICT or (group != "traps" and what in ONLY_TRAPS):
+            continue
+        key = (half, group, what)
+        if what == "clips":
+            if before.get(key) != after.get(key):
+                found.append(f"{group}: not the same clips as before")
+            continue
+        # A count that never happened is not written down; a time that is missing was not taken.
+        old, now = before.get(key), after.get(key)
+        if "_ms" in what or what == "peak_mb":
+            if old and not now:
+                found.append(f"{group}, {what}: not measured this time")
+            if not old or not now:
+                continue
+        old, now = old or NONE_SEEN, now or NONE_SEEN
+        if verdict(old, now) == "worse":
+            found.append(f"{group}, {what}: {old[0]} before, {now[0]} now")
+    return found
+
+
+def settle(part, path, versions, counts, fingerprint):
+    """Keeps the scores and approves the part, or stops. Scores that got worse are not kept, or the
+    next run would be compared with them."""
+    label = list(versions)[-1]
+    before = versions[list(versions)[-2]] if len(versions) > 1 else None
+    found = worse(before, versions[label])
+    if found:
+        sys.exit("Worse than before, so neither kept nor approved:\n  " + "\n  ".join(found))
+    if counts[label] < 3:
+        sys.exit("Fewer than three runs, so neither kept nor approved.")
+    write_table(path, versions, counts, part)
+    gate().approve(part, fingerprint, label)
 
 
 def report(versions, faults):
@@ -190,6 +248,7 @@ def main():
     args = parser.parse_args()
     started = time.monotonic()
     os.makedirs(CACHE, exist_ok=True)
+    mark_now = gate().fingerprint("hearing")
     label = args.label or run(["git", "describe", "--always", "--dirty"], stdout=subprocess.PIPE).stdout.strip()
     if args.events:
         recorded = [([os.path.abspath(f) for f in files], args.peak_mb) for files in args.events]
@@ -205,10 +264,7 @@ def main():
             scores[("judge", "speech", "peak_mb")] = peak
         runs.append(scores)
         faults += bad
-    rows = {}
-    for key in sorted(set().union(*runs)):
-        values = sorted(scores.get(key, 0) for scores in runs)
-        rows[key] = (values[len(values) // 2], values[0], values[-1])
+    rows = spread(runs)
 
     path = os.path.join(ROOT, "docs", "scores", "hearing.tsv")
     old = read_table(path)
@@ -225,8 +281,8 @@ def main():
                         counts[version] = int(count.split()[0])
     counts[label] = len(runs)
     report(versions, faults)
-    write_table(path, versions, counts)
-    print(f"\nWrote {os.path.relpath(path, ROOT)}. Marking took {time.monotonic() - started:.0f} s.")
+    print(f"\nMarking took {time.monotonic() - started:.0f} s.")
+    settle("hearing", path, versions, counts, mark_now)
 
 
 if __name__ == "__main__":

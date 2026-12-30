@@ -2,7 +2,7 @@
 """Plays the clips of noise-clips.py to a real doodle-speech, in real time, and writes down
 everything it says with how much sound it had been sent by then.
 
-    scripts/noise-run.py --models DIR --binary PATH [options] CLIPS EVENTS
+    scripts/noise-run.py --models DIR[:DIR] --binary PATH [options] CLIPS EVENTS
 
 EVENTS holds one `clip` line per clip followed by its events, tab separated. Times are in ms from
 the start of the clip. `app/src/app/turns/replay.rs` reads it.
@@ -35,7 +35,7 @@ def line(event, sent_ms, base):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    parser.add_argument("--models", required=True)
+    parser.add_argument("--models", required=True, help="the model folders, with : between them")
     parser.add_argument("--binary", required=True)
     parser.add_argument("--shard", default="0/1")
     parser.add_argument("--from", dest="first", type=int, default=0, help="the first clip to play; adds to EVENTS")
@@ -60,7 +60,7 @@ def main():
 def play(module, args, clips, out):
     """The clips, one after another, to one speech process."""
     with tempfile.TemporaryDirectory(prefix="dnr-") as folder:
-        speech = module.Speech(args.binary, args.models, folder, [])
+        speech = module.Speech(args.binary, args.models.split(os.pathsep), folder, [])
         # Noise can leave speech with nothing to say for longer than speech-check waits.
         speech.socket.settimeout(None)
         try:
