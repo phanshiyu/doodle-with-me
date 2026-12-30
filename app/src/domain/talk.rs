@@ -277,6 +277,9 @@ pub(crate) fn tokens(text: &str) -> usize {
     count
 }
 
+/// The most `say` calls that wait to be decided.
+pub(crate) const MOST_SAYS: usize = 16;
+
 /// The most of one thing's words that are quoted to the agent.
 pub(crate) const MOST_QUOTED: usize = 80;
 

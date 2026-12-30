@@ -7,7 +7,7 @@
 use std::collections::VecDeque;
 
 use crate::domain::page::Word;
-use crate::domain::talk::Told;
+use crate::domain::talk::{MOST_SAYS, Told};
 
 mod words;
 
@@ -37,7 +37,6 @@ const HOOK_MS: u64 = 2_000;
 const SAY_MS: u64 = 3_000;
 /// The most sentences and pending calls kept.
 const MOST_SENTENCES: usize = 32;
-const MOST_SAYS: usize = 16;
 /// The most finished remarks kept for an agent that doesn't come back.
 const MOST_WAITING: usize = 500;
 /// How many hand-overs can be taken back.
@@ -140,6 +139,10 @@ pub(crate) enum Output {
     CutIn {
         call: u64,
         told: Told,
+    },
+    /// Too many `say`s wait to be decided, so this one is not queued.
+    Full {
+        call: u64,
     },
     /// `told.said` is `None` when nothing has come yet.
     Listened {
@@ -475,10 +478,7 @@ impl Turns {
                         since_ms: clock.now_ms,
                     });
                 } else {
-                    out.push(Output::CutIn {
-                        call,
-                        told: Told::default(),
-                    });
+                    out.push(Output::Full { call });
                 }
             }
             Input::Cancel { call } => self.cancel(call),

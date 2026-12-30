@@ -112,6 +112,8 @@ pub(crate) enum Sayed {
         news: News,
     },
     CutIn(Told, News),
+    /// Too many sentences wait, so this one was not queued.
+    Full,
     Refused(String),
     Ended,
 }

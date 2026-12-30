@@ -690,6 +690,11 @@ impl<O: Outside> Session<O> {
             }
             Output::Queued { call, sentence } => self.queued(call, sentence),
             Output::CutIn { call, told } => self.cut_in(call, told),
+            Output::Full { call } => {
+                if let Some(asked) = live.says.remove(&call) {
+                    asked.reply.send(Sayed::Full).ok();
+                }
+            }
             Output::Listened { call, told } => self.listened(call, told),
             Output::Hooked { hook, told } => self.hooked(hook, told),
             Output::Taken { until_ms } => live.call.speech.taken(until_ms),

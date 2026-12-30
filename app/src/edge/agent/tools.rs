@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::app::session::{Handle, Listened, Looked, Sayed, Started, Took};
 use crate::domain::page::{Colour, Kind};
 use crate::domain::talk::{
-    Edit, Looking, News, Picture, Place, Planning, Side, Stock, Told, Want, Wanted, many,
+    Edit, Looking, MOST_SAYS, News, Picture, Place, Planning, Side, Stock, Told, Want, Wanted, many,
 };
 
 /// The longest sentence, in characters.
@@ -990,6 +990,13 @@ fn sayed(mut answer: Sayed, extra: usize) -> Value {
             pictured(&Value::Object(value), after)
         }
         Sayed::CutIn(told, news) => cut_in(told, news),
+        Sayed::Full => {
+            let why = format!(
+                "{MOST_SAYS} sentences are waiting, so this one was not queued; say it again once \
+                 some are said"
+            );
+            text(&json!({ "queued": false, "why": why }), false)
+        }
         Sayed::Refused(why) => failure(&why),
         Sayed::Ended => ended(),
     }
@@ -1098,6 +1105,16 @@ mod tests {
         );
         let first = answer.pointer("/content/0/text").map(Value::to_string);
         assert!(!first.unwrap_or_default().contains("board_now"), "{answer}");
+    }
+
+    #[test]
+    fn a_full_queue_is_not_a_cut_in() {
+        let answer = sayed(Sayed::Full, 0);
+        assert_eq!(answer.get("isError"), Some(&json!(false)));
+        let said = answer.pointer("/content/0/text").map(Value::to_string);
+        let said = said.unwrap_or_default();
+        assert!(said.contains("16 sentences are waiting"), "{said}");
+        assert!(!said.contains("cut_in"), "{said}");
     }
 
     /// A plan's answer says each name once, so that it stays short.

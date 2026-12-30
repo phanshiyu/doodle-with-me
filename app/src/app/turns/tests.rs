@@ -1288,3 +1288,25 @@ fn an_unsure_yes_over_a_question_arrives_as_unsure() {
         Some((Some("Yes.".to_owned()), true))
     );
 }
+
+#[test]
+fn a_say_past_the_most_waiting_is_not_queued_and_is_not_a_cut_in() {
+    let mut sim = Sim::default();
+    sim.talk();
+    sim.pass(200);
+    // Unsure words: every `say` waits to hear what they are.
+    sim.read("hang on a moment", false);
+    for call in 1..=16_u64 {
+        let out = sim.give(Input::Say {
+            call,
+            text: "And then.".to_owned(),
+        });
+        assert_eq!(cut_in(&out), None, "{call}");
+    }
+    let out = sim.give(Input::Say {
+        call: 17,
+        text: "And then.".to_owned(),
+    });
+    assert!(out.contains(&Output::Full { call: 17 }), "{out:?}");
+    assert_eq!(cut_in(&out), None);
+}
