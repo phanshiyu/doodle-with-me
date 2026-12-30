@@ -13,6 +13,8 @@
 7. **Say what it doesn't show.** Made-up voices aren't people, and ten cases aren't a thousand.
 8. **Private things stay private.** Real calls can help us find problems, on the computer they happened on and with permission. They never go into the repo and never decide a release.
 
+How the agent reads the board, and how that was scored, is in [the text map](text-map.md).
+
 ## What gets a score
 
 | Part | Cases | Scores |

@@ -33,6 +33,7 @@ You never have to repeat yourself, and your agent never hears the same thing twi
 
 ## Whose drawing is it
 
+- Your agent reads the board as [a small map made of text](text-map.md).
 - Your agent can only change what it drew. If you edit one of its shapes, that shape is yours.
 - Cmd+Z undoes your changes, never your agent's.
 - Reload the page and the board comes back.
