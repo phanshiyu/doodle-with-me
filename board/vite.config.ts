@@ -38,7 +38,12 @@ export default defineConfig({
       name: "excalidraw-fonts",
       apply: "build",
       async writeBundle(options) {
-        await cp(fonts, `${options.dir ?? "dist"}/fonts`, { recursive: true });
+        // Xiaolai, for Chinese handwriting, is more than half of the app by itself. Without it
+        // Chinese shows in a system font.
+        await cp(fonts, `${options.dir ?? "dist"}/fonts`, {
+          recursive: true,
+          filter: (from) => !from.startsWith(`${fonts}/Xiaolai`),
+        });
       },
     },
   ],

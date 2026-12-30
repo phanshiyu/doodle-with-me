@@ -37,7 +37,7 @@ The board page carries Excalidraw's fonts.
 
 | Font | Licence |
 | --- | --- |
-| Excalifont, Virgil, Nunito, Lilita One, Assistant, Liberation Sans, Cascadia Code, Xiaolai | SIL Open Font License 1.1 |
+| Excalifont, Virgil, Nunito, Lilita One, Assistant, Liberation Sans, Cascadia Code | SIL Open Font License 1.1 |
 | Comic Shanns | MIT |
 
 ## Not shipped
