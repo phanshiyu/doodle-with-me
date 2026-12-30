@@ -343,5 +343,5 @@ fn eval_seeing() {
         (practice.of, held.of),
         "{report}"
     );
-    assert!(millis < 20.0 && said / tellings.max(1) <= 20, "{report}");
+    assert!(millis < 20.0 && said / tellings.max(1) <= 15, "{report}");
 }

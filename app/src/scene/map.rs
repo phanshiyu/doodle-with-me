@@ -702,10 +702,11 @@ fn fault(sorted: &Sorted<'_>, fault: &Fault, write: &mut Write<'_>) -> String {
         "overlap" => format!("{first}/{second} overlap"),
         "covered" => format!("their drawing over {first}"),
         "words" if ids.len() > 1 => format!("{first} words lie on {second}: move {second}"),
-        "words" if problem.what.contains("missing") => {
-            format!("{first} words missing: redraw shorter")
+        // The other one begins "the words in"; board words can't come before that.
+        "words" if problem.what.starts_with("the words in ") => {
+            format!("{first} words don't fit: redraw shorter")
         }
-        "words" => format!("{first} words don't fit: redraw shorter"),
+        "words" => format!("{first} words missing: redraw shorter"),
         "loose_end" => format!("{first} loose: redraw"),
         "through" => format!("{first} runs through {second}"),
         "out_of_view" => format!("{first} out of their view"),
