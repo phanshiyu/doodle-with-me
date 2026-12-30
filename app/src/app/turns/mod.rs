@@ -11,7 +11,7 @@ use crate::domain::talk::Told;
 
 mod words;
 
-pub(crate) use words::{Words, classify, dangling, ends_sentence, first_real, scrap};
+pub(crate) use words::{Words, classify, dangling, ends_sentence, first_real, says_yes, scrap};
 
 /// Quiet after which the person has finished.
 const FINISHED_MS: u64 = 600;
@@ -300,6 +300,10 @@ struct Sentence {
 }
 
 impl Sentence {
+    fn is_question(&self) -> bool {
+        self.text.trim_end().ends_with(['?', '？'])
+    }
+
     /// The part of it that was really played, in words.
     fn heard(&self) -> String {
         if self.ended == Some(Ended::Played) {
@@ -578,9 +582,7 @@ impl Turns {
             .iter()
             .rev()
             .find(|sentence| !sentence.text.is_empty())
-            .is_some_and(|last| {
-                last.ended == Some(Ended::Played) && last.text.trim_end().ends_with(['?', '？'])
-            });
+            .is_some_and(|last| last.ended == Some(Ended::Played) && last.is_question());
         let nothing_else = !self.busy() && !self.live() && self.waiting.is_empty();
         if asked && nothing_else && self.mumble == Mumble::No {
             self.mumble = Mumble::ToTell;
@@ -625,6 +627,23 @@ impl Turns {
         self.sentences
             .iter()
             .any(|sentence| sentence.ended.is_none())
+    }
+
+    /// Whether the person is hearing a question, with nothing queued behind it. A "yes" over it
+    /// answers it.
+    fn asking(&self) -> bool {
+        let mut live = self.sentences.iter().filter(|s| s.ended.is_none());
+        live.next()
+            .is_some_and(|s| s.played_ms > 0 && s.is_question())
+            && live.next().is_none()
+    }
+
+    /// Such an answer waits for the question to end, so that what the agent is told they heard
+    /// of it is all of it.
+    fn answered_early(&self) -> bool {
+        self.live()
+            && !self.waiting.is_empty()
+            && self.waiting.iter().all(|r| classify(&r.text) == Words::Nod)
     }
 
     fn stop(&mut self, out: &mut Vec<Output>) {
@@ -841,9 +860,12 @@ impl Turns {
             self.interrupt(out);
         } else {
             // What was said over the agent without stopping it is dropped: a nod, or a few
-            // words speech wasn't sure of. If it had already finished, "yeah" is an answer.
+            // words speech wasn't sure of. If it had already finished, "yeah" is an answer, and
+            // so is a "yes" over the question it is finishing.
             if self.live() {
-                keep = keep && words == Words::Real && (sure || !scrap(text));
+                keep = keep
+                    && (words == Words::Real && (sure || !scrap(text))
+                        || says_yes(text) && self.asking());
             }
             if self.floor == Floor::Ducked && self.stretch.is_none() && self.closing.is_empty() {
                 self.floor = Floor::Free;
@@ -970,7 +992,7 @@ impl Turns {
 
     fn hook_asks(&mut self, clock: Clock, hook: u64, out: &mut Vec<Output>) {
         let (said, unsure) = Self::joined(&self.waiting);
-        let undecided = !self.held.is_empty();
+        let undecided = !self.held.is_empty() || self.answered_early();
         if self.listening.is_some() || self.hook.is_some() || undecided || said.is_empty() {
             let silent = self.waits == Waits::ForAnAnswer && self.quiet_all_round();
             if silent && self.listening.is_none() && self.hook.is_none() && said.is_empty() {
@@ -1227,7 +1249,7 @@ impl Turns {
         };
         let call = listening.call;
         let free = !self.busy() && self.hook.is_none();
-        let ready = free && !self.waiting.is_empty();
+        let ready = free && !self.waiting.is_empty() && !self.answered_early();
         let unclear = free && !ready && !listening.for_look && self.mumble == Mumble::ToTell;
         let patient = clock.now_ms < listening.until_ms;
         if patient && !ready && !unclear {

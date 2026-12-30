@@ -15,6 +15,8 @@ const NODS: &[&str] = &[
     "m", "mm", "mmm", "hm", "hmm", "mhm", "mhmm", "mmhm", "mm-hm", "mm-hmm", "uh-huh", "uh", "um",
     "yeah", "yep", "yes", "right", "okay", "ok", "嗯",
 ];
+/// The listening noises that also answer a yes-or-no question.
+const YESES: &[&str] = &["yeah", "yep", "yes", "right", "okay", "ok"];
 /// The same, when they come as two words.
 const NOD_PAIRS: &[(&str, &str)] = &[("i", "see"), ("uh", "huh")];
 /// Words a sentence doesn't end on.
@@ -45,6 +47,11 @@ pub(crate) fn classify(text: &str) -> Words {
         }
     }
     Words::Nod
+}
+
+/// Listening noises with a yes among them.
+pub(crate) fn says_yes(text: &str) -> bool {
+    classify(text) == Words::Nod && split(text).any(|word| YESES.contains(&word.as_str()))
 }
 
 pub(crate) fn dangling(text: &str) -> bool {

@@ -1161,3 +1161,130 @@ fn a_sound_that_answers_no_question_is_not_mentioned() {
     let mut sim = Sim::default();
     assert_eq!(mumbled_after(&mut sim, 1, "This is the queue."), None);
 }
+
+/// Queues a sentence and lets the person hear the start of it.
+fn sounding(sim: &mut Sim, call: u64, text: &str) -> u64 {
+    let sentence = sim.say(call, text);
+    sim.give(Input::Progress {
+        sentence,
+        played_ms: 100,
+    });
+    sentence
+}
+
+#[test]
+fn a_yes_over_the_last_question_is_an_answer() {
+    for yes in ["Yes.", "yeah", "yep", "okay", "Ok.", "Right.", "mm, yes"] {
+        let mut sim = Sim::default();
+        let n = sounding(&mut sim, 1, "Shall I add a cache?");
+        sim.give(listen(2));
+        sim.remark(yes);
+        assert!(!stopped(&sim.out), "{yes}");
+        // The question is heard to its end before the answer is handed over.
+        assert_eq!(listened(&sim.out), None, "{yes}");
+        let out = sim.give(Input::Played { sentence: n });
+        assert_eq!(
+            listened(&out),
+            Some(said(yes, "Shall I add a cache?")),
+            "{yes}"
+        );
+    }
+}
+
+#[test]
+fn other_nods_over_a_question_are_dropped() {
+    for (sentence, nod) in [
+        ("Shall I add a cache?", "mm-hm"),
+        ("Shall I add a cache?", "I see"),
+        ("I will add a cache.", "yes"),
+    ] {
+        let mut sim = Sim::default();
+        let n = sounding(&mut sim, 1, sentence);
+        sim.remark(nod);
+        sim.give(Input::Played { sentence: n });
+        sim.give(listen(2));
+        assert_eq!(listened(&sim.pass(3_000)), None, "{sentence} {nod}");
+    }
+}
+
+#[test]
+fn a_yes_over_a_question_with_more_behind_it_is_dropped() {
+    let mut sim = Sim::default();
+    let first = sounding(&mut sim, 1, "Shall I add a cache?");
+    let second = sim.say(2, "It sits here.");
+    sim.remark("yes");
+    sim.give(Input::Played { sentence: first });
+    sim.give(Input::Played { sentence: second });
+    sim.give(listen(3));
+    assert_eq!(listened(&sim.pass(3_000)), None);
+}
+
+#[test]
+fn a_yes_before_a_question_is_heard_is_dropped() {
+    let mut sim = Sim::default();
+    let n = sim.say(1, "Shall I add a cache?");
+    sim.remark("yes");
+    sim.give(Input::Played { sentence: n });
+    sim.give(listen(2));
+    assert_eq!(listened(&sim.pass(3_000)), None);
+}
+
+#[test]
+fn a_hook_waits_for_the_question_to_end_too() {
+    let mut sim = Sim::default();
+    let n = sounding(&mut sim, 1, "Shall I add a cache?");
+    sim.remark("yes");
+    let out = sim.give(Input::HookAsks { hook: 1 });
+    assert_eq!(hooked(&out), Some(Vec::new()));
+    sim.give(Input::Played { sentence: n });
+    let out = sim.give(Input::HookAsks { hook: 2 });
+    let told = hooked(&out).unwrap_or_default();
+    assert_eq!(told.first().and_then(|t| t.said.as_deref()), Some("yes"));
+}
+
+#[test]
+fn a_yes_then_more_words_stops_the_question() {
+    let mut sim = Sim::default();
+    sounding(&mut sim, 1, "Shall I add a cache?");
+    sim.talk();
+    sim.pass(200);
+    sim.partial("Yes.");
+    assert!(!stopped(&sim.out));
+    sim.partial("Yes, and a queue.");
+    assert!(stopped(&sim.out));
+    sim.quiet("Yes, and a queue.");
+    sim.give(listen(2));
+    let told = listened(&sim.pass(2_000)).and_then(|t| t.said);
+    assert_eq!(told.as_deref(), Some("Yes, and a queue."));
+}
+
+#[test]
+fn a_yes_then_a_real_cut_in_keeps_both() {
+    let mut sim = Sim::default();
+    sounding(&mut sim, 1, "Shall I add a cache?");
+    sim.remark("yes");
+    sim.talk();
+    sim.pass(200);
+    sim.partial("Wait, not there.");
+    assert!(stopped(&sim.out));
+    sim.quiet("Wait, not there.");
+    sim.give(listen(2));
+    let told = listened(&sim.pass(2_000)).and_then(|t| t.said);
+    assert_eq!(told.as_deref(), Some("yes Wait, not there."));
+}
+
+#[test]
+fn an_unsure_yes_over_a_question_arrives_as_unsure() {
+    let mut sim = Sim::default();
+    let n = sounding(&mut sim, 1, "Shall I add a cache?");
+    sim.talk();
+    sim.pass(200);
+    sim.settle("Yes.", false);
+    sim.pass(2_000);
+    sim.give(Input::Played { sentence: n });
+    let told = listened(&sim.give(listen(2)));
+    assert_eq!(
+        told.map(|t| (t.said, t.unsure)),
+        Some((Some("Yes.".to_owned()), true))
+    );
+}

@@ -15,17 +15,27 @@ Interruptions are easy to get wrong, so we wrote the rules down in `turns/Turns.
 - your agent is only told about remarks that have words
 - your agent never starts talking over you
 - if you say "yeah" just as it finishes, that counts as an answer
+- a "yes" while it is still asking its last question counts too, and it hears it once the question is over
 - nothing gets stuck on quiet
 
-To run it you need Java and `tla2tools.jar`:
+To run it you need Java and `tla2tools.jar`. The check is in two parts, because checking that things happen in the end takes far more memory than checking that nothing bad happens.
 
 ```sh
-cd models/turns && java -cp tla2tools.jar tlc2.TLC -workers auto Turns.tla
-python3 models/mutate.py java tla2tools.jar
+cd models/turns
+java -cp tla2tools.jar tlc2.TLC -workers auto -config Turns.cfg Turns.tla
+java -cp tla2tools.jar tlc2.TLC -workers auto -config Live.cfg -lncheck final Turns.tla
+cd ../.. && python3 models/mutate.py java tla2tools.jar
 ```
 
-The first takes about five minutes. The second breaks the rules on purpose, one at a time, and complains if TLC doesn't notice.
+The last one breaks the rules on purpose, one at a time, and complains if TLC doesn't notice.
 
-If you change the rules, also run the first one with `-config Full.cfg`. It tries longer conversations and took 50 minutes on a busy Mac mini: 2,229,864 situations, no problems (27 December 2026). That was before the rules about noise, which have only had the first, shorter check: 390,640 situations, no problems.
+| Config | What it checks | Sentences, remarks, messages on the way, ticks to noise, hooks that die | Situations |
+| --- | --- | --- | --- |
+| `Turns.cfg` | that nothing bad happens | 2, 2, 5, 3, 1 | 1,121,014, no problems in 7 minutes (30 December 2026) |
+| `Live.cfg` | that everything that should happen does | 1, 2, 4, 2, 1 | 143,795, no problems in 7 minutes (30 December 2026) |
+
+So what should happen in the end is checked on the smaller size only, with one sentence. At the size of `Turns.cfg` TLC was still checking it after 50 minutes and we stopped it.
+
+`Full.cfg` tries longer conversations. It hasn't been run since a yes over a question was added. Its last run took 50 minutes on a busy Mac mini: 2,229,864 situations, no problems (27 December 2026), before the rules about noise.
 
 It doesn't check timing, what the words mean or how the drawing looks.

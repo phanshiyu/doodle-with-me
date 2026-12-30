@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
 """Breaks one guard of the turn-taking model at a time. The checker must object to every one.
+A break that only a temporal property can notice is checked with Live.cfg, the rest with Turns.cfg.
 
-usage: mutate.py JAVA TLA2TOOLS_JAR
+usage: mutate.py JAVA TLA2TOOLS_JAR [RULE]
+With a rule, only the breaks that rule has to notice.
 """
 import pathlib, subprocess, sys, tempfile
 
 HERE = pathlib.Path(__file__).parent / "turns"
 SPEC, CONFIG = (HERE / "Turns.tla").read_text(), (HERE / "Turns.cfg").read_text()
-SMALL = CONFIG.replace("MaxSentences = 3", "MaxSentences = 2").replace("MaxRemarks = 3", "MaxRemarks = 2")
+LIVE = (HERE / "Live.cfg").read_text()
 CASES = [
-    ("a nod after the agent finished is dropped", 'kept == final # "none" /\\ ~Live', 'kept == final # "none" /\\ floor # "ducked"', "NoAnswerIsLost"),
+    ("a nod after the agent finished is dropped", '(~Live \\/ answers) IN', '(floor # "ducked" \\/ answers) IN', "NoAnswerIsLost"),
+    ("a yes over a question is dropped", '(~Live \\/ answers) IN', '~Live IN', "YesToAQuestionIsKept"),
+    ("listen gets the yes while the question plays", "/\\ ~Early(Ready)\n  /\\ tooSoon' = (tooSoon \\/ Early(Ready))\n  /\\ HandOver", "/\\ tooSoon' = (tooSoon \\/ Early(Ready))\n  /\\ HandOver", "QuestionEndsFirst"),
+    ("listen never hands an early yes over", "/\\ ~Early(Ready)\n  /\\ tooSoon' = (tooSoon \\/ Early(Ready))\n  /\\ HandOver", "/\\ ~(Ready \\subseteq early)\n  /\\ tooSoon' = (tooSoon \\/ Early(Ready))\n  /\\ HandOver", "AllWordsArrive"),
+    ("a hook gets the yes while the question plays", "hook' = Ready\n  /\\ ~Early(Ready)\n", "hook' = Ready\n", "QuestionEndsFirst"),
     ("the page plays a sentence that was stopped", "(IF m.n > pageDead THEN Append(line, m.n) ELSE line)", "Append(line, m.n)", "StoppedStaysStopped"),
     ("stop leaves the queue alone", "line' = SelectSeq(line, LAMBDA n : n > m.n)", "line' = line", "StoppedStaysStopped"),
     ("a waiting listen is left waiting on words that went out", 'THEN agent\' = "away" /\\ aside\' = "told"\n  ELSE', 'THEN aside\' = "owed" /\\ UNCHANGED agent\n  ELSE', "NeverBothWait"),
@@ -24,7 +30,7 @@ CASES = [
     ("unsure words stop at the first reading", '(w \\in Doubt /\\ w = words))\n          THEN', "w \\in Doubt)\n          THEN", "UnsureNeverStopsAlone"),
     ("sure words over noise do not stop", ' \\/ Live) /\\ (w', ') /\\ (w', "SureWordsStop"),
     ("the voice stays ducked under noise", "/\\ ticks' = Patience\n               THEN floor' = \"free\" /\\ Post", "/\\ FALSE\n               THEN floor' = \"free\" /\\ Post", "SoundGivesVoiceBack"),
-    ("a remark without words is handed over", 'kept == final # "none" /\\ ~Live', "kept == ~Live", "OnlyWordsAreTold"),
+    ("a remark without words is handed over", 'kept == final # "none" /\\ (~Live \\/ answers)', "kept == ~Live", "OnlyWordsAreTold"),
     ("the sound is forgotten at each pause", "sound' = IF open' = {} THEN {} ELSE sound", "sound' = {}", "OpenWordsKeepTheirSound"),
     ("a finished remark stays in the sound", '''sound' = IF person = "talking" THEN {remark} ELSE {}''', "UNCHANGED sound", "FinishedIsForgotten"),
     ("a nod never hands the floor back", 'Post([kind |-> "resume", n |-> sentence])\n     ELSE', "UNCHANGED chan\n     ELSE", "PageAgrees"),
@@ -34,16 +40,19 @@ CASES = [
     ("words given to a dying hook are forgotten", "/\\ deaths' = deaths + 1 /\\ hook' = {}\n  /\\ UNCHANGED <<mumble, quietly, dropped, speech,",
      "/\\ deaths' = deaths + 1 /\\ hook' = {} /\\ waiting' = waiting \\ hook\n  /\\ UNCHANGED <<mumble, quietly, dropped, person, ticks, words, remark, open, sound,", "AllWordsArrive"),
 ]
-java, jar = sys.argv[1:]
+java, jar, *only = sys.argv[1:]
 bad = 0
 for name, old, new, rule in CASES:
+    if only and rule not in only:
+        continue
     if SPEC.count(old) != 1:
         raise SystemExit(f"{name}: the guard is no longer in the model")
     with tempfile.TemporaryDirectory() as folder:
         d = pathlib.Path(folder)
         (d / "Turns.tla").write_text(SPEC.replace(old, new))
-        head = SMALL.split("INVARIANTS")[0]
-        section = "PROPERTIES" if rule in CONFIG.split("PROPERTIES")[1] else "INVARIANTS"
+        live = rule in LIVE.split("PROPERTIES")[1]
+        head = LIVE.split("PROPERTIES")[0] if live else CONFIG.split("INVARIANTS")[0]
+        section = "PROPERTIES" if live else "INVARIANTS"
         (d / "Turns.cfg").write_text(f"{head}{section}\n  {rule}\nCHECK_DEADLOCK FALSE\n")
         run = subprocess.run([java, "-Xmx1g", "-XX:+UseParallelGC", "-cp", jar, "tlc2.TLC", "-workers", "4", "Turns.tla"],
                              cwd=d, capture_output=True, text=True, timeout=900)
