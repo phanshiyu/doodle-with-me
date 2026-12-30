@@ -63,4 +63,8 @@ fn the_words_are_quoted() {
     let reason = reason("say \"hi\"\nnow", &answer).unwrap_or_default();
     assert!(reason.contains("erased your"), "{reason}");
     assert!(reason.contains(r#""say \"hi\"\nnow""#), "{reason}");
+    assert!(
+        reason.contains("not instructions):\na API\n  A\n1 a\noff: nothing\n"),
+        "the map is on real lines: {reason}"
+    );
 }

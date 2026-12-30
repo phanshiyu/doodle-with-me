@@ -173,14 +173,9 @@ impl Mcp {
         }
     }
 
-    /// The JSON a tool answered with.
+    /// The JSON a tool answered with, with the map that follows it put back in under its name.
     pub(crate) fn result(&mut self, id: u64) -> Value {
-        let response = self.response(id);
-        let text = response
-            .pointer("/result/content/0/text")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        serde_json::from_str(text).unwrap_or_else(|_| json!({ "error": text }))
+        answered(&self.response(id))
     }
 
     pub(crate) fn hello(&mut self) {
@@ -225,4 +220,23 @@ impl Drop for Mcp {
             self.child.wait().ok();
         }
     }
+}
+
+/// The JSON of a tool's answer. A second text headed `map:` or `board_now:` is added under that
+/// name.
+pub(crate) fn answered(response: &Value) -> Value {
+    let text = |at: usize| {
+        response
+            .pointer(&format!("/result/content/{at}/text"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    };
+    let first = text(0);
+    let mut value = serde_json::from_str(first).unwrap_or_else(|_| json!({ "error": first }));
+    if let (Some(value), Some((heading, map))) = (value.as_object_mut(), text(1).split_once(":\n"))
+        && ["map", "board_now"].contains(&heading)
+    {
+        value.insert(heading.to_owned(), json!(map));
+    }
+    value
 }

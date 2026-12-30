@@ -798,8 +798,21 @@ fn ended() -> Value {
     text(&json!({ "ended": true }), false)
 }
 
+/// What follows the JSON, each as its own block.
+#[derive(Default)]
+struct After {
+    /// The board's map under its heading. Inside the JSON its lines would arrive as `\n`.
+    map: Option<String>,
+    pictures: Vec<Picture>,
+}
+
+/// The map's block.
+fn headed(heading: &str, map: &str) -> String {
+    format!("{heading}:\n{map}")
+}
+
 /// The words and what was done on the board, and the picture if one goes along.
-fn about(told: Told, news: News, value: &mut serde_json::Map<String, Value>) -> Vec<Picture> {
+fn about(told: Told, news: News, value: &mut serde_json::Map<String, Value>) -> After {
     if let Some(said) = told.said {
         value.insert("said".to_owned(), Value::String(said));
         if told.unsure {
@@ -819,28 +832,31 @@ fn about(told: Told, news: News, value: &mut serde_json::Map<String, Value>) -> 
     board_news(news, value)
 }
 
-/// What the person did on the board, and the pictures of it.
-fn board_news(news: News, value: &mut serde_json::Map<String, Value>) -> Vec<Picture> {
+/// What the person did on the board, the board's map if it is due, and the pictures.
+fn board_news(news: News, value: &mut serde_json::Map<String, Value>) -> After {
     if !news.on_board.is_empty() {
         value.insert("on_board".to_owned(), json!(news.on_board));
     }
     if let Some(note) = news.note {
         value.insert("note".to_owned(), Value::String(note));
     }
-    if let Some(board) = news.board {
-        value.insert("board_now".to_owned(), Value::String(board));
-    }
     if !news.not_drawn.is_empty() {
         value.insert("not_drawn".to_owned(), json!(news.not_drawn));
     }
-    news.pictures
+    After {
+        map: news.board.map(|board| headed("board_now", &board)),
+        pictures: news.pictures,
+    }
 }
 
-/// A result, with any pictures of the board after it, each under its line.
-fn pictured(value: &Value, pictures: Vec<Picture>) -> Value {
+/// A result, with the map and any pictures of the board after it, each picture under its line.
+fn pictured(value: &Value, after: After) -> Value {
     let mut result = text(value, false);
     if let Some(content) = result.get_mut("content").and_then(Value::as_array_mut) {
-        for picture in pictures {
+        if let Some(map) = after.map {
+            content.push(json!({ "type": "text", "text": map }));
+        }
+        for picture in after.pictures {
             content.push(json!({ "type": "text", "text": picture.line }));
             content.push(json!({ "type": "image", "data": picture.png, "mimeType": "image/png" }));
         }
@@ -851,15 +867,14 @@ fn pictured(value: &Value, pictures: Vec<Picture>) -> Value {
 fn cut_in(told: Told, news: News) -> Value {
     let mut value = serde_json::Map::new();
     value.insert("cut_in".to_owned(), Value::Bool(true));
-    let pictures = about(told, news, &mut value);
-    pictured(&Value::Object(value), pictures)
+    let after = about(told, news, &mut value);
+    pictured(&Value::Object(value), after)
 }
 
 fn looked(answer: Looked) -> Value {
     match answer {
         Looked::Saw(look) => {
             let mut value = serde_json::Map::new();
-            value.insert("map".to_owned(), Value::String(look.map));
             if let Some(changed) = look.changed {
                 value.insert("changed".to_owned(), json!(changed));
             }
@@ -869,8 +884,11 @@ fn looked(answer: Looked) -> Value {
             if let Some(text) = look.text {
                 value.insert("text".to_owned(), Value::String(text));
             }
-            let value = Value::Object(value);
-            pictured(&value, look.pictures)
+            let after = After {
+                map: Some(headed("map", &look.map)),
+                pictures: look.pictures,
+            };
+            pictured(&Value::Object(value), after)
         }
         Looked::CutIn(told, news) => cut_in(told, news),
         Looked::Refused(why) => failure(&why),
@@ -948,8 +966,8 @@ fn listened(answer: Listened) -> Value {
     if told.said.is_none() && told.answer_first.is_none() && !told.unclear {
         value.insert("nothing_yet".to_owned(), Value::Bool(true));
     }
-    let pictures = about(*told, news, &mut value);
-    pictured(&Value::Object(value), pictures)
+    let after = about(*told, news, &mut value);
+    pictured(&Value::Object(value), after)
 }
 
 fn sayed(mut answer: Sayed, extra: usize) -> Value {
@@ -968,8 +986,8 @@ fn sayed(mut answer: Sayed, extra: usize) -> Value {
             if !notes.is_empty() {
                 value.insert("notes".to_owned(), json!(notes));
             }
-            let pictures = board_news(news, &mut value);
-            pictured(&Value::Object(value), pictures)
+            let after = board_news(news, &mut value);
+            pictured(&Value::Object(value), after)
         }
         Sayed::CutIn(told, news) => cut_in(told, news),
         Sayed::Refused(why) => failure(&why),
@@ -1058,6 +1076,28 @@ mod tests {
             told.contains("the other 2 in your next sentences"),
             "{told}"
         );
+    }
+
+    #[test]
+    fn the_map_comes_as_its_own_text() {
+        let news = News {
+            board: Some("a \"API\"\n  A\n1 a".to_owned()),
+            ..News::default()
+        };
+        let answer = sayed(
+            Sayed::Queued {
+                notes: Vec::new(),
+                news,
+            },
+            0,
+        );
+        assert_eq!(
+            answer.pointer("/content/1/text"),
+            Some(&json!("board_now:\na \"API\"\n  A\n1 a")),
+            "{answer}"
+        );
+        let first = answer.pointer("/content/0/text").map(Value::to_string);
+        assert!(!first.unwrap_or_default().contains("board_now"), "{answer}");
     }
 
     /// A plan's answer says each name once, so that it stays short.

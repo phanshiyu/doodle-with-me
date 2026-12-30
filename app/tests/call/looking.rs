@@ -68,17 +68,16 @@ fn off(look: &Value) -> &str {
 
 /// The picture in a tool's answer, if one came.
 fn picture(response: &Value) -> Option<&str> {
-    let image = response.pointer("/result/content/2")?;
+    let content = response.pointer("/result/content")?.as_array()?;
+    let image = content
+        .iter()
+        .find(|block| block.get("type") == Some(&json!("image")))?;
     assert_eq!(image.get("mimeType"), Some(&json!("image/png")));
     image.get("data")?.as_str()
 }
 
 fn said(response: &Value) -> Value {
-    let text = response
-        .pointer("/result/content/0/text")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    serde_json::from_str(text).unwrap_or_default()
+    crate::mcp::answered(response)
 }
 
 /// The person's red box over the middle of the agent's first.
