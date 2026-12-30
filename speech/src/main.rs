@@ -179,6 +179,8 @@ fn voice_for(
         });
     }
     if let Some(spare) = spare {
+        // Out of memory before the other goes in: a small computer can't hold both.
+        drop(speaker);
         return Ok(Voiced {
             speaker: load(&spare)?,
             why: format!(
