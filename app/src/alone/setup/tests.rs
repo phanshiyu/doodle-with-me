@@ -623,3 +623,11 @@ fn a_refused_login_item_leaves_nothing_half_set_up() {
     assert_eq!(set_up_as(&newer, Some(Way::Stdio), "y\n").0, Ok(true));
     starts_the_program(&home, "0.2.0");
 }
+
+#[test]
+fn espeak_is_asked_for_only_when_kokoro_can_be_used() {
+    use super::install::needs_espeak;
+    assert!(needs_espeak(None), "it is the default voice's spare");
+    assert!(needs_espeak(Some("kokoro-heart")));
+    assert!(!needs_espeak(Some("chatterbox")));
+}

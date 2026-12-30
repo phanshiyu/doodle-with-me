@@ -16,7 +16,7 @@ npx doodle-with-me
 
 Also:
 
-- `npx doodle-with-me check` tries everything and says what is wrong in plain words: microphone, speaker, models, espeak-ng, Claude Code, the hook.
+- `npx doodle-with-me check` tries everything and says what is wrong in plain words: microphone, speaker, models, espeak-ng (unless you chose Chatterbox alone), Claude Code, the hook.
 - `npx doodle-with-me remove` takes out all of it, and only what it added. It asks before deleting models and saved calls. It can only offer the calls saved in the folder you run it in; the others stay with their projects.
 - If nothing else has touched your `settings.json` since setup, remove puts it back byte for byte. If something has, it takes out only our entries and says so. `~/.claude.json` is written by the `claude` command, so its layout may differ.
 - `npx doodle-with-me calls` lists the calls saved in this project and deletes the ones you pick.

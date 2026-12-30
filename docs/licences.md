@@ -42,4 +42,4 @@ The board page carries Excalidraw's fonts.
 
 ## Not shipped
 
-espeak-ng turns words into sounds for the voice. It is GPL, so we don't ship it. Setup offers to run `brew install espeak-ng`, and the voice runs it as a program of its own.
+espeak-ng turns words into sounds for the voice. It is GPL, so we don't ship it. Setup offers to run `brew install espeak-ng`, and the voice runs it as a program of its own. Only Kokoro uses it, so with `--voice chatterbox` it isn't asked for.

@@ -20,6 +20,12 @@ const ESPEAK: [&str; 3] = [
     "/usr/bin/espeak-ng",
 ];
 
+/// Whether the voice chosen may need espeak-ng: only Kokoro uses it, and it is the spare of the
+/// default voice too.
+pub(super) fn needs_espeak(voice: Option<&str>) -> bool {
+    voice != Some("chatterbox")
+}
+
 pub(super) fn espeak() -> bool {
     ESPEAK.iter().any(|place| Path::new(place).is_file()) || on_path("espeak-ng")
 }
@@ -421,8 +427,8 @@ fn models(
         .map_err(|error| format!("cannot run {}: {error}", machine.speech().display()))
 }
 
-fn voice(talk: &mut Talk<'_>) {
-    if espeak() {
+fn voice(talk: &mut Talk<'_>, asked: Option<&str>) {
+    if !needs_espeak(asked) || espeak() {
         return;
     }
     talk.say(
@@ -491,7 +497,7 @@ pub(super) fn setup(
         talk.say("The models aren't all here yet. Run setup again and it carries on.");
         return Ok(false);
     }
-    voice(talk);
+    voice(talk, plan.voice.as_deref());
     talk.say("\nReady. In Claude Code, say \"doodle with me\". Sessions that are already open need a restart.");
     Ok(true)
 }

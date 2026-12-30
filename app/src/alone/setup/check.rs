@@ -11,7 +11,7 @@ use crate::infra::speech;
 
 use super::claude::Server;
 use super::files;
-use super::install::{espeak, our_server};
+use super::install::{espeak, needs_espeak, our_server};
 use super::local;
 use super::settings;
 use super::{Machine, Talk};
@@ -120,13 +120,18 @@ fn skill(machine: &Machine) -> Found {
     }
 }
 
+/// The voice the person chose at setup, if they did.
+fn chosen_voice(machine: &Machine) -> Option<String> {
+    files::load(&machine.record())
+        .ok()
+        .flatten()
+        .and_then(|record| record.voice)
+}
+
 /// Loads the models, has the voice say a few words, and plays them.
 fn voice(machine: &Machine) -> Found {
     let file = std::env::temp_dir().join(format!("doodle-check-{}.wav", std::process::id()));
-    let chosen = files::load(&machine.record())
-        .ok()
-        .flatten()
-        .and_then(|record| record.voice);
+    let chosen = chosen_voice(machine);
     let mut job = vec![OsStr::new("--check"), OsStr::new("--say"), file.as_os_str()];
     if let Some(voice) = &chosen {
         job.extend([OsStr::new("--voice"), OsStr::new(voice)]);
@@ -203,13 +208,15 @@ pub(super) fn run(machine: &Machine, talk: &mut Talk<'_>) -> bool {
     let (microphone, speaker) = sound();
     report(talk, "microphone", microphone);
     report(talk, "speaker", speaker);
-    report(
-        talk,
-        "espeak-ng",
-        espeak()
-            .then(|| "found".to_owned())
-            .ok_or_else(|| "missing: brew install espeak-ng".to_owned()),
-    );
+    if needs_espeak(chosen_voice(machine).as_deref()) {
+        report(
+            talk,
+            "espeak-ng",
+            espeak()
+                .then(|| "found".to_owned())
+                .ok_or_else(|| "missing: brew install espeak-ng".to_owned()),
+        );
+    }
     report(talk, "Claude Code", machine.claude.version());
     report(talk, "tools", tools(machine));
     report(talk, "hook", hook(machine));
