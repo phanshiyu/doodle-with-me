@@ -22,6 +22,8 @@ const MOVED: f64 = 24.0;
 const MERGED: usize = 3;
 /// The most names one line lists.
 const MOST_NAMED: usize = 4;
+/// Said when a pasted image is too large to keep.
+const LOST: &str = "an image they pasted is too large to keep: it is gone if the page reloads";
 /// Said after anything read from a freehand stroke.
 const GUESS: &str = " (guess)";
 
@@ -31,6 +33,8 @@ pub(crate) struct Changes {
     touched: Vec<(String, Option<Thing>)>,
     /// Changes past the most that are remembered.
     uncounted: usize,
+    /// Images they pasted that are too large to keep.
+    lost: usize,
 }
 
 /// What there is to tell.
@@ -402,6 +406,11 @@ fn altered(things: &[Thing], was: &Thing, now: &Thing) -> Option<String> {
 }
 
 impl Scene {
+    /// An image they pasted is too large to keep. The agent is told with the next news.
+    pub(crate) const fn image_lost(&mut self) {
+        self.news.lost = self.news.lost.saturating_add(1);
+    }
+
     /// Remembers how things were before the person first touches them. The board is read once,
     /// however many there are.
     pub(super) fn news_about(&mut self, units: &[String]) {
@@ -432,7 +441,7 @@ impl Scene {
     /// Tells what the person has done since the last telling, and forgets it.
     pub(crate) fn tell(&mut self) -> Told {
         let held = std::mem::take(&mut self.news);
-        if held.touched.is_empty() {
+        if held.touched.is_empty() && held.lost == 0 {
             return Told::default();
         }
         let things = self.things();
@@ -518,6 +527,9 @@ impl Scene {
             lines.push(format!("and {more} more changes"));
             needs_picture = true;
         }
+        if held.lost > 0 {
+            lines.push(LOST.to_owned());
+        }
         let changed: Vec<String> = held.touched.iter().map(|(id, _)| id.clone()).collect();
         Told {
             lines,
@@ -531,6 +543,7 @@ impl Scene {
     pub(crate) fn untell(&mut self, held: Changes) {
         let newer = std::mem::replace(&mut self.news, held);
         self.news.uncounted = self.news.uncounted.saturating_add(newer.uncounted);
+        self.news.lost = self.news.lost.saturating_add(newer.lost);
         for (id, was) in newer.touched {
             if !self.news.touched.iter().any(|(known, _)| *known == id) {
                 self.news.touched.push((id, was));

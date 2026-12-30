@@ -592,6 +592,7 @@ impl<O: Outside> Session<O> {
                     tracing::warn!(bytes = data.len(), "an image was not kept");
                 }
             }
+            FromPage::ImageLost { .. } => self.scene.image_lost(),
             FromPage::Picture { id, pngs } if id > OWN => {
                 // Ones asked for before their latest change show an older board.
                 let Some(live) = &self.live else { return };

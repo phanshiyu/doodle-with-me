@@ -23,6 +23,7 @@
     {"type": "drawn", "changed": [{"id": "s2", "type": "rectangle", "version": 2, "x": 520, "y": 200, "width": 180, "height": 90}], "removed": [], "left": ["p1"], "stepped": [{"step": "s12", "back": true}]},
     {"type": "view", "x": 0, "y": 0, "width": 1280, "height": 640},
     {"type": "picture", "id": 3, "pngs": ["iVBORw0KGgo="]},
-    {"type": "image", "id": "f1", "data": "data:image/png;base64,iVBORw0KGgo="}
+    {"type": "image", "id": "f1", "data": "data:image/png;base64,iVBORw0KGgo="},
+    {"type": "image_lost", "id": "f2"}
   ]
 }

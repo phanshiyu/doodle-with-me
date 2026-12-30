@@ -148,4 +148,6 @@ export type ToApp =
   | { type: "drawn"; changed: WireElement[]; removed: string[]; left?: string[]; stepped?: Stepped[] }
   | { type: "view"; x: number; y: number; width: number; height: number }
   | { type: "picture"; id: number; pngs: string[] }
-  | { type: "image"; id: string; data: string };
+  | { type: "image"; id: string; data: string }
+  // A pasted image too large to send even made smaller: the app has no file for it.
+  | { type: "image_lost"; id: string };

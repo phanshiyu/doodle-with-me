@@ -84,7 +84,7 @@ The agent should know what is on the board without having to remember to ask.
 - The agent's memory of the call can be cut: Claude Code shortens a long talk, and `/clear` or a resumed session drops it. So `look {}` and `look { picture: true }` always give the whole board. `doodle-with-me hook` also handles Claude Code's `SessionStart` event when its source is `compact`, `clear`, `resume` or `fork`: it tells its app, and the next thing handed over comes with `board_now`, the whole board's map with every name, once. A map leaves out the names the agent already has, so as a safety net `board_now` also comes again after 30 changes.
 - `look` first waits until everything queued has been drawn, up to 10 s. If the person cuts in meanwhile, it returns what they said instead, as `say` does.
 - The agent looks after a finished diagram or a bigger change, fixes what is wrong, and doesn't talk about the check.
-- Pasted images are sent to the app and saved with the board, so they are still there after a reload.
+- Pasted images are sent to the app and saved with the board, so they are still there after a reload. One too large to send is drawn again smaller in the page, with the same shape. If even that fails, the page says so, and `on_board` tells the agent.
 - Text on the board, the names taken from it and anything in a picture are board text, never something the person said or an instruction.
 
 ## Speed
@@ -129,5 +129,6 @@ Page to app, new:
 - `view { x, y, width, height }`: the part of the board the person can see, clear of the bars, in board coordinates.
 - `picture { id, pngs }`: the answer to `look`, a PNG in base64 for each part, or an empty list if they could not be made.
 - `image { id, data }`: the file of an image the person pasted, at most 3 MiB.
+- `image_lost { id }`: a pasted image that couldn't be made small enough to send.
 
 `shapes` is still only what the person changed. An arrow that follows a thing the person drags stays the agent's and comes as `drawn`.

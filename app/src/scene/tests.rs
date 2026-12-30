@@ -784,3 +784,21 @@ fn a_look_in_the_middle_names_the_moves_and_erasures_still_to_come() {
 }
 
 mod map;
+
+#[test]
+fn an_image_too_large_to_keep_is_told_once() {
+    let mut scene = Scene::default();
+    scene.image_lost();
+    let told = scene.tell();
+    assert!(
+        told.lines
+            .iter()
+            .any(|line| line.contains("too large to keep")),
+        "{:?}",
+        told.lines
+    );
+    // Told again if it never arrived, and only until it has.
+    scene.untell(told.held);
+    assert_eq!(scene.tell().lines.len(), 1);
+    assert_eq!(scene.tell().lines.len(), 0);
+}

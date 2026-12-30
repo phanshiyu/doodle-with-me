@@ -441,6 +441,10 @@ pub(crate) enum FromPage {
         id: String,
         data: String,
     },
+    /// A pasted image too large to send, even made smaller. There is no file of it here.
+    ImageLost {
+        id: String,
+    },
 }
 
 /// The most shapes one message may change or remove.
@@ -487,6 +491,7 @@ impl FromPage {
                 let together: usize = pngs.iter().map(String::len).sum();
                 pngs.len() <= MOST_PARTS && together <= MOST_PICTURES
             }
+            Self::ImageLost { id: file } => id(file),
             Self::Image { id: file, data } => {
                 id(file) && data.len() <= MOST_IMAGE && data.starts_with("data:image/")
             }

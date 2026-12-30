@@ -217,6 +217,7 @@ const toApp: Read<ToApp> = (value) => {
     "view",
     "picture",
     "image",
+    "image_lost",
   )(f["type"]);
   switch (type) {
     case "join":
@@ -249,6 +250,8 @@ const toApp: Read<ToApp> = (value) => {
       return { type, id: count(f["id"]), pngs: list(text)(f["pngs"]) };
     case "image":
       return { type, id: text(f["id"]), data: text(f["data"]) };
+    case "image_lost":
+      return { type, id: text(f["id"]) };
   }
 };
 

@@ -522,7 +522,10 @@ impl<O: Outside> Session<O> {
                 self.scene.drawn(changed, &removed);
                 self.save_board();
             }
-            FromPage::View { .. } | FromPage::Picture { .. } | FromPage::Image { .. } => {
+            FromPage::View { .. }
+            | FromPage::Picture { .. }
+            | FromPage::Image { .. }
+            | FromPage::ImageLost { .. } => {
                 self.page_shows(message);
             }
         }
