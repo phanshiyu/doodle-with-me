@@ -287,12 +287,21 @@ function table(mark: Mark): Element[] {
     textAlign: "left",
   });
   if (text === undefined) return rule === undefined ? [] : [rule];
-  const high = text.height / Math.max(1, rows.length);
+  // A long line comes wrapped, so one row may take several lines of the text.
+  const lines = words.map((word) => word.split("\n"));
+  const high = text.height / Math.max(1, lines.flat().length);
+  let above = 0;
   const strikes = rows.flatMap((row, i) => {
+    const first = above;
+    const own = lines[i] ?? [];
+    above += own.length;
     if (!row.startsWith("~")) return [];
-    const wide = textElement(words[i] ?? "", ROWS)?.width ?? 0;
-    const y = top + 6 + high * (i + 0.5);
-    return linear("line", `${mark.shape}~strike${String(i)}`, mark.x + 12, y, [[0, 0], [wide, 0]], { stroke: INK, smooth: false }) ?? [];
+    return own.flatMap((part, j) => {
+      const wide = textElement(part, ROWS)?.width ?? 0;
+      const y = top + 6 + high * (first + j + 0.5);
+      const id = `${mark.shape}~strike${String(i)}${j === 0 ? "" : `-${String(j)}`}`;
+      return linear("line", id, mark.x + 12, y, [[0, 0], [wide, 0]], { stroke: INK, smooth: false }) ?? [];
+    });
   });
   return [...(rule === undefined ? [] : [rule]), { ...text, x: mark.x + 12, y: top + 6 }, ...strikes];
 }

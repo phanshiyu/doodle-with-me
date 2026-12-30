@@ -12,7 +12,7 @@ use crate::scene::{
     CELL, Cells, Item, Plans, Rect, SPARE, Scene, cells_of, check, crossings, path_of, pixel,
 };
 
-pub(crate) use geometry::list_size;
+pub(crate) use geometry::{list_size, unwrap_row, wrap_row};
 pub(crate) use nodes::Was;
 pub(crate) use piece::Piece;
 pub(crate) use write::Now;

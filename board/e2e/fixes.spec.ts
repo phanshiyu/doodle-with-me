@@ -445,3 +445,15 @@ onCall("a tab that lost the call to another tab stops, and doesn't redial", asyn
   );
   expect(live).toBe(false);
 });
+
+onCall("a struck line that wraps is struck on both its lines", async (page, app) => {
+  const rows = ["~• Orders are kept for seven years\n  and then moved", "~• Queue"];
+  say(app, 1, 700, { ...box("s1", 300, 260), width: 360, height: 126, titled: true, rows });
+  await waitFor(app, "drawn");
+  await settle(page);
+  await expect.poll(() => known(app).has("s1~strike1")).toBe(true);
+  const top = (id: string): number => at(known(app).get(`s1~${id}`), "y");
+  const line = at(known(app).get("s1~rows"), "height") / 3;
+  expect(top("strike0-1") - top("strike0")).toBeCloseTo(line, 0);
+  expect(top("strike1") - top("strike0")).toBeCloseTo(2 * line, 0);
+});

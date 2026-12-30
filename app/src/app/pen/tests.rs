@@ -1676,30 +1676,41 @@ fn theirs_under(scene: &mut Scene, list: &str, boxes: u32) {
     }
 }
 
+/// A list that got longer where it stands, whatever is under it. An edit makes room for itself,
+/// so this stands for anything else that leaves one thing on another.
+fn lengthened(scene: &mut Scene, list: &str) -> Vec<String> {
+    let before = Before::of(scene);
+    let mut mark = mark_of(scene, list);
+    mark.height = mark.height.saturating_add(40);
+    scene.change("longer".to_owned(), 1, mark, Vec::new());
+    let mut notes = Vec::new();
+    before.outcome(scene, &[adding(list)], &mut notes);
+    fake_page::draw(scene);
+    notes
+}
+
 #[test]
 fn a_new_overlap_with_their_drawing_is_told_once() {
-    for text in ["", "And one more."] {
-        let mut scene = Scene::default();
-        let mut ids = numbered();
-        replied(&mut scene, &mut ids, "A list.", &[listing("Pros")]);
-        theirs_under(&mut scene, "Pros", 1);
-        let notes = replied(&mut scene, &mut ids, text, &[adding("Pros")]);
-        let found = faults(&notes);
-        assert_eq!(found.len(), 1, "{notes:?}");
-        assert!(
-            found.iter().all(|note| note.contains("your \"Pros\"")
-                && note.contains("their \"")
-                && note.contains("if you don't mean it, move \"Pros\"")),
-            "{notes:?}"
-        );
-        let next = replied(
-            &mut scene,
-            &mut ids,
-            "A cache.",
-            &[thing("Cache", Some((Side::LeftOf, "Pros")))],
-        );
-        assert_eq!(faults(&next), Vec::<&str>::new(), "{next:?}");
-    }
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    replied(&mut scene, &mut ids, "A list.", &[listing("Pros")]);
+    theirs_under(&mut scene, "Pros", 1);
+    let notes = lengthened(&mut scene, "Pros");
+    let found = faults(&notes);
+    assert_eq!(found.len(), 1, "{notes:?}");
+    assert!(
+        found.iter().all(|note| note.contains("your \"Pros\"")
+            && note.contains("their \"")
+            && note.contains("if you don't mean it, move \"Pros\"")),
+        "{notes:?}"
+    );
+    let next = replied(
+        &mut scene,
+        &mut ids,
+        "A cache.",
+        &[thing("Cache", Some((Side::LeftOf, "Pros")))],
+    );
+    assert_eq!(faults(&next), Vec::<&str>::new(), "{next:?}");
 }
 
 #[test]
@@ -1708,7 +1719,7 @@ fn only_the_worst_three_faults_are_told_and_the_rest_counted() {
     let mut ids = numbered();
     replied(&mut scene, &mut ids, "A list.", &[listing("Pros")]);
     theirs_under(&mut scene, "Pros", 5);
-    let notes = replied(&mut scene, &mut ids, "", &[adding("Pros")]);
+    let notes = lengthened(&mut scene, "Pros");
     let found = faults(&notes);
     assert_eq!(found.len(), 4, "{notes:?}");
     assert_eq!(
@@ -1818,3 +1829,4 @@ fn what_the_app_moved_unasked_is_told_as_such() {
 }
 
 mod map;
+mod room;
