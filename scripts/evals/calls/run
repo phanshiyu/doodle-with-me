@@ -2,8 +2,8 @@
 # Scores whole calls. See docs/evals.md.
 #   scripts/eval calls test       the scores' own tests, on boards made by hand (seconds)
 #   scripts/eval calls check      type check and lint of this folder
-#   scripts/eval calls replay     scripted calls against the real app and page; no model
-#   scripts/eval calls live       real Claude Code against a scripted person; costs money
+#   scripts/eval calls replay     scripted calls against the real app and page; no model; --at-once N (3), --repeat N (1)
+#   scripts/eval calls live       real Claude Code against a scripted person; costs money; --at-once N (2)
 # On a small computer run the browser parts as `heavy scripts/eval calls replay`.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)

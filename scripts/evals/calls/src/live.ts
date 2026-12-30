@@ -1,5 +1,5 @@
 // Real Claude Code against a scripted person. Costs money: it prints what it expects to cost first.
-//   node live.ts --binary PATH [--script NAME] [--half practice|judge] [--runs N] [--out DIR] [--dry]
+//   node live.ts --binary PATH [--script NAME] [--half practice|judge] [--runs N] [--out DIR] [--dry] [--at-once N]
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -31,19 +31,21 @@ const { values } = parseArgs({
     runs: { type: "string", default: "3" },
     out: { type: "string" },
     dry: { type: "boolean", default: false },
+    "at-once": { type: "string", default: "2" },
   },
 });
 const runs = Number(values.runs);
+const atOnce = Number(values["at-once"]);
 const chosen = live.filter((s) => (values.script === undefined || s.name === values.script) && (values.half === undefined || s.half === values.half));
-if (values.binary === undefined || chosen.length === 0 || !Number.isInteger(runs) || runs < 1) {
-  process.stderr.write(`usage: live.ts --binary PATH [--script ${live.map((s) => s.name).join("|")}] [--half practice|judge] [--runs N] [--out DIR] [--dry]\n`);
+if (values.binary === undefined || chosen.length === 0 || !Number.isInteger(runs) || runs < 1 || !Number.isInteger(atOnce) || atOnce < 1) {
+  process.stderr.write(`usage: live.ts --binary PATH [--script ${live.map((s) => s.name).join("|")}] [--half practice|judge] [--runs N] [--out DIR] [--dry] [--at-once N]\n`);
   process.exit(2);
 }
 const binary = resolve(values.binary);
 
 const minutes = chosen.reduce((sum, s) => sum + s.minutes, 0) * runs;
 process.stdout.write(
-  `${String(chosen.length)} script(s) x ${String(runs)} run(s): about ${String(minutes)} minutes and $${(minutes * DOLLARS_PER_MINUTE).toFixed(1)} of Claude ${MODEL} at low effort, one call at a time.\n`,
+  `${String(chosen.length)} script(s) x ${String(runs)} run(s): about ${String(minutes)} minutes of calls and $${(minutes * DOLLARS_PER_MINUTE).toFixed(1)} of Claude ${MODEL} at low effort, ${String(atOnce)} at a time.\n`,
 );
 if (values.dry) process.exit(0);
 
@@ -192,14 +194,22 @@ const show = (v: Verdict): string => `${v.ok ? "ok  " : "FAIL"} ${v.name} ${v.va
 
 let spent = 0;
 let failed = 0;
-for (const script of chosen) {
-  for (let n = 1; n <= runs; n += 1) {
-    const summary = await oneRun(script, n);
+// Each call has its own app, browser and folder, so some can run together. The cost is the same;
+// the time is shorter. Each worker takes the next call that is left.
+const jobs = chosen.flatMap((script) => Array.from({ length: runs }, (_, i) => ({ script, n: i + 1 })));
+let next = 0;
+const worker = async (): Promise<void> => {
+  for (let i = next++; i < jobs.length; i = next++) {
+    const job = jobs[i];
+    if (job === undefined) continue;
+    const summary = await oneRun(job.script, job.n);
     spent += summary.cost;
     if (!summary.ok) failed += 1;
-    process.stdout.write(`${summary.ok ? "PASS" : "FAIL"} ${script.name} [${script.half}] run ${String(n)}: ${String(summary.seconds)} s, $${summary.cost.toFixed(2)}, ${String(summary.turns)} turns\n`);
-    for (const v of summary.verdicts) process.stdout.write(`    ${show(v)}\n`);
+    const lines = [`${summary.ok ? "PASS" : "FAIL"} ${job.script.name} [${job.script.half}] run ${String(job.n)}: ${String(summary.seconds)} s, $${summary.cost.toFixed(2)}, ${String(summary.turns)} turns`];
+    for (const v of summary.verdicts) lines.push(`    ${show(v)}`);
+    process.stdout.write(`${lines.join("\n")}\n`);
   }
-}
+};
+await Promise.all(Array.from({ length: Math.min(atOnce, jobs.length) }, worker));
 process.stdout.write(`done: ${String(chosen.length * runs - failed)} of ${String(chosen.length * runs)} passed, $${spent.toFixed(2)} spent, results in ${out}\n`);
 process.exit(failed === 0 ? 0 : 1);
