@@ -50,13 +50,36 @@ pub(super) fn room(text: &str, font: u16) -> (f64, f64) {
 /// The size of the lines of a list.
 const ITEM: u16 = 16;
 
+/// What a list's line starts with where it has been broken.
+const CARRIED: &str = "\n  ";
+
+/// A list's line on as many lines as it needs to be no wider than `width`.
+pub(crate) fn wrap_row(row: &str, width: f64) -> String {
+    let letter = wide("x", ITEM);
+    let most = (1..u8::MAX)
+        .map(usize::from)
+        .take_while(|n| count(*n).mul_add(letter, 32.0) <= width)
+        .last()
+        .unwrap_or(1);
+    if letters(row) <= most {
+        return row.to_owned();
+    }
+    wrap(row, most).replace('\n', CARRIED)
+}
+
+/// A list's line as it was said.
+pub(crate) fn unwrap_row(row: &str) -> String {
+    row.replace(CARRIED, " ")
+}
+
 /// How large a list has to be for its heading and lines.
 pub(crate) fn list_size(heading: &str, rows: &[String]) -> (f64, f64) {
     let widest = rows
         .iter()
-        .map(|r| wide(r, ITEM) + 32.0)
+        .flat_map(|r| r.lines())
+        .map(|line| wide(line, ITEM) + 32.0)
         .fold(wide(heading, FONT) + 36.0, f64::max);
-    let lines = count(rows.len());
+    let lines = count(rows.iter().map(|r| r.lines().count()).sum());
     (step(widest.max(200.0)), lines.mul_add(22.0, 60.0))
 }
 

@@ -10,14 +10,17 @@ use crate::scene::{
 };
 
 use crate::app::layout::route::{self, End};
-use crate::app::layout::{Book, Diagram, SHAPE_GAP, STANDS, list_size};
+use crate::app::layout::{Book, Diagram, SHAPE_GAP, STANDS, list_size, unwrap_row, wrap_row};
 use spots::World;
 
 mod report;
+mod room;
 mod show;
 mod spots;
 mod theirs;
 
+/// The widest a list gets before its long lines wrap.
+const WIDEST_LIST: f64 = 460.0;
 /// The furthest a thing may be from what it was said to be near.
 const NEAR: f64 = 220.0;
 
@@ -489,92 +492,6 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             .collect()
     }
 
-    /// Moves the agent's own things to the right of, or under, the place a new one should have,
-    /// when that opens it. Nothing of the person's moves, and nothing of a diagram.
-    fn make_way(
-        &mut self,
-        size: (f64, f64),
-        way: Side,
-        anchor: &Thing,
-        gap: f64,
-        what: &str,
-    ) -> Option<Rect> {
-        if !matches!(way, Side::RightOf | Side::Below) {
-            return None;
-        }
-        let slot = spots::beside(size, way, anchor.rect, gap, &World::default());
-        let by = if way == Side::RightOf {
-            (size.0 + gap, 0.0)
-        } else {
-            (0.0, size.1 + spots::GAP_Y)
-        };
-        let things = self.scene.things();
-        let planned: Vec<String> = self
-            .book
-            .diagrams
-            .iter()
-            .flat_map(Diagram::shapes)
-            .collect();
-        let goes = |t: &Thing| {
-            t.mine
-                && !t.kind.joins()
-                && takes_room(t.kind)
-                && t.id != anchor.id
-                && !planned.contains(&t.id)
-                && if way == Side::RightOf {
-                    t.rect.x >= slot.x - 1.0
-                } else {
-                    t.rect.y >= slot.y - 1.0
-                }
-        };
-        let moved: Vec<(&Thing, Rect)> = things
-            .iter()
-            .filter(|t| goes(t))
-            .map(|t| {
-                let at = t.rect;
-                let to = Rect::new(at.x + by.0, at.y + by.1, at.width, at.height);
-                (t, to)
-            })
-            .collect();
-        let stays: Vec<Rect> = things
-            .iter()
-            .filter(|t| takes_room(t.kind) && !moved.iter().any(|(m, _)| m.id == t.id))
-            .map(|t| t.rect)
-            .chain(self.diagram_rooms())
-            .collect();
-        let near = |a: Rect, b: Rect| a.grown(SHAPE_GAP - 1.0).shared(b) > 0.0;
-        let open = !moved.is_empty()
-            && !stays.iter().any(|s| near(slot, *s))
-            && !moved
-                .iter()
-                .any(|(_, to)| stays.iter().any(|s| near(*to, *s)));
-        if !open {
-            return None;
-        }
-        let mut marks = Vec::new();
-        for (thing, to) in &moved {
-            let mut mark = self.scene.item(&thing.id)?.mark.clone();
-            mark.x = pixel(to.x);
-            mark.y = pixel(to.y);
-            marks.push(mark);
-        }
-        let mut also = self.rerouted(&marks);
-        let first = marks.remove(0);
-        also.splice(0..0, marks);
-        let id = (self.next)();
-        self.made.push(id.clone());
-        self.scene.change(id, self.sentence, first, also);
-        let names: Vec<String> = moved
-            .iter()
-            .map(|(t, _)| format!("\"{}\"", t.name))
-            .collect();
-        self.notes.push(format!(
-            "moved {} along to make room for \"{what}\"",
-            names.join(", ")
-        ));
-        Some(slot)
-    }
-
     /// Where a new shape of this size goes, growing what it goes into if need be.
     fn spot(&mut self, size: (f64, f64), place: Option<&Place>, what: &str, gap: f64) -> Rect {
         self.into = None;
@@ -645,8 +562,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                         "there is no room near \"{}\", so \"{what}\" is far from it; move something first",
                         anchor.name
                     ));
-                }
-                if spot != spots::beside(size, way, anchor.rect, gap, &World::default()) {
+                } else if spot != spots::beside(size, way, anchor.rect, gap, &World::default()) {
                     self.notes.push(format!(
                         "no room right there, so \"{what}\" went a little further from \"{}\"",
                         anchor.name
@@ -1190,6 +1106,38 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         self.at_cells(natural, cells, &thing.name, but)
     }
 
+    /// What the rest of the sentence is moving elsewhere, which is in nothing's way: each of the
+    /// agent's things with a later move that can be made.
+    fn leaving(&self, things: &[Thing]) -> Vec<String> {
+        self.later
+            .iter()
+            .filter_map(|want| {
+                let Wanted::Move {
+                    target,
+                    place: Some(place),
+                    ..
+                } = &want.wanted
+                else {
+                    return None;
+                };
+                let thing = self
+                    .resolve(target)
+                    .filter(|t| t.mine && !t.kind.joins() && t.kind != ThingKind::Ring)?;
+                let goes = match place.side {
+                    Side::At => Cells::read(&place.of).is_some(),
+                    Side::Over => false,
+                    side => self.resolve(&place.of).is_some_and(|anchor| {
+                        anchor.id != thing.id
+                            && !anchor.inside.contains(&thing.id)
+                            && (side != Side::Inside || anchor.kind == ThingKind::Box)
+                    }),
+                };
+                goes.then(|| comes_along(things, &thing).1)
+            })
+            .flatten()
+            .collect()
+    }
+
     /// Before a move: what comes along, what is not in its way, and which diagram it joins.
     fn sets_out(
         &mut self,
@@ -1198,6 +1146,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         place: &Place,
     ) -> (Vec<String>, Vec<String>) {
         let (held, mut but) = comes_along(things, thing);
+        but.extend(self.leaving(things));
         self.into = None;
         self.of = self
             .belongs(&[], Some(place))
@@ -1260,13 +1209,16 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             }
             way => {
                 // Beside something in a container is in it too, if there is room there.
-                let spot = spots::beside(
-                    size,
-                    way,
-                    anchor.rect,
-                    spots::GAP_X,
-                    &self.world(&things, &but),
-                );
+                let world = self.world(&things, &but);
+                let mut spot = spots::beside(size, way, anchor.rect, spots::GAP_X, &world);
+                // Two lists side by side stand as columns, their tops level.
+                let columns = matches!(way, Side::RightOf | Side::LeftOf)
+                    && !thing.rows.is_empty()
+                    && !anchor.rows.is_empty();
+                let level = Rect::new(spot.x, anchor.rect.y, size.0, size.1);
+                if columns && world.free(level) {
+                    spot = level;
+                }
                 self.into = holder(&things, &anchor)
                     .filter(|h| h.id != thing.id && h.rect.contains(spot))
                     .map(|h| h.id.clone());
@@ -1352,7 +1304,10 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         lines: &[String],
         (name, colour, place): (Option<&str>, Colour, Option<&Place>),
     ) {
-        let rows: Vec<String> = lines.iter().map(|l| format!("{BULLET}{l}")).collect();
+        let rows: Vec<String> = lines
+            .iter()
+            .map(|l| wrap_row(&format!("{BULLET}{l}"), WIDEST_LIST))
+            .collect();
         let name = self.name(name.unwrap_or(heading));
         let (mut width, height) = list_size(heading, &rows);
         let beside = place
@@ -1362,7 +1317,8 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         if let Some(other) = &beside {
             width = width.max(other.rect.width);
         }
-        self.of = self.belongs(&[heading, &name], None);
+        // A list beside a part of a diagram is about it, so it stands in the diagram's room.
+        self.of = self.belongs(&[heading, &name], place);
         let mut spot = self.spot((width, height), place, &name, layout_gap());
         if let Some(other) = &beside {
             let level = Rect::new(spot.x, other.rect.y, width, height);
@@ -1398,8 +1354,11 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             self.refuse(&what, "only a list has lines");
             return;
         }
+        let wide = WIDEST_LIST.max(f64::from(new.width));
+        let line_on = |line: &str| wrap_row(&format!("{BULLET}{line}"), wide);
         let words = |row: &str| {
-            row.trim_start_matches(STRUCK)
+            unwrap_row(row)
+                .trim_start_matches(STRUCK)
                 .trim_start_matches(BULLET)
                 .to_lowercase()
         };
@@ -1410,7 +1369,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 .or_else(|| rows.iter().position(|r| words(r).contains(&wanted)))
         };
         match edit {
-            Edit::Add(line) if new.rows.len() < 16 => new.rows.push(format!("{BULLET}{line}")),
+            Edit::Add(line) if new.rows.len() < 16 => new.rows.push(line_on(line)),
             Edit::Add(_) => {
                 self.refuse(&what, "the list is full; start another beside it");
                 return;
@@ -1421,19 +1380,12 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                     return;
                 };
                 *row = match edit {
-                    Edit::Reword { to, .. } => format!("{BULLET}{to}"),
+                    Edit::Reword { to, .. } => line_on(to),
                     _ => format!("{STRUCK}{}", row.trim_start_matches(STRUCK)),
                 };
             }
         }
-        let (width, height) = list_size(&new.label, &new.rows);
-        new.width = new.width.max(pixel(width));
-        new.height = pixel(height);
-        let id = (self.next)();
-        self.made.push(id.clone());
-        self.scene
-            .change(id, self.sentence, new.clone(), Vec::new());
-        self.book.moved_to(&thing.id, &new);
+        self.resize(&thing, new);
     }
 
     fn recolour(&mut self, target: &str, colour: Colour) {
