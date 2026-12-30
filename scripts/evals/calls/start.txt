@@ -1,0 +1,1 @@
+This session exists only for a whiteboard call. The person is opening the board now. Call start; if joined is false, call start again, up to 10 times, without writing anything. Once they have joined, greet them with one short say, then listen. Stay on the call until listen returns ended. Do not change any files.

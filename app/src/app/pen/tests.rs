@@ -1084,6 +1084,7 @@ fn what_is_said_stands_an_empty_cell_from_a_diagram() {
     let mut scene = Scene::default();
     let mut book = Book::default();
     let plan = crate::domain::talk::Planning {
+        reasons: Vec::new(),
         name: "flow".to_owned(),
         text: "flowchart LR\n  a[Phone] --> b[API] --> c[Database]\n".to_owned(),
         title: None,
@@ -1206,6 +1207,7 @@ fn what_grows_a_diagram_one_box_at_a_time_stays_with_it() {
     let mut book = Book::default();
     let mut ids = numbered();
     let plan = crate::domain::talk::Planning {
+        reasons: Vec::new(),
         name: "feed".to_owned(),
         text: "flowchart LR\n  Phone --> Gateway\n  Gateway --> ps[Post service]\n  \
                Gateway --> fs[Feed service]\n  ps --> db[Database]\n  fs --> fc[Feed cache]\n"
@@ -1282,6 +1284,7 @@ fn a_part_of_a_diagram_takes_a_box_right_beside_it() {
     let mut book = Book::default();
     let mut ids = numbered();
     let plan = crate::domain::talk::Planning {
+        reasons: Vec::new(),
         name: "flow".to_owned(),
         text: "flowchart LR\n  a[Phone] --> b[API]\n".to_owned(),
         title: None,
@@ -1537,6 +1540,7 @@ fn an_undone_change_puts_the_agents_part_back_and_the_plan_goes_on() {
     let mut book = Book::default();
     let mut ids = numbered();
     let mut plan = crate::domain::talk::Planning {
+        reasons: Vec::new(),
         name: "flow".to_owned(),
         text: "flowchart LR\n  Phone --> API\n".to_owned(),
         title: None,
@@ -1828,5 +1832,7 @@ fn what_the_app_moved_unasked_is_told_as_such() {
     );
 }
 
+mod call;
+mod hard;
 mod map;
 mod room;

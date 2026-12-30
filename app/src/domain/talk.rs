@@ -117,6 +117,15 @@ pub(crate) struct Want {
     pub(crate) on_word: Option<String>,
 }
 
+/// Why two things may lie on each other: the agent's own words, sent with the drawing or plan
+/// that does it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Reason {
+    /// Both things, by name.
+    pub(crate) things: [String; 2],
+    pub(crate) why: String,
+}
+
 /// A diagram the agent hands over, in the plan language.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Planning {
@@ -125,6 +134,8 @@ pub(crate) struct Planning {
     pub(crate) title: Option<String>,
     /// Which diagram or thing it goes below or right of.
     pub(crate) place: Option<Place>,
+    /// Reasons for things that have to lie on each other.
+    pub(crate) reasons: Vec<Reason>,
 }
 
 /// What the app says of a plan.

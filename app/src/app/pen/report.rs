@@ -67,11 +67,17 @@ impl Before {
         let had: Vec<_> = self.faults.iter().map(key).collect();
         let moved = self.moved(&things, wants);
         let faults = scene.faults(&things);
+        // What the agent wrote a reason for is no news to it.
+        let meant = |fault: &Fault| match fault.ids.as_slice() {
+            [a, b] => scene.allowed(&things, a, b).is_some(),
+            _ => false,
+        };
         let new: Vec<&Fault> = faults
             .iter()
             .filter(|fault| {
                 !had.contains(&key(fault)) || fault.ids.iter().any(|id| moved.contains(&id))
             })
+            .filter(|fault| !meant(fault))
             .collect();
         let mut notes: Vec<String> = new
             .iter()

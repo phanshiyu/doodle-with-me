@@ -13,6 +13,7 @@ use crate::app::layout::route::{self, End};
 use crate::app::layout::{Book, Diagram, SHAPE_GAP, STANDS, list_size, unwrap_row, wrap_row};
 use spots::World;
 
+mod faults;
 mod report;
 mod room;
 mod show;
@@ -37,6 +38,7 @@ const fn layout_gap() -> f64 {
     spots::GAP_X / 2.0
 }
 
+pub(crate) use faults::{Refused, attempt, check_call};
 pub(crate) use report::Before;
 
 /// The most things one sentence draws.
@@ -50,6 +52,17 @@ pub(crate) struct Planned {
     /// Which word of the sentence to start on.
     word: Option<usize>,
     on_word: Option<String>,
+}
+
+impl Planned {
+    /// A stroke that goes on at once, with no word to wait for.
+    pub(crate) const fn at_once(shape: String) -> Self {
+        Self {
+            shape,
+            word: None,
+            on_word: None,
+        }
+    }
 }
 
 /// What `name` stands for when it is a letter of the map, and nothing is called so: a name
@@ -874,6 +887,20 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             let ends = [t.ends[0].as_ref(), t.ends[1].as_ref()];
             t.kind.joins() && ends.contains(&Some(&a.id)) && ends.contains(&Some(&b.id))
         });
+        // Between two things an arrow in one direction is one arrow, whoever drew it first.
+        let again = things.iter().any(|t| {
+            t.mine
+                && t.kind.joins()
+                && t.ends[0].as_ref() == Some(&a.id)
+                && t.ends[1].as_ref() == Some(&b.id)
+        });
+        if again {
+            self.notes.push(format!(
+                "\"{}\" is already joined to \"{}\" by an arrow, so no second one was drawn",
+                a.name, b.name
+            ));
+            return;
+        }
         let mut through = Vec::new();
         for asked in via {
             match Cells::read(asked) {

@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::domain::page::{Change, Element, Json, Kind, Mark, Shape, Stepped};
 use crate::domain::talk::Picture;
 
+mod allowed;
 mod cells;
 mod check;
 #[cfg(test)]
@@ -18,6 +19,7 @@ mod gesture;
 mod look;
 mod map;
 mod news;
+mod own;
 mod parts;
 mod theirs;
 mod things;
@@ -28,6 +30,7 @@ pub(crate) use geometry::{Point, Rect, cross, length, path_of, pixel};
 pub(crate) use look::Snapshot;
 pub(crate) use map::{MOST_LISTED, Mapped, Plans};
 pub(crate) use news::Changes;
+pub(crate) use own::{Own, given, own, quoted};
 pub(crate) use parts::Part;
 pub(crate) use theirs::Shaped;
 pub(crate) use things::{Thing, ThingKind};
@@ -106,7 +109,7 @@ struct Pending {
     undo: Undo,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct Scene {
     /// In the order the agent made them.
     items: Vec<Item>,
@@ -147,6 +150,8 @@ pub(crate) struct Scene {
     taken_away: BTreeSet<String>,
     /// The letters the map calls things by.
     letters: map::Letters,
+    /// The reasons the agent gave for things that lie on each other.
+    allowed: Vec<allowed::Allowed>,
 }
 
 fn text_of<'a>(element: &'a Element, field: &str) -> Option<&'a str> {
@@ -725,9 +730,54 @@ impl Scene {
     /// Takes back what these sentences had not finished: a half-drawn thing goes, a half-done move
     /// goes back, and what was being erased stays. Says whether there was anything.
     pub(crate) fn drop_unfinished(&mut self, which: impl Fn(u64) -> bool) -> bool {
+        self.drop_where(|pending| which(pending.sentence))
+    }
+
+    /// As `drop_unfinished`, but the moves and changes that would give the agent's own drawing
+    /// more faults by going back go on to their end instead. Says which: the sentence and the
+    /// strokes, for the pen to finish them.
+    pub(crate) fn drop_unfinished_going_on(
+        &mut self,
+        which: impl Fn(u64) -> bool,
+    ) -> (bool, Vec<(u64, Vec<String>)>) {
+        let moves = |pending: &Pending| matches!(pending.undo, Undo::Change(_));
+        let faults = |scene: &Self| own(&scene.things()).len();
+        let (mut back, mut on) = (self.clone(), self.clone());
+        back.drop_where(|pending| which(pending.sentence));
+        on.drop_where(|pending| which(pending.sentence) && !moves(pending));
+        let going: Vec<(u64, Vec<String>)> = if faults(&on) < faults(&back) {
+            let mut found: Vec<(u64, Vec<String>)> = Vec::new();
+            for pending in self
+                .pending
+                .iter()
+                .filter(|p| which(p.sentence) && moves(p))
+            {
+                match found
+                    .iter_mut()
+                    .find(|(sentence, _)| *sentence == pending.sentence)
+                {
+                    Some((_, shapes)) => shapes.push(pending.id.clone()),
+                    None => found.push((pending.sentence, vec![pending.id.clone()])),
+                }
+            }
+            found
+        } else {
+            Vec::new()
+        };
+        let spared: Vec<&str> = going
+            .iter()
+            .flat_map(|(_, s)| s.iter().map(String::as_str))
+            .collect();
+        let any = self.drop_where(|pending| {
+            which(pending.sentence) && !spared.contains(&pending.id.as_str())
+        });
+        (any || !going.is_empty(), going)
+    }
+
+    fn drop_where(&mut self, which: impl Fn(&Pending) -> bool) -> bool {
         let (dropped, kept): (Vec<Pending>, Vec<Pending>) = std::mem::take(&mut self.pending)
             .into_iter()
-            .partition(|pending| which(pending.sentence));
+            .partition(|pending| which(pending));
         self.pending = kept;
         let any = !dropped.is_empty();
         // The newest first, so that each goes back to what it was before.

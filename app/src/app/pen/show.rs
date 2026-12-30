@@ -229,6 +229,18 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             return;
         }
         let mut arrows = self.arrows_after(diagram, &tied, &marks);
+        // Arrows the plan no longer has, and rings, follow what they were tied to.
+        let following: Vec<Mark> = self
+            .rerouted(&marks)
+            .into_iter()
+            .filter(|mark| {
+                !marks
+                    .iter()
+                    .chain(&arrows)
+                    .any(|done| done.shape == mark.shape)
+            })
+            .collect();
+        arrows.extend(following);
         marks.append(&mut arrows);
         if marks.is_empty() {
             return;

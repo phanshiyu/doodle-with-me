@@ -228,6 +228,7 @@ fn random_board(seed: u64) -> (Scene, Book) {
     let text = dice.flowchart();
     let (mut scene, mut book, mut ids) = (Scene::default(), Book::default(), numbered());
     let planning = Planning {
+        reasons: Vec::new(),
         name: "d".to_owned(),
         text,
         title: None,

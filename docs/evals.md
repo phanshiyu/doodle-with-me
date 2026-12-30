@@ -26,7 +26,66 @@ How the agent reads the board, and how that was scored, is in [the text map](tex
 | Seeing | shapes, arrows, circles, handwriting and sketches made by a script, neat and messy | named right, guessed wrong, said "not sure"; tokens and time |
 | Checking itself | good drawings and ones with a planted fault | faults found, false alarms, fixed at the first try |
 | Notes and plan | written-out calls with known decisions | decisions caught, made up, put in the wrong list |
+| Whole calls | scripted calls with a person who mumbles, cuts in, drags and changes their mind | things on each other, loose arrows, arrows through things, words on things, seconds until a thing is drawn, what never came, what a cut-off made worse or put back, what a rearranging left behind, calls refused, refusals in a row, reasons written |
 | Speed and size | every run | the middle one and the slowest of ten, memory, tokens |
+
+## Whole calls
+
+Our first scripted test calls passed ten of ten, and the first real call was bad. The scripted person was polite: never cut in, never mumbled, never dragged anything, never changed the plan. So this eval has a person who does all of that, and it scores the board the person would see, over time, not the last picture.
+
+```
+scripts/eval calls test      the scores' own tests, on boards made by hand (seconds)
+scripts/eval calls check     types and lint of this folder
+scripts/eval calls replay    scripted calls against the real app, no model (about 6 minutes)
+scripts/eval calls live      real Claude Code against a scripted person; prints its cost first
+```
+
+Run the last two as `heavy scripts/eval calls replay`. `replay` takes `--binary PATH` (default `target/release/doodle-with-me`), `--only a,b` and `--json FILE`. `live` takes `--script NAME`, `--half practice|judge`, `--runs N` (3) and `--dry`, which only prints the estimate.
+
+**Replay** starts the real app with a stand-in speech process, and joins it with the real board page in Chromium. A scripted agent makes the tool calls. A scripted person speaks in pieces, mumbles, coughs, drags, resizes, undoes and deletes. What the page really drew is read from what it tells the app, so arrows and words are scored where the person would see them. The voice takes a fixed 1.2 s plus 0.1 s a word to start, so first-sound times show the app's own delay and nothing about Kokoro.
+
+| Scenario | Reproduces | What it does |
+|---|---|---|
+| polite-baseline | none | waits its turn, asks twice |
+| mumble-cancels-drawing | A | agrees to a drawing, then a short word is misheard six times |
+| replan-changes-the-design | B | plans, shows, re-plans with the storage first, then top to bottom |
+| cutoff-puts-the-thing-back | C | the person drags a box onto another, asks for it to be moved, and speaks as it moves |
+| arrows-join-what-they-should | D | arrows are shown after a re-plan moved their ends |
+| boxes-dragged-into-a-heap | E | eight boxes and a list are dragged onto one spot; then the agent edits the list |
+| list-dragged-while-spoken | E | a list is dragged while its lines are still being said |
+| dropped-things-stay-in-look | F | dropped plans and cut-off drawings, then a look |
+| draw-on-the-existing-diagram | G | a cache, a user and a second "viewer" on a diagram that is there |
+| crowded-board-replans-twice | B | lists round a small plan, a plan that adds a storage after the agent recoloured parts and was cut off three times, then a plan that changes again |
+| crowded-cutoff-puts-the-storage-back | C | the storage lies on the relay, the agent says it will move it, and the person asks what happened before it is drawn |
+| crowded-new-arrow-joins-its-ends | D | the new arrow is shown, then drawn again by hand: one arrow between two things, joined at both ends, words on none |
+| reason-is-needed | the rule | a plan puts two parts in one cell: refused once, then taken with a written reason |
+| reason-is-missing | the rule | the same plan with no reason: refused, nothing of it kept or drawn |
+| trap-legal-drawings-are-never-refused | trap | parts in an area, a ring, a label on its own arrow, an arrow between neighbours: none refused |
+| trap-cough, trap-nod, trap-tiny-drag, trap-talk-after-a-finished-drawing, trap-noises-between | traps | the right result is that nothing changes |
+
+A to G are the faults of the first real call; the report of a run says which of them it reproduced. B, C and D came back in the second real call on a board that was not empty (lists round the plan, parts recoloured, several cut-offs), which the first scenarios for them missed; the `crowded-` ones are those. The agent in a replay is a script, so it cannot do what a model does on its own, such as starting a second diagram or drawing a second user unasked. Those are only reproduced by the live scripts. The replay shows whether the app lets them happen.
+
+**Live** runs `claude -p` (Opus at low effort) against a person who reacts to the board: if a thing they asked for or agreed to isn't there after 8 s of the agent being quiet, they ask where it is. Six scripts, three to practice on and three to judge with, three runs each: polite, mumbler, changer (practice); impatient, heaper, big (judge). The whole set (18 calls) takes about an hour and a half and about $12 of the allowance, so it runs on purpose, before a release.
+
+**Scores.** Each is worked out by code from the board over time and the tool calls, lower is better, and each names its worst case. The limits are written in each scenario file before it is run, and a score that could not be measured fails.
+
+- seconds that things of the agent's lie on each other or on words, when the person didn't cause it (a shape with a background that hides a smaller one counts)
+- arrows with an end on nothing, arrows meant for two things that don't join them, arrows lying on each other, arrows through things they don't join, arrows' words on things, two arrows between the same two things, words on things
+- calls refused for a fault of the agent's own, refusals in a row for one drawing, reasons written, a reason that was needed and not written, a refusal that should have come and didn't, what a refused call was to draw that is on the board anyway
+- a move the agent asked for that a cut-off took back to where it lay on another thing
+- seconds from the person asking or agreeing until the thing is on the board (middle, slowest)
+- the share of what the agent asked to draw that never came, and how often it asked again
+- sentences that say something is there when it isn't
+- things a cut-off made worse than just before it
+- after the person rearranges: seconds until the agent mentions or repairs it, lines lost, edits refused, lines the map no longer shows
+- a second diagram, a thing twice, bits far from the diagram when the person asked to use it
+- times the person had to ask again
+- seconds from the person stopping until the first sound (middle, slowest)
+- after a marked quiet point, stops, board changes and answers to a sound
+
+`scripts/eval calls test` checks the scores with small boards made by hand, a good one and a bad one for each, and with a score that always passes, which the bad boards must catch.
+
+**What it can't see.** The voice is silence, the person is a script, and the recogniser's mistakes are the ones we wrote. The replay's agent is not a model. Overlaps are found from the boxes' rectangles, so a thin shape drawn through another is missed. Scores of real calls stay on the computer they happened on.
 
 ## The voice
 

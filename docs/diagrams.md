@@ -61,7 +61,20 @@ With `draw` it is `{ kind: "list", label, lines }`, then `add`, `strike` or `rew
 
 ## Lines that cross
 
-When a new part would make two arrows cross, the answer to `plan` or `say` says so, so your agent can tidy up before you ask. In a flowchart, an arrow with no words and a box joined to nothing are told too.
+Two arrows that cross at a clear angle are fine when a diagram can't be drawn without it: a plan's answer says so once. Arrows that lie along each other are never fine, and the app tries other ways for the arrow before it gives up on that. In a flowchart, an arrow with no words and a box joined to nothing are told too.
+
+## Faults are errors
+
+What your agent draws must not lie on anything: no box on another, no arrow through a thing that isn't one of its ends, no words on a thing, no arrows along or across each other, and no arrow with an end on nothing.
+
+- **The app puts it right first**, without a word: free room nearby, another way for the arrow, another place for its words, and for a plan a fresh layout of the agent's own parts, or the whole diagram in free space. What you drew or moved never moves by itself.
+- **If it can't, the call is refused.** Nothing of that sentence is said or drawn, a plan is not taken, and the board is as it was. The answer names each fault with both things ("Storage" would lie on "Server") and says where there is room, in cells.
+- **The only way through is a reason**, sent with the drawing or the plan: `on_purpose: [{ things: [a, b], why: "a sentence" }]`. It lets that one pair through and nothing else. It lapses when either thing is moved, resized or redrawn by the agent. An arrow with an end on nothing is never let through.
+- **Only what a call adds counts.** A fault that was already there, or that you caused by dragging, never gets a call refused, and a drawing that repairs part of a mess goes through.
+- **Things that are meant to touch are never faults**: a box in its own area or group, a ring round things, a label on its own shape or arrow, an arrow touching its ends, a strike or a tick.
+- **A move that is cut off goes on to its end**, not back, when going back would leave more faults than going on.
+
+The log notes each refusal and each reason as kinds and counts, never words.
 
 ## Room between things
 
@@ -99,7 +112,7 @@ You don't want to hear what your agent does to the board. `say` can come with `d
 
 Most of this comes from [Bloodshot](https://github.com/anomalyco/bloodshot) (MIT), a film studio that agents drive with code. It never relies on the agent noticing a mistake in a picture. It checks with plain code first and looks second. We do it in the same order:
 
-1. **Before the pen moves.** The app knows where everything will go, so it checks the plan first: things on top of each other, labels that don't fit, arrows through shapes, loose ends. It fixes what it can by itself. You never see most mistakes, and it costs the agent no time.
+1. **Before the pen moves.** The app knows where everything will go, so it checks the plan first: things on top of each other, labels that don't fit, arrows through shapes, loose ends. It fixes what it can by itself, and what it can't it refuses, as [faults are errors](#faults-are-errors) says. You never see most mistakes, and it costs the agent no time.
 2. **After it's drawn.** The same checks run on what is really on the board, with your changes in it. They also know each kind of diagram: a message with no receiver, a table that connects to nothing, a decision with one way out, an empty area.
 3. **A list that says what to do.** Each problem names the rule, the things involved, where it is and a way to fix it: "Cache and Queue overlap by 40, move Cache right". All of them come at once. No problems means it says "clean".
 4. **Then the picture**, for what code can't judge: does it look right, does it say what was meant? The whole board first, then a close-up of one part: `look { at: "Feed service", picture: true }`.

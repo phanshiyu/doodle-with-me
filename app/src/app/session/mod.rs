@@ -18,7 +18,7 @@ use crate::app::layout::Book;
 use crate::app::turns::{Clock, Turns};
 use crate::domain::page::{Activity, FromPage, ToPage};
 use crate::domain::ports::{Journal, Running, Speech, SpeechEvent};
-use crate::domain::talk::{Look, Looking, News, Planning, Stock, Told, Want};
+use crate::domain::talk::{Look, Looking, News, Planning, Reason, Stock, Told, Want};
 use crate::scene::Scene;
 
 pub(crate) use handle::Handle;
@@ -150,6 +150,7 @@ pub(crate) enum Msg {
         call: u64,
         text: String,
         boxes: Vec<Want>,
+        reasons: Vec<Reason>,
         reply: oneshot::Sender<Sayed>,
     },
     Plan {

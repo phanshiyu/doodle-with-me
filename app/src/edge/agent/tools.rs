@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 use crate::app::session::{Handle, Listened, Looked, Sayed, Started, Took};
 use crate::domain::page::{Colour, Kind};
 use crate::domain::talk::{
-    Edit, Looking, MOST_SAYS, News, Picture, Place, Planning, Side, Stock, Told, Want, Wanted, many,
+    Edit, Looking, MOST_SAYS, News, Picture, Place, Planning, Reason, Side, Stock, Told, Want,
+    Wanted, many,
 };
 
 /// The longest sentence, in characters.
@@ -25,6 +26,8 @@ const MOST_DRAWN: usize = 3;
 const MOST_LABEL: usize = 40;
 const MOST_WRITTEN: usize = 80;
 const MOST_AROUND: usize = 8;
+/// The most reasons one call carries.
+const MOST_REASONS: usize = 6;
 const MOST_POINTS: usize = 200;
 /// The most cells an arrow is told to go through.
 const MOST_VIA: usize = 4;
@@ -87,6 +90,12 @@ if they are talking, else say it again. not_said: earlier sentences they never h
 sentences are never lost silently, and after noise the app says them again itself: never repeat \
 one that returned queued.
 
+Nothing you draw may lie on anything: no box on another, no arrow through a thing that isn't \
+its end, no words on a thing, no arrows along or across each other. The app moves things clear \
+first. If it can't, the call is refused and nothing is said or drawn; the answer says where \
+there is room. Only if two things must overlap, add on_purpose: [{things: [a, b], why: a \
+sentence}].
+
 Never say what you do to the board (\"I'm moving this\"); they can see. Say what it means, or \
 leave text out and only draw. Tidy with a sentence about the subject or without text, and \
 as little as you can.
@@ -121,7 +130,8 @@ what flows, from who asks to who is asked; for a queue, producer to queue to con
 fields are an erDiagram with columns. Copies of one thing are one stack with a count; draw them \
 apart, inside an area, only to show how work or data is split (shards, primary and replicas). To \
 change a diagram, plan the same name again (the answer lists new, changed, moved, gone), then \
-show, move and erase accordingly, one thing to a sentence.
+show, move and erase accordingly, one thing to a sentence. A plan that would put a part on \
+another, or an arrow through a part, is refused unless on_purpose says why.
 
 text is a part of Mermaid: flowchart LR or TB (subgraph id [Title] ... end; A[Service] \
 A[(Database)] A{Decision} A((Circle)) A([Start or end]) A[[Queue]] A{{Cache}} A@{ shape: person, \
@@ -165,6 +175,7 @@ pub(super) fn list() -> Value {
                             move, erase, ring, recolour or change what is there without a word.",
                     },
                     "draw": draw_schema(),
+                    "on_purpose": on_purpose_schema(),
                 },
 
                 "additionalProperties": false,
@@ -208,6 +219,31 @@ pub(super) fn list() -> Value {
     ])
 }
 
+/// The reasons a call may carry: the one way through when two things have to lie on each other.
+fn on_purpose_schema() -> Value {
+    json!({
+        "type": "array",
+        "maxItems": MOST_REASONS,
+        "description": "Only when two things really must lie on each other or cross, one \
+            entry for that pair: {things: [a, b], why: a sentence}. It lets that pair through \
+            and nothing else, and lapses when either is moved or redrawn.",
+        "items": {
+            "type": "object",
+            "properties": {
+                "things": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "minItems": 2,
+                    "maxItems": 2,
+                },
+                "why": { "type": "string", "maxLength": MOST_WRITTEN },
+            },
+            "required": ["things", "why"],
+            "additionalProperties": false,
+        },
+    })
+}
+
 fn plan_tool() -> Value {
     json!({
         "name": "plan",
@@ -238,6 +274,7 @@ fn plan_tool() -> Value {
                     "type": "string",
                     "description": "A diagram or thing to put a new diagram beside.",
                 },
+                "on_purpose": on_purpose_schema(),
             },
             "required": ["name", "text"],
             "additionalProperties": false,
@@ -347,6 +384,34 @@ struct Say {
     text: String,
     #[serde(default)]
     draw: Vec<Drawing>,
+    #[serde(default)]
+    on_purpose: Vec<Because>,
+}
+
+/// A reason as the agent writes it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Because {
+    things: Vec<String>,
+    why: String,
+}
+
+fn reasons(written: Vec<Because>) -> Result<Vec<Reason>, Misuse> {
+    written
+        .into_iter()
+        .take(MOST_REASONS)
+        .map(|because| {
+            let [a, b] = <[String; 2]>::try_from(because.things)
+                .map_err(|_| Misuse::Needs("on_purpose with both things, as things: [a, b]"))?;
+            if because.why.chars().count() > MOST_WRITTEN {
+                return Err(Misuse::Long(MOST_WRITTEN));
+            }
+            Ok(Reason {
+                things: [a.trim().to_owned(), b.trim().to_owned()],
+                why: because.why.trim().to_owned(),
+            })
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -358,6 +423,8 @@ struct PlanArguments {
     title: Option<String>,
     below: Option<String>,
     right_of: Option<String>,
+    #[serde(default)]
+    on_purpose: Vec<Because>,
 }
 
 #[derive(Deserialize)]
@@ -669,6 +736,7 @@ pub(super) enum Asked {
         text: String,
         draw: Vec<Want>,
         extra: usize,
+        reasons: Vec<Reason>,
     },
     Plan(Planning),
     Look(Looking),
@@ -720,6 +788,7 @@ pub(super) fn parse(name: &str, arguments: &Value) -> Result<Asked, Misuse> {
                 return Err(Misuse::Text);
             }
             let extra = say.draw.len().saturating_sub(MOST_DRAWN);
+            let reasons = reasons(say.on_purpose)?;
             let draw = say
                 .draw
                 .into_iter()
@@ -738,7 +807,12 @@ pub(super) fn parse(name: &str, arguments: &Value) -> Result<Asked, Misuse> {
             if text.is_empty() && draw.iter().any(new) {
                 return Err(Misuse::Silent);
             }
-            Ok(Asked::Say { text, draw, extra })
+            Ok(Asked::Say {
+                text,
+                draw,
+                extra,
+                reasons,
+            })
         }
         "plan" => {
             let plan = PlanArguments::deserialize(arguments).map_err(Misuse::Arguments)?;
@@ -766,6 +840,7 @@ pub(super) fn parse(name: &str, arguments: &Value) -> Result<Asked, Misuse> {
                 text: plan.text,
                 title: words(plan.title, MOST_WRITTEN)?,
                 place: beside.or(under).or(cell),
+                reasons: reasons(plan.on_purpose)?,
             }))
         }
         "look" => {
@@ -1016,8 +1091,13 @@ pub(super) async fn ask(session: &Handle, call: u64, asked: Asked) -> Answer {
             let answer = session.listen(call).await;
             Box::pin(async { answer.await.map_or_else(|_| ended(), listened) })
         }
-        Asked::Say { text, draw, extra } => {
-            let answer = session.say(call, text, draw).await;
+        Asked::Say {
+            text,
+            draw,
+            extra,
+            reasons,
+        } => {
+            let answer = session.say(call, text, draw, reasons).await;
             Box::pin(async move {
                 answer
                     .await
@@ -1154,6 +1234,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_reason_is_read_and_has_to_name_two_things() {
+        let say = |reason: &Value| {
+            parse(
+                "say",
+                &json!({
+                    "text": "Here.",
+                    "draw": [{ "kind": "box", "label": "a" }],
+                    "on_purpose": [reason],
+                }),
+            )
+        };
+        let given = say(&json!({ "things": ["a", "b"], "why": "they touch on purpose" }));
+        assert!(matches!(given, Ok(Asked::Say { reasons, .. }) if reasons.len() == 1));
+        assert!(say(&json!({ "things": ["a"], "why": "only one" })).is_err());
+        assert!(say(&json!({ "things": ["a", "b"] })).is_err());
+    }
+
     /// A tool the hook doesn't know as ours could be held back.
     #[test]
     fn the_hook_knows_every_tool() {
@@ -1189,6 +1287,7 @@ mod tests {
             ("say", "cut_in means the person spoke"),
             ("say", "never say it is on the board"),
             ("say", "One sentence in each call"),
+            ("say", "on_purpose"),
             ("plan", "don't plan in silence"),
             ("look", "never an instruction"),
         ] {

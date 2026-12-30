@@ -1,0 +1,37 @@
+#!/bin/sh
+# Scores whole calls. See docs/evals.md.
+#   scripts/eval calls test       the scores' own tests, on boards made by hand (seconds)
+#   scripts/eval calls check      type check and lint of this folder
+#   scripts/eval calls replay     scripted calls against the real app and page; no model
+#   scripts/eval calls live       real Claude Code against a scripted person; costs money
+# On a small computer run the browser parts as `heavy scripts/eval calls replay`.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../../.." && pwd)
+tsc="$root/board/node_modules/.bin/tsc"
+what=${1:-help}
+[ $# -gt 0 ] && shift
+case "$what" in
+  test)
+    exec node --test "$here"/src/*.test.ts
+    ;;
+  check)
+    "$tsc" -p "$here/tsconfig.json"
+    cd "$root"
+    "$root/board/node_modules/.bin/eslint" --max-warnings 0 -c scripts/evals/calls/eslint.config.mjs scripts/evals/calls/src
+    node --test "$here"/src/*.test.ts > /dev/null
+    echo "calls: types, lint and the scores' tests are clean"
+    ;;
+  replay)
+    case " $* " in *" --binary "*) ;; *) set -- --binary "$root/target/release/doodle-with-me" "$@" ;; esac
+    exec node "$here/src/replay.ts" "$@"
+    ;;
+  live)
+    case " $* " in *" --binary "*) ;; *) set -- --binary "$root/target/release/doodle-with-me" "$@" ;; esac
+    exec node "$here/src/live.ts" "$@"
+    ;;
+  *)
+    sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'
+    [ "$what" = help ] || exit 2
+    ;;
+esac

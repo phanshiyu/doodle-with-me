@@ -1,0 +1,16 @@
+{
+  "extends": "../../../board/tsconfig.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "nodenext",
+    "lib": ["ES2023", "DOM"],
+    "types": ["node"],
+    "typeRoots": ["../../../board/node_modules/@types"],
+    "jsx": "preserve",
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": false,
+    "paths": { "@playwright/test": ["../../../board/node_modules/@playwright/test/index.d.ts"] },
+    "erasableSyntaxOnly": true
+  },
+  "include": ["src/*.ts", "src/scenarios/*.ts"]
+}

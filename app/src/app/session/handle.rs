@@ -5,7 +5,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::domain::page::FromPage;
 use crate::domain::ports::{Later, SpeechEvent, SpeechSink};
 
-use crate::domain::talk::{Looking, Planning, Want};
+use crate::domain::talk::{Looking, Planning, Reason, Want};
 
 use super::{About, Held, Listened, Looked, Msg, PageOut, Sayed, Started, Took};
 
@@ -48,12 +48,14 @@ impl Handle {
         call: u64,
         text: String,
         draw: Vec<Want>,
+        reasons: Vec<Reason>,
     ) -> oneshot::Receiver<Sayed> {
         let (reply, answer) = oneshot::channel();
         self.send(Msg::Say {
             call,
             text,
             boxes: draw,
+            reasons,
             reply,
         })
         .await;

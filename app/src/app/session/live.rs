@@ -10,7 +10,7 @@ use crate::app::turns::{Input, Output};
 use crate::domain::page::{Activity, CallState, FromPage, ToPage, Who, Word};
 use crate::domain::ports::{SpeechEvent, SpeechLost};
 
-use crate::domain::talk::{Planning, Told, Want, Wanted, caption};
+use crate::domain::talk::{Planning, Reason, Told, Want, Wanted, caption};
 
 use super::seeing::{Asker, Seeing};
 use super::{
@@ -57,6 +57,8 @@ struct Asked {
     reply: oneshot::Sender<Sayed>,
     text: String,
     boxes: Vec<Want>,
+    /// Why things may lie on each other, as the agent wrote it.
+    reasons: Vec<Reason>,
     at_ms: u64,
 }
 
@@ -64,6 +66,9 @@ pub(super) struct Live {
     pub(super) call: Call,
     /// How many strokes the app has asked for itself, for numbering them clear of the calls.
     own_says: u32,
+    /// Moves a cut-off should finish rather than undo, by the own `say` that finishes them: the
+    /// sentence they were cut from, and their strokes.
+    carrying: BTreeMap<u64, (u64, Vec<String>)>,
     /// Microphone samples handed to speech.
     pub(super) samples: u64,
     page: Option<(u64, mpsc::Sender<PageOut>)>,
@@ -91,6 +96,7 @@ impl Live {
             call,
             samples: 0,
             own_says: 0,
+            carrying: BTreeMap::new(),
             page: None,
             joined: false,
             ready: false,
@@ -127,6 +133,24 @@ impl Live {
     }
 }
 
+/// One line of the log for a refused call: how many faults of each rule, never which things.
+fn log_refusal(at_ms: u64, refused: &pen::Refused, reasons: usize) {
+    let rules: Vec<String> = refused
+        .rules
+        .iter()
+        .map(|(rule, count)| format!("{rule}:{count}"))
+        .collect();
+    tracing::info!(
+        step = "refused",
+        t = at_ms,
+        rules = rules.join(","),
+        pairs = refused.pairs.len(),
+        rooms = refused.rooms.len(),
+        reasons,
+        "timing"
+    );
+}
+
 /// One line of the log: a step and when it happened, never what was said.
 fn step(name: &'static str, at_ms: u64, sentence: Option<u64>) {
     tracing::info!(step = name, t = at_ms, sentence, "timing");
@@ -152,8 +176,9 @@ impl<O: Outside> Session<O> {
                 call,
                 text,
                 boxes,
+                reasons,
                 reply,
-            } => self.say(call, text, boxes, reply),
+            } => self.say(call, text, (boxes, reasons), reply),
             Msg::Look { call, asked, reply } => self.look(call, asked, reply),
             Msg::Plan { planning, reply } => {
                 reply.send(self.plan(&planning)).ok();
@@ -301,7 +326,13 @@ impl<O: Outside> Session<O> {
         live.starting = waiting;
     }
 
-    fn say(&mut self, call: u64, text: String, boxes: Vec<Want>, reply: oneshot::Sender<Sayed>) {
+    fn say(
+        &mut self,
+        call: u64,
+        text: String,
+        (boxes, reasons): (Vec<Want>, Vec<Reason>),
+        reply: oneshot::Sender<Sayed>,
+    ) {
         let at_ms = self.now_ms();
         let ended = self.ended;
         let Some(live) = &mut self.live else {
@@ -324,12 +355,33 @@ impl<O: Outside> Session<O> {
             reply.send(Sayed::Refused(why.to_owned())).ok();
             return;
         }
+        // Checked before the voice is made, so that a refused sentence is not said at all.
+        if !boxes.is_empty() {
+            let wants = pen::spoken(&self.scene, &self.book, boxes.clone());
+            if let Err(refused) = pen::check_call(
+                &self.scene,
+                &self.book,
+                &text,
+                &wants,
+                &reasons,
+                self.shapes,
+            ) {
+                log_refusal(at_ms, &refused, reasons.len());
+                reply.send(Sayed::Refused(refused.why)).ok();
+                return;
+            }
+        }
+        if !reasons.is_empty() {
+            tracing::info!(step = "reasons_given", count = reasons.len(), "timing");
+        }
+        let Some(live) = &mut self.live else { return };
         live.says.insert(
             call,
             Asked {
                 reply,
                 text: text.clone(),
                 boxes,
+                reasons,
                 at_ms,
             },
         );
@@ -392,7 +444,7 @@ impl<O: Outside> Session<O> {
         let Some(live) = &mut self.live else { return };
         live.own_says = live.own_says.saturating_add(1);
         let call = u64::MAX.saturating_sub(u64::from(live.own_says));
-        self.say(call, String::new(), vec![want], reply);
+        self.say(call, String::new(), (vec![want], Vec::new()), reply);
     }
 
     fn page_connected(&mut self, page: u64, sender: mpsc::Sender<PageOut>) {
@@ -495,8 +547,12 @@ impl<O: Outside> Session<O> {
                 self.scene.finish(&finished);
                 // What may be said again keeps its strokes until that is known.
                 let turns = &self.turns;
-                self.scene
-                    .drop_unfinished(|n| n <= sentence && !turns.is_held(n));
+                let (_, going) = self
+                    .scene
+                    .drop_unfinished_going_on(|n| n <= sentence && !turns.is_held(n));
+                for (old, shapes) in going {
+                    self.carry_on(old, shapes);
+                }
                 self.save_board();
                 self.turn(Input::Progress {
                     sentence,
@@ -660,6 +716,7 @@ impl<O: Outside> Session<O> {
         let now = self.now_ms();
         let Some(live) = &mut self.live else { return };
         let mut taken = true;
+        let mut carry: Vec<(u64, Vec<String>)> = Vec::new();
         match output {
             Output::Duck { sentence } => {
                 step("duck_sent", now, Some(sentence));
@@ -689,7 +746,8 @@ impl<O: Outside> Session<O> {
                     .filter(|(n, v)| **n <= sentence && !v.sent && !self.turns.is_held(**n))
                     .map(|(n, _)| *n)
                     .collect();
-                self.scene.drop_unfinished(|n| unsent.contains(&n));
+                let (_, going) = self.scene.drop_unfinished_going_on(|n| unsent.contains(&n));
+                carry.extend(going);
             }
             Output::Queued { call, sentence } => self.queued(call, sentence),
             Output::CutIn { call, told } => self.cut_in(call, told),
@@ -719,9 +777,24 @@ impl<O: Outside> Session<O> {
             Output::HandedOver => step("words_handed_over", now, None),
             Output::Wordless => self.wordless(),
         }
+        for (old, shapes) in carry {
+            self.carry_on(old, shapes);
+        }
         if !taken {
             self.page_lost();
         }
+    }
+
+    /// A cut-off move that would leave the board worse if it went back goes on to its end, as a
+    /// stroke of the app's own and with no words.
+    fn carry_on(&mut self, old: u64, shapes: Vec<String>) {
+        let Some(live) = &mut self.live else { return };
+        live.own_says = live.own_says.saturating_add(1);
+        let call = u64::MAX.saturating_sub(u64::from(live.own_says));
+        live.carrying.insert(call, (old, shapes));
+        tracing::info!(step = "cut_off_went_on", "timing");
+        let (reply, _) = oneshot::channel();
+        self.say(call, String::new(), (Vec::new(), Vec::new()), reply);
     }
 
     /// What stopped the agent was no words after all, so a `look` has none to wait for.
@@ -859,17 +932,32 @@ impl<O: Outside> Session<O> {
         asked.boxes = pen::spoken(&self.scene, &self.book, std::mem::take(&mut asked.boxes));
         let before = (!asked.boxes.is_empty()).then(|| pen::Before::of(&self.scene));
         let shapes = &mut self.shapes;
-        let (strokes, mut notes) = pen::place(
+        let placed = pen::attempt(
             &mut self.scene,
             &mut self.book,
             sentence,
             &asked.text,
             &asked.boxes,
+            &asked.reasons,
             || {
                 *shapes = shapes.saturating_add(1);
                 format!("s{shapes}")
             },
         );
+        // The board can have changed since the check at `say`, so this can still be refused. The
+        // sentence is already queued, so it is said, and what it would draw is told as not drawn.
+        let carried = self
+            .live
+            .as_mut()
+            .and_then(|live| live.carrying.remove(&call));
+        let (mut strokes, mut notes) = placed.unwrap_or_else(|refused| {
+            log_refusal(asked.at_ms, &refused, asked.reasons.len());
+            (Vec::new(), vec![format!("not drawn, {}", refused.why)])
+        });
+        if let Some((old, shapes)) = carried {
+            self.scene.renumber(old, sentence);
+            strokes.extend(shapes.into_iter().map(Planned::at_once));
+        }
         // Nobody hears the answer to a stroke of the app's own, so what it did is told later.
         let unheard = asked.reply.is_closed();
         let mut untold = Vec::new();

@@ -68,6 +68,7 @@ impl Call {
 
     fn plan(&mut self, name: &str, text: &str) -> Vec<String> {
         let planning = Planning {
+            reasons: Vec::new(),
             name: name.to_owned(),
             text: text.to_owned(),
             title: None,

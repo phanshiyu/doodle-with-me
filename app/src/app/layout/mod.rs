@@ -19,8 +19,10 @@ pub(crate) use write::Now;
 
 mod areas;
 mod charts;
+mod clear;
 mod doc;
 mod fold;
+mod gate;
 mod geometry;
 mod graph;
 mod keep;
@@ -60,7 +62,7 @@ const TITLE_FONT: u16 = 28;
 pub(crate) const TITLE_KEY: &str = "title";
 
 /// One diagram: what was asked for, where everything would go, and what has been shown.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct Diagram {
     pub(crate) name: String,
     doc: Doc,
@@ -73,6 +75,8 @@ pub(crate) struct Diagram {
     relaid: bool,
     /// Loose shapes that were drawn onto it, beside a part or joined to one.
     joined: BTreeSet<String>,
+    /// Reasons the agent gave for parts that lie on each other.
+    excused: Vec<clear::Kept>,
 }
 
 /// What has become of a piece.
@@ -100,6 +104,19 @@ impl Diagram {
 
     pub(crate) fn join(&mut self, shape: &str) {
         self.joined.insert(shape.to_owned());
+    }
+
+    /// Whether the agent wrote a reason, with the plan, for the two parts these shapes show.
+    pub(crate) fn excuses(&self, a: &str, b: &str) -> bool {
+        let key = |shape: &str| {
+            self.shown
+                .iter()
+                .find(|(_, s)| s.as_str() == shape)
+                .map(|(key, _)| key.as_str())
+        };
+        key(a)
+            .zip(key(b))
+            .is_some_and(|(x, y)| self.excused.iter().any(|k| k.holds_for(&self.pieces, x, y)))
     }
 
     /// Whether this shape shows a part of it, or has joined it.
@@ -514,7 +531,7 @@ fn shift(pieces: &mut [Piece], dx: f64, dy: f64) {
 }
 
 /// The diagrams of a call.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct Book {
     pub(crate) diagrams: Vec<Diagram>,
     /// The one being talked about.
@@ -567,6 +584,11 @@ impl Book {
     }
 
     /// The piece a shape on the board shows.
+    /// Whether a plan's reason covers these two shapes.
+    pub(crate) fn excused(&self, a: &str, b: &str) -> bool {
+        self.diagrams.iter().any(|d| d.excuses(a, b))
+    }
+
     pub(crate) fn shown_by(&self, shape: &str) -> Option<At> {
         self.diagrams.iter().enumerate().find_map(|(diagram, d)| {
             let (key, _) = d.shown.iter().find(|(_, s)| *s == shape)?;
@@ -681,19 +703,25 @@ impl Book {
             |old| again(old, &doc, &was),
         );
         let fresh = old.is_some_and(|old| tidied(old, &doc, scene, &was, &mut pieces));
+        let gated = gate::gate(
+            &gate::Case {
+                book: self,
+                scene,
+                old,
+                doc: &doc,
+                name: old.map_or(name, |d| d.name.as_str()),
+                reasons: &planning.reasons,
+                was: &was,
+            },
+            gate::Laid {
+                pieces,
+                fresh,
+                pins,
+            },
+        )?;
+        let (pieces, fresh, pins) = (gated.laid.pieces, gated.laid.fresh, gated.laid.pins);
+        let (excused, told) = (gated.excused, gated.told);
         let relaid = fresh || old.is_some_and(|d| d.relaid);
-        // What the person moved stays where they put it, in the plan too.
-        if let Some(old) = old {
-            for piece in &mut pieces {
-                let moved = matches!(old.status(&piece.key, scene), Status::Theirs);
-                if moved && let Some(at) = old.place(&piece.key, scene) {
-                    let new = piece.rect();
-                    if piece.ends.is_none() {
-                        piece.mark = piece.mark.shifted(pixel(at.x - new.x), pixel(at.y - new.y));
-                    }
-                }
-            }
-        }
         let mut problems = skipped.told();
         let mut next = Diagram {
             name: old.map_or_else(|| name.to_owned(), |d| d.name.clone()),
@@ -703,8 +731,10 @@ impl Book {
             pins,
             relaid,
             joined: old.map_or_else(BTreeSet::new, |d| d.joined.clone()),
+            excused,
         };
         let mut stock = changes(old, &next, scene);
+        problems.extend(told);
         problems.extend(next.odd());
         // What is still not as promised, which is only so where parts have to stay.
         let found = next.broken();
@@ -729,21 +759,7 @@ impl Book {
         next.shown.retain(|key, _| keys.contains(key));
         stock.problems = problems;
         stock.relaid = fresh;
-        // A changed plan lists what is new to show, not all it had.
-        stock.order = next
-            .pieces
-            .iter()
-            .filter(|p| !p.framing)
-            .filter(|p| old.is_none_or(|old| old.piece(&p.key).is_none()))
-            .map(|p| p.name.clone())
-            .collect();
-        stock.name.clone_from(&next.name);
-        stock.cells = next
-            .pieces
-            .iter()
-            .filter(|p| !p.framing && p.ends.is_none())
-            .map(|p| (p.name.clone(), cells_of(p.rect()).name()))
-            .collect();
+        listed(&next, old, &mut stock);
         self.focus = if let Some(at) = existing
             && let Some(slot) = self.diagrams.get_mut(at)
         {
@@ -773,6 +789,22 @@ impl Book {
             );
         }
         pieces
+    }
+
+    /// The room things take that a diagram called `name` has to stand clear of.
+    fn taken(&self, scene: &Scene, name: &str) -> Vec<Rect> {
+        scene
+            .things()
+            .into_iter()
+            .filter(|t| t.diagram.as_deref() != Some(name) && !t.kind.joins())
+            .map(|t| t.rect)
+            .chain(
+                self.diagrams
+                    .iter()
+                    .filter(|d| d.name != name)
+                    .filter_map(Diagram::room),
+            )
+            .collect()
     }
 
     /// Where the top left of a new diagram goes.
@@ -843,6 +875,25 @@ impl Book {
     }
 }
 
+/// What the answer to a plan lists: what is new to show (a changed plan lists only that, not all
+/// it had), and the cell of each part.
+fn listed(next: &Diagram, old: Option<&Diagram>, stock: &mut Stock) {
+    stock.order = next
+        .pieces
+        .iter()
+        .filter(|p| !p.framing)
+        .filter(|p| old.is_none_or(|old| old.piece(&p.key).is_none()))
+        .map(|p| p.name.clone())
+        .collect();
+    stock.name.clone_from(&next.name);
+    stock.cells = next
+        .pieces
+        .iter()
+        .filter(|p| !p.framing && p.ends.is_none())
+        .map(|p| (p.name.clone(), cells_of(p.rect()).name()))
+        .collect();
+}
+
 /// Whether the change joins things that were there in another way than before.
 fn rewired(old: &Diagram, pieces: &[Piece]) -> bool {
     pieces.iter().any(|p| {
@@ -883,19 +934,7 @@ fn tidied(old: &Diagram, doc: &Doc, scene: &Scene, was: &Was, pieces: &mut Vec<P
     if !large && !worse && !outgrown {
         return false;
     }
-    let mut held = Was {
-        rects: BTreeMap::new(),
-        theirs: was.theirs.clone(),
-        pins: was.pins.clone(),
-        rows: BTreeMap::new(),
-    };
-    held.pins.extend(
-        was.rects
-            .iter()
-            .filter(|(key, _)| old.status(key, scene) == Status::Theirs)
-            .map(|(key, rect)| (key.clone(), *rect)),
-    );
-    let fresh = again(old, doc, &held);
+    let fresh = again(old, doc, &gate::held(old, scene, was, None));
     let folds = outgrown && fresh.iter().any(|p| p.row.is_some());
     if large || folds || (!outgrown && tangle(&fresh, doc) < tangle(pieces, doc)) {
         *pieces = fresh;

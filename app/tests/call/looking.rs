@@ -617,7 +617,8 @@ pub(crate) fn a_fresh_layout_moves_without_words() -> Option<()> {
         .get("problems")
         .map(Value::to_string)
         .unwrap_or_default();
-    assert!(problems.contains("fyi: "), "{planned}");
+    // The plan keeps clear of their wall by itself, so there is nothing to be told about it.
+    assert!(!problems.contains("lie on"), "{planned}");
     let moved = page.message("say");
     assert_eq!(moved.get("words"), Some(&json!([])), "{moved}");
     assert_eq!(moved.get("length_ms"), Some(&json!(0)), "{moved}");

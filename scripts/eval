@@ -3,7 +3,13 @@
 # See docs/evals.md. On a small computer run it as `heavy scripts/eval NAME`.
 set -eu
 here=$(cd "$(dirname "$0")/evals" && pwd)
-if [ $# -lt 1 ] || [ ! -x "$here/$1" ]; then
+# A part with several files is a folder with a `run` file in it.
+if [ $# -ge 1 ] && [ -d "$here/$1" ] && [ -x "$here/$1/run" ]; then
+  name=$1
+  shift
+  exec "$here/$name/run" "$@"
+fi
+if [ $# -lt 1 ] || [ ! -x "$here/$1" ] || [ -d "$here/$1" ]; then
   echo "usage: scripts/eval $(ls "$here" | tr '\n' '|' | sed 's/|$//')" >&2
   exit 2
 fi

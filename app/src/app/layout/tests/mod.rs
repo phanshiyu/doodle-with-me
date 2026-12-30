@@ -20,6 +20,7 @@ use random::Random;
 
 pub(super) fn planning(name: &str, text: &str) -> Planning {
     Planning {
+        reasons: Vec::new(),
         name: name.to_owned(),
         text: text.to_owned(),
         title: None,
@@ -122,11 +123,14 @@ fn random_tables_and_states_hold() {
     }
 }
 
-/// Adding one part to a diagram leaves what is there where it is.
+/// Adding one part to a diagram leaves what is there where it is, unless keeping it there would
+/// give a fault of the agent's own (an arrow through a part, parts on each other): then the
+/// diagram is laid out afresh, and the answer says so.
 #[test]
 fn one_more_part_moves_few_others() {
     let mut moved = 0_usize;
     let mut of = 0_usize;
+    let mut relaid = 0_usize;
     for seed in 0..80_u64 {
         let text = Random::new(seed).flowchart();
         let (mut book, _) = planned(&text);
@@ -137,7 +141,14 @@ fn one_more_part_moves_few_others() {
             .collect();
         let more = format!("{text}\n  extra[\"A new cache\"]\n  n0 --> extra\n");
         let stock = book.plan(&Scene::default(), &planning("d", &more));
-        assert!(stock.is_ok_and(|s| s.new.contains(&"A new cache".to_owned())));
+        assert!(
+            stock
+                .as_ref()
+                .is_ok_and(|s| s.new.contains(&"A new cache".to_owned())),
+            "seed {seed}: {stock:?}"
+        );
+        let told = stock.is_ok_and(|s| s.relaid);
+        let first = moved;
         for (key, was) in &before {
             // An area may grow to take the new part in.
             if key.starts_with("area:") {
@@ -152,6 +163,11 @@ fn one_more_part_moves_few_others() {
                 moved = moved.saturating_add(1);
             }
         }
+        assert!(
+            moved == first || told,
+            "seed {seed}: parts moved and the answer did not say so"
+        );
+        relaid += usize::from(moved > first);
         let broken = rules::graph(pieces(&book));
         let lying: Vec<_> = broken
             .iter()
@@ -159,7 +175,10 @@ fn one_more_part_moves_few_others() {
             .collect();
         assert!(lying.is_empty(), "seed {seed}: {lying:?}\n{more}");
     }
-    assert!(moved == 0, "{moved} of {of} parts moved");
+    assert!(
+        relaid <= 6,
+        "{relaid} of 80 diagrams were laid out afresh: {moved} of {of} parts moved"
+    );
 }
 
 #[test]
