@@ -60,6 +60,10 @@ pub(crate) struct Answer {
     pub(crate) not_said: Vec<String>,
 }
 
+/// The names of our tools. The hook never holds one back, and a test holds the list of tools to
+/// these.
+pub(crate) const OURS: &[&str] = &["start", "listen", "say", "plan", "look", "end"];
+
 /// The longest line either side accepts.
 pub(crate) const MOST_LINE: u64 = 1 << 20;
 

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::domain::hook::{Answer, FromHook, Greeting, MOST_LINE, folder};
+use crate::domain::hook::{Answer, FromHook, Greeting, MOST_LINE, OURS, folder};
 use crate::domain::page::Activity;
 
 /// The longest the hook takes, not counting the time to start the program.
@@ -22,8 +22,6 @@ const GREETING: Duration = Duration::from_millis(50);
 const MOST_APPS: usize = 32;
 /// The most that is read of what the agent hands us. A file being written can be large.
 const MOST_INPUT: u64 = 64 << 20;
-/// Our own tools, which are never held back.
-const OURS: &[&str] = &["start", "listen", "say", "look", "end"];
 
 /// The part of the agent's input we need.
 #[derive(Deserialize)]

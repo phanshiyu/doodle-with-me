@@ -1044,7 +1044,10 @@ pub(super) async fn ask(session: &Handle, call: u64, asked: Asked) -> Answer {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
+    use crate::domain::hook::OURS;
 
     #[test]
     fn only_a_path_may_be_over_something() {
@@ -1149,6 +1152,19 @@ mod tests {
                 .map_or(0, |d| d.chars().count());
             assert!((1..=4_000).contains(&length), "{}: {length}", tool["name"]);
         }
+    }
+
+    /// A tool the hook doesn't know as ours could be held back.
+    #[test]
+    fn the_hook_knows_every_tool() {
+        let listed: BTreeSet<String> = list()
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+            .collect();
+        let ours: BTreeSet<String> = OURS.iter().map(|name| (*name).to_owned()).collect();
+        assert_eq!(listed, ours);
     }
 
     #[test]
