@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::domain::page::{Colour, Kind};
+use crate::domain::talk::tokens;
 use fake_page::element;
 
 fn mark(shape: &str, kind: Kind, x: i32, y: i32, width: i32, height: i32, label: &str) -> Mark {
@@ -101,7 +102,11 @@ fn loop_around(cx: f64, cy: f64, rx: f64, ry: f64) -> Vec<(f64, f64)> {
 }
 
 fn problems(scene: &Scene) -> Vec<String> {
-    scene.look(None).1.into_iter().map(|p| p.what).collect()
+    scene.problems().into_iter().map(|p| p.what).collect()
+}
+
+fn mapped(scene: &Scene) -> String {
+    scene.map(None, &Plans::default(), MOST_LISTED).text
 }
 
 fn has(scene: &Scene, part: &str) -> bool {
@@ -112,14 +117,9 @@ fn has(scene: &Scene, part: &str) -> bool {
 fn a_good_drawing_has_no_problems() {
     let (scene, ..) = tidy();
     assert_eq!(problems(&scene), Vec::<String>::new());
-    let (things, _, _) = scene.look(None);
     assert_eq!(
-        things.iter().map(|t| t.kind).collect::<Vec<_>>(),
-        ["box", "box", "arrow"]
-    );
-    assert_eq!(
-        things.get(2).and_then(|t| t.connects.clone()),
-        Some(["API".to_owned(), "Queue".to_owned()])
+        mapped(&scene),
+        "a API\nb Queue\n  A B\n1 a b\narrows: a>b\noff: nothing"
     );
 }
 
@@ -430,7 +430,7 @@ fn problems_say_the_rule_the_names_the_place_and_a_fix_worst_first() {
     let (mut scene, ..) = tidy();
     scene.set_view(Rect::new(0.0, 0.0, 500.0, 800.0));
     theirs(&mut scene, rectangle("p", 280, 240, 220, 130, "#ffc9c9"));
-    let (_, problems, _) = scene.look(None);
+    let problems = scene.problems();
     let severities: Vec<_> = problems.iter().map(|p| p.severity).collect();
     assert!(severities.is_sorted(), "{problems:?}");
     let first = problems.first();
@@ -454,10 +454,11 @@ fn a_close_up_lists_the_thing_and_its_neighbours() {
         2,
     );
     fake_page::draw(&mut scene);
-    let (things, _, ids) = scene.look(Some("api"));
-    assert_eq!(things.len(), 3, "{things:?}");
+    let ids = scene.near("api");
     assert_eq!(ids, ["s1", "s2", "s3"]);
-    assert_eq!(scene.look(Some("nothing")).2, Vec::<String>::new());
+    let close = scene.map(Some(&ids), &Plans::default(), MOST_LISTED).text;
+    assert!(!close.contains("Far"), "{close}");
+    assert_eq!(scene.near("nothing"), Vec::<String>::new());
 }
 
 #[test]
@@ -547,22 +548,19 @@ fn telling_and_looking_at_forty_things_are_quick_and_small() {
     let told = scene.tell();
     let telling = began.elapsed();
     let began = std::time::Instant::now();
-    let (things, problems, _) = scene.look(None);
+    let map = mapped(&scene);
     let looking = began.elapsed();
-    assert_eq!(things.len(), 40, "{problems:?}");
+    assert_eq!(scene.things().len(), 40);
     assert_eq!(told.lines.len(), 1);
     let note = format!(
-        "tell: {telling:?}, {} characters; look at 40 things: {looking:?}, {} characters",
+        "tell: {telling:?}, {} characters; map of 40 things: {looking:?}, {} tokens",
         told.lines.concat().len(),
-        things.iter().map(|t| t.line().len()).sum::<usize>()
+        tokens(&map)
     );
     assert!(std::io::Write::write_all(&mut std::io::stderr(), note.as_bytes()).is_ok());
     assert!(told.lines.concat().len() < 120, "{:?}", told.lines);
-    // One short line a thing: about 2,000 characters, or 500 tokens, at the most.
-    assert!(
-        things.iter().map(|t| t.line().len()).sum::<usize>() < 2_000,
-        "{note}"
-    );
+    // A name and a place for each thing, and the arrows.
+    assert!(tokens(&map) < 300, "{note}\n{map}");
     assert!(
         telling.as_millis() < 100 && looking.as_millis() < 500,
         "{note}"
@@ -740,13 +738,7 @@ fn long_words_on_the_board_are_cut_short_wherever_they_are_listed() {
         json!({ "id": "t", "type": "text", "version": 1, "x": 0, "y": 0, "width": 40, "height": 20,
                 "text": "word ".repeat(2_000) }),
     );
-    let lines: Vec<String> = scene
-        .look(None)
-        .0
-        .iter()
-        .map(crate::domain::talk::Seen::line)
-        .collect();
-    let longest = lines.iter().map(String::len).max().unwrap_or(0);
+    let longest = mapped(&scene).lines().map(str::len).max().unwrap_or(0);
     assert!(longest < 250, "{longest}");
 }
 
@@ -790,3 +782,5 @@ fn a_look_in_the_middle_names_the_moves_and_erasures_still_to_come() {
     scene.erase("e1".to_owned(), 2, vec!["s2".to_owned()]);
     assert_eq!(scene.undrawn(), ["the move of API", "erasing Queue"]);
 }
+
+mod map;

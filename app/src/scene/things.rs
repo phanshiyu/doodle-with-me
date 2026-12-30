@@ -2,8 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::domain::page::{Element, Json, Kind};
+use crate::domain::page::{Element, Form, Head, Json, Kind, Mark};
 
+use super::map::ends_said;
 use super::{
     Item, Point, Rect, Scene, bounds, deleted, number_of, path, path_of, text_of, unit_of,
 };
@@ -70,6 +71,13 @@ impl From<Kind> for ThingKind {
     }
 }
 
+/// Whether an arrow has a head where it starts, and where it ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Heads {
+    pub(crate) tail: bool,
+    pub(crate) head: bool,
+}
+
 /// One thing on the board.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Thing {
@@ -100,6 +108,11 @@ pub(crate) struct Thing {
     pub(crate) count: Option<String>,
     /// The lines under its title.
     pub(crate) rows: Vec<String>,
+    /// The shape it is drawn as, when that says what it is.
+    pub(crate) form: Option<Form>,
+    pub(crate) heads: Heads,
+    /// What a ring was drawn round.
+    pub(crate) about: Vec<String>,
 }
 
 /// What an arrow or line joins: what it is tied to, or what it was said to go between.
@@ -110,6 +123,29 @@ fn ends_of(item: &Item) -> [Option<String>; 2] {
         return [said(0), said(1)];
     }
     [mark.from.clone(), mark.to.clone()]
+}
+
+/// Whether the mark has a head that points, at its start and at its end.
+const fn heads(mark: &Mark) -> Heads {
+    let tail = matches!(mark.tail, Some(Head::Arrow | Head::Dot));
+    let head = match mark.head {
+        Some(head) => matches!(head, Head::Arrow | Head::Dot),
+        None => matches!(mark.kind, Kind::Arrow),
+    };
+    Heads { tail, head }
+}
+
+/// As `heads`, for a line or arrow of the person's.
+fn their_heads(element: &Element) -> Heads {
+    let at = |field: &str, otherwise: bool| match element.rest.get(field) {
+        Some(Json::Text(_)) => true,
+        Some(_) => false,
+        None => otherwise,
+    };
+    Heads {
+        tail: at("startArrowhead", false),
+        head: at("endArrowhead", element.kind == "arrow"),
+    }
 }
 
 /// The room words take.
@@ -270,6 +306,9 @@ impl Scene {
             diagram: None,
             count: None,
             rows: Vec::new(),
+            form: None,
+            heads: their_heads(element),
+            about: Vec::new(),
         })
     }
 
@@ -311,6 +350,13 @@ impl Scene {
                     diagram: item.diagram.clone(),
                     count: mark.count.clone(),
                     rows: mark.rows.clone(),
+                    form: mark.form,
+                    heads: heads(mark),
+                    about: if mark.kind == Kind::Ring {
+                        item.around.clone()
+                    } else {
+                        Vec::new()
+                    },
                 }
             });
         let words = words_of(&self.elements);
@@ -371,7 +417,25 @@ impl Scene {
                         .find(|thing| thing.mine == mine && thing.text.as_deref().is_some_and(same))
                 })
         };
-        named(true).or_else(|| named(false)).cloned()
+        named(true)
+            .or_else(|| named(false))
+            .cloned()
+            .or_else(|| self.lettered(name))
+    }
+
+    /// What the map's letter, or `a>b` for an arrow, stands for. Names are not looked at.
+    pub(crate) fn lettered(&self, name: &str) -> Option<Thing> {
+        let things = self.things();
+        if let Some(id) = self.letters.id_of(name) {
+            return things.into_iter().find(|t| t.id == id);
+        }
+        let (from, to) = ends_said(name)?;
+        let (from, to) = (self.letters.id_of(from)?, self.letters.id_of(to)?);
+        things.into_iter().rev().find(|t| {
+            let [a, b] = &t.ends;
+            let (a, b) = (a.as_deref(), b.as_deref());
+            t.kind.joins() && ((a, b) == (Some(from), Some(to)) || (b, a) == (Some(from), Some(to)))
+        })
     }
 }
 

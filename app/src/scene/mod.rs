@@ -16,6 +16,7 @@ pub(crate) mod fake_page;
 mod geometry;
 mod gesture;
 mod look;
+mod map;
 mod news;
 mod parts;
 mod theirs;
@@ -25,6 +26,7 @@ pub(crate) use cells::{CELL, Cell, Cells, SPARE, cells_of};
 pub(crate) use check::{Fault, check, crossings};
 pub(crate) use geometry::{Point, Rect, cross, length, path_of, pixel};
 pub(crate) use look::Snapshot;
+pub(crate) use map::{MOST_LISTED, Mapped, Plans};
 pub(crate) use news::Changes;
 pub(crate) use parts::Part;
 pub(crate) use theirs::Shaped;
@@ -143,6 +145,8 @@ pub(crate) struct Scene {
     steps: Vec<Step>,
     /// The agent's things the person has taken off the board.
     taken_away: BTreeSet<String>,
+    /// The letters the map calls things by.
+    letters: map::Letters,
 }
 
 fn text_of<'a>(element: &'a Element, field: &str) -> Option<&'a str> {

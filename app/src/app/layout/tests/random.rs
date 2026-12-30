@@ -1,6 +1,6 @@
 //! Plans made at random from a seed, so that a failure can be made again.
 
-pub(super) struct Random(u64);
+pub(crate) struct Random(u64);
 
 fn line(text: &mut String, more: &str) {
     text.push_str(more);
@@ -27,11 +27,11 @@ const WORDS: [&str; 16] = [
 ];
 
 impl Random {
-    pub(super) const fn new(seed: u64) -> Self {
+    pub(crate) const fn new(seed: u64) -> Self {
         Self(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
     }
 
-    pub(super) fn below(&mut self, n: usize) -> usize {
+    pub(crate) fn below(&mut self, n: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -51,7 +51,7 @@ impl Random {
             .join(" ")
     }
 
-    pub(super) fn flowchart(&mut self) -> String {
+    pub(crate) fn flowchart(&mut self) -> String {
         let n = self.below(56).saturating_add(5);
         self.flowchart_of(n)
     }

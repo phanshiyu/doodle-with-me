@@ -419,7 +419,7 @@ fn what_a_stop_takes_back_is_reported_missing_until_it_is_drawn() {
 }
 
 fn problems(scene: &Scene) -> Vec<Problem> {
-    scene.look(None).1
+    scene.problems()
 }
 
 fn through(problem: &Problem) -> bool {
@@ -598,7 +598,7 @@ fn forty_five_things_keep_their_names_and_stay_apart() {
         );
         last = name;
     }
-    let (things, problems, _) = scene.look(None);
+    let (things, problems) = (scene.things(), scene.problems());
     assert_eq!(things.len(), 45);
     let mut names: Vec<&str> = things.iter().map(|t| t.name.as_str()).collect();
     names.sort_unstable();
@@ -1816,3 +1816,5 @@ fn what_the_app_moved_unasked_is_told_as_such() {
         "{notes:?}"
     );
 }
+
+mod map;

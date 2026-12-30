@@ -257,7 +257,7 @@ fn looks(scene: &Scene) -> Looks {
         slant,
         empty: 1.0 - filled / (all.width * all.height).max(1.0),
         detour: drawn / least.max(1.0),
-        faults: scene.look(None).1.len(),
+        faults: scene.problems().len(),
     }
 }
 

@@ -57,14 +57,13 @@ fn draw(page: &Page, say: &Value) {
     page.send(&json!({ "type": "played", "sentence": sentence }));
 }
 
-fn problems(look: &Value) -> Vec<String> {
-    look.get("problems")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|problem| problem.get("what").and_then(Value::as_str))
-        .map(str::to_owned)
-        .collect()
+fn map(look: &Value) -> &str {
+    look.get("map").and_then(Value::as_str).unwrap_or_default()
+}
+
+/// What the map says is wrong: its last line.
+fn off(look: &Value) -> &str {
+    map(look).lines().last().unwrap_or_default()
 }
 
 /// The picture in a tool's answer, if one came.
@@ -112,11 +111,9 @@ pub(crate) fn the_board_is_seen() -> Option<()> {
     let looked = mcp.tool("look", &json!({}));
     draw(&page, &say);
     let seen = mcp.result(looked);
-    assert_eq!(seen.get("clean"), Some(&json!(true)), "{seen}");
-    assert_eq!(seen.pointer("/things/0"), Some(&json!("\"API\" A1: box")));
     assert_eq!(
-        seen.pointer("/things/2"),
-        Some(&json!("\"API to Queue\": arrow \"API\" > \"Queue\""))
+        map(&seen),
+        "a API\nb Queue\n  A B\n1 a b\narrows: a>b\noff: nothing"
     );
     assert_eq!(seen.get("note"), None);
 
@@ -145,12 +142,7 @@ pub(crate) fn the_board_is_seen() -> Option<()> {
     let response = mcp.response(looked);
     assert_eq!(picture(&response), Some(PNG), "{response}");
     let seen = said(&response);
-    assert!(
-        problems(&seen)
-            .iter()
-            .any(|p| p.contains("is on top of your \"API\"")),
-        "{seen}"
-    );
+    assert!(off(&seen).contains("a/c overlap"), "{seen}");
 
     assert!(
         seen.get("changed")
@@ -201,6 +193,73 @@ pub(crate) fn the_board_is_seen() -> Option<()> {
     )
     .unwrap_or_default();
     assert!(kept.contains("data:image/png;base64,AAAA"), "{kept}");
+    mcp.finish();
+    Some(())
+}
+
+/// A letter stands for a name only once that name has arrived: an answer the agent gave up on, or
+/// a memory that was cut, means the names go again.
+pub(crate) fn names_go_again_until_they_arrive() -> Option<()> {
+    let scratch = Scratch::new("letters");
+    let mut mcp = Mcp::start(scratch.app(&app(), "a"))?;
+    mcp.hello();
+    let (mut page, _, _) = call(&mut mcp, &scratch, 0)?;
+    let drawn = mcp.tool(
+        "say",
+        &json!({ "text": "An API and a queue.", "draw": [
+            { "kind": "box", "label": "API" },
+            { "kind": "box", "label": "Queue" },
+        ] }),
+    );
+    mcp.response(drawn);
+    let said = page.message("say");
+    draw(&page, &said);
+    let look = |mcp: &mut Mcp| {
+        let asked = mcp.tool("look", &json!({}));
+        let seen = mcp.result(asked);
+        (asked, map(&seen).to_owned())
+    };
+    let named = "a API\nb Queue\n";
+    let known = "  A B\n1 a b\noff: nothing";
+    let cancel = |mcp: &mut Mcp, id: u64| {
+        mcp.write(&format!(
+            r#"{{"jsonrpc":"2.0","method":"notifications/cancelled","params":{{"requestId":{id}}}}}"#
+        ));
+    };
+
+    let (first, seen) = look(&mut mcp);
+    assert_eq!(seen, format!("{named}{known}"));
+    assert_eq!(look(&mut mcp).1, known, "said once");
+    // The answer crossed a cancel: it was never read.
+    cancel(&mut mcp, first);
+    assert_eq!(look(&mut mcp).1, format!("{named}{known}"));
+
+    // A letter works wherever a name does, and what comes of it is said in names.
+    let moved = mcp.tool(
+        "say",
+        &json!({ "text": "Over here.", "draw": [{ "kind": "move", "target": "b", "below": "a" }] }),
+    );
+    let moved = mcp.result(moved);
+    assert!(moved.to_string().contains("Queue"), "{moved}");
+    let said = page.message("say");
+    draw(&page, &said);
+    let known = "  A\n1 a\n2 b\noff: nothing";
+    assert_eq!(look(&mut mcp).1, known);
+
+    // Its memory is cut: the board comes with the names, and goes again if that is lost.
+    let start = json!({ "session_id": "a", "hook_event_name": "SessionStart", "source": "clear" });
+    let mut command = std::process::Command::new(app());
+    command.env("TMPDIR", scratch.0.join("tmp"));
+    assert_eq!(crate::agent::hook(command, &start.to_string()), "");
+    pause(300);
+    let listen = mcp.tool("listen", &json!({}));
+    page.say(QUEUE, 600);
+    let heard = mcp.result(listen);
+    let board = heard.get("board_now").and_then(Value::as_str);
+    assert_eq!(board, Some(format!("{named}{known}").as_str()), "{heard}");
+    assert_eq!(look(&mut mcp).1, known);
+    cancel(&mut mcp, listen);
+    assert_eq!(look(&mut mcp).1, format!("{named}{known}"));
     mcp.finish();
     Some(())
 }
@@ -311,12 +370,7 @@ fn seen_without_words(mcp: &mut Mcp, page: &mut Page) {
     assert_eq!(cut.get("not_drawn"), Some(&json!(["\"Store\""])), "{cut}");
     let looked = mcp.tool("look", &json!({}));
     let seen = mcp.result(looked);
-    let rules: Vec<&str> = seen
-        .pointer("/problems/0/rule")
-        .and_then(Value::as_str)
-        .into_iter()
-        .collect();
-    assert_eq!(rules, ["missing"], "{seen}");
+    assert!(off(&seen).starts_with("off: \"Store\" not there"), "{seen}");
 }
 
 /// The agent's memory is compacted: the hook tells the app, and the next thing handed over
@@ -340,7 +394,7 @@ fn after_forgetting(mcp: &mut Mcp, scratch: &Scratch, page: &Page) {
         .get("board_now")
         .map(Value::to_string)
         .unwrap_or_default();
-    assert!(board.contains(r#"\"API\" A1: box"#), "{heard}");
+    assert!(board.contains(" API\\n"), "{heard}");
     let listen = mcp.tool("listen", &json!({}));
     page.say(QUEUE, 600);
     let heard = mcp.result(listen);
@@ -389,7 +443,7 @@ pub(crate) fn a_stop_without_words() -> Option<()> {
     // The next one sees the board, with nothing left to wait for.
     let look = mcp.tool("look", &json!({}));
     let look = mcp.result(look);
-    assert!(look.get("things").is_some(), "{look}");
+    assert!(look.get("map").is_some(), "{look}");
     mcp.finish();
     Some(())
 }
@@ -414,7 +468,7 @@ pub(crate) fn what_a_stop_takes_back() -> Option<()> {
     );
     let looked = mcp.tool("look", &json!({}));
     let seen = mcp.result(looked);
-    assert_eq!(seen.get("things"), Some(&json!([])), "{seen}");
+    assert!(map(&seen).starts_with("off: "), "{seen}");
 
     // Words that stopped it and reached it through the hook leave `look` nothing to wait for.
     drawing(&mut mcp, &mut page, "Store");
@@ -430,7 +484,7 @@ pub(crate) fn what_a_stop_takes_back() -> Option<()> {
     let looked = mcp.tool("look", &json!({}));
     let seen = mcp.result(looked);
     assert!(
-        seen.get("things").is_some() && seen.get("cut_in").is_none(),
+        seen.get("map").is_some() && seen.get("cut_in").is_none(),
         "{seen}"
     );
 

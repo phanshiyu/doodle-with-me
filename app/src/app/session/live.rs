@@ -739,7 +739,8 @@ impl<O: Outside> Session<O> {
             return;
         };
         // Nothing of the refused sentence is on the board, and the agent may think it is.
-        for name in asked.boxes.iter().filter_map(|w| pen::naming(&w.wanted)) {
+        let boxes = pen::spoken(&self.scene, &self.book, asked.boxes.clone());
+        for name in boxes.iter().filter_map(|w| pen::naming(&w.wanted)) {
             let name = format!("\"{}\"", name.replace('"', "'"));
             if !news.not_drawn.contains(&name) {
                 news.not_drawn.push(name);
@@ -841,12 +842,13 @@ impl<O: Outside> Session<O> {
 
     fn queued(&mut self, call: u64, sentence: u64) {
         let Some(live) = &mut self.live else { return };
-        let Some(asked) = live.says.remove(&call) else {
+        let Some(mut asked) = live.says.remove(&call) else {
             return;
         };
         live.thinking_at_ms = None;
         // What they did, read before this sentence is placed, so that none of it is the pen's.
         let news = self.news(Asker::Call(call));
+        asked.boxes = pen::spoken(&self.scene, &self.book, std::mem::take(&mut asked.boxes));
         let before = (!asked.boxes.is_empty()).then(|| pen::Before::of(&self.scene));
         let shapes = &mut self.shapes;
         let (strokes, mut notes) = pen::place(

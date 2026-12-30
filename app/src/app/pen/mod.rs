@@ -49,6 +49,76 @@ pub(crate) struct Planned {
     on_word: Option<String>,
 }
 
+/// What `name` stands for when it is a letter of the map, and nothing is called so: a name
+/// comes before a letter.
+fn lettered(scene: &Scene, book: &Book, name: &str) -> Option<Thing> {
+    let same = |other: &str| other.trim().eq_ignore_ascii_case(name.trim());
+    let called = scene.things().iter().any(|t| same(&t.name))
+        || book
+            .diagrams
+            .iter()
+            .any(|d| d.pieces.iter().any(|p| same(&p.name)));
+    (!called).then(|| scene.lettered(name)).flatten()
+}
+
+/// The wants with names in place of letters, so that all that is said of them is in names. A
+/// letter stays where the name would mean something else too.
+pub(crate) fn spoken(scene: &Scene, book: &Book, wants: Vec<Want>) -> Vec<Want> {
+    let things = scene.things();
+    let say = |name: &mut String| {
+        let Some(found) = lettered(scene, book, name) else {
+            return;
+        };
+        let shared = things
+            .iter()
+            .filter(|t| t.name.eq_ignore_ascii_case(&found.name))
+            .count();
+        let planned = book
+            .find(&found.name, None, scene)
+            .and_then(|at| {
+                let diagram = book.diagrams.get(at.diagram)?;
+                diagram.shape(&diagram.pieces.get(at.piece)?.key)
+            })
+            .is_some_and(|shape| shape != found.id);
+        if shared == 1 && !planned {
+            *name = found.name;
+        }
+    };
+    let beside = |place: &mut Option<Place>| {
+        if let Some(place) = place.as_mut().filter(|p| p.side != Side::At) {
+            say(&mut place.of);
+        }
+    };
+    wants
+        .into_iter()
+        .map(|mut want| {
+            match &mut want.wanted {
+                Wanted::Thing { place, .. }
+                | Wanted::Path { place, .. }
+                | Wanted::List { place, .. } => beside(place),
+                Wanted::Link { from, to, .. } => {
+                    say(from);
+                    say(to);
+                }
+                Wanted::Ring { around: all, .. } | Wanted::Tidy { targets: all } => {
+                    all.iter_mut().for_each(say);
+                }
+                Wanted::Move { target, place, .. } => {
+                    say(target);
+                    beside(place);
+                }
+                Wanted::Erase { target }
+                | Wanted::Line { target, .. }
+                | Wanted::Reword { target, .. }
+                | Wanted::Recolour { target, .. }
+                | Wanted::Count { target, .. }
+                | Wanted::Show { target, .. } => say(target),
+            }
+            want
+        })
+        .collect()
+}
+
 /// A word the way it is compared: letters and digits only.
 fn bare(word: &str) -> String {
     word.chars()
@@ -311,6 +381,9 @@ impl<N: FnMut() -> String> Plan<'_, N> {
     /// What a name means: a part of a diagram first, the one being talked about before the
     /// others, then anything on the board.
     fn resolve(&self, name: &str) -> Option<Thing> {
+        if let Some(found) = lettered(self.scene, self.book, name) {
+            return Some(found);
+        }
         let planned = self.book.find(name, None, self.scene).and_then(|at| {
             let diagram = self.book.diagrams.get(at.diagram)?;
             let shape = diagram.shape(&diagram.pieces.get(at.piece)?.key)?;

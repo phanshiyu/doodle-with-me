@@ -46,8 +46,8 @@ impl Ask {
     }
 }
 
-pub(super) struct Case {
-    pub(super) name: &'static str,
+pub(in crate::app::pen) struct Case {
+    pub(in crate::app::pen) name: &'static str,
     pub(super) held_out: bool,
     pub(super) steps: &'static [Step],
     /// The arrows that have to be there, by the names at their ends.
@@ -432,7 +432,7 @@ const SLICE: &[[u16; 2]] = &[
     [500, 500],
 ];
 
-pub(super) const CASES: &[Case] = &[
+pub(in crate::app::pen) const CASES: &[Case] = &[
     Case {
         name: "Instagram, then 100 times",
         held_out: false,
@@ -538,7 +538,7 @@ pub(super) const CASES: &[Case] = &[
 ];
 
 /// One of each kind, for the browser tests.
-pub(super) const BROWSER: &[Case] = &[
+pub(in crate::app::pen) const BROWSER: &[Case] = &[
     Case {
         name: "flowchart",
         held_out: false,

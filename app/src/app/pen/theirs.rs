@@ -316,6 +316,11 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             })
             .collect();
         let things = self.scene.things();
+        let asked: Vec<String> = targets
+            .iter()
+            .filter_map(|name| self.resolve(name))
+            .map(|t| t.id)
+            .collect();
         let tidied = |id: &str| {
             units
                 .iter()
@@ -328,9 +333,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 && !t.kind.joins()
                 && t.kind != ThingKind::Ring
                 && !whole.is_some_and(|w| t.rect.contains(w))
-                && !targets
-                    .iter()
-                    .any(|name| name.eq_ignore_ascii_case(&t.name))
+                && !asked.contains(&t.id)
                 && spots.iter().any(|s| s.touches(t.rect, 0.0))
         });
         if let Some(under) = under {

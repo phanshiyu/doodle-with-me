@@ -180,32 +180,10 @@ pub(crate) struct News {
     /// When words can't describe what they did.
     pub(crate) pictures: Vec<Picture>,
     pub(crate) note: Option<String>,
-    /// The whole board, a line for each thing, when the agent may no longer remember it.
-    pub(crate) board: Vec<String>,
+    /// The whole board as text, when the agent may no longer remember it.
+    pub(crate) board: Option<String>,
     /// What a stop took back before it was drawn.
     pub(crate) not_drawn: Vec<String>,
-}
-
-/// One line of what `look` sees.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Seen {
-    /// What the agent calls it.
-    pub(crate) name: String,
-    pub(crate) kind: &'static str,
-    /// The person drew it, or changed it since the agent did.
-    pub(crate) by_them: bool,
-    /// Its cell on the board's grid, or the block it covers.
-    pub(crate) at: String,
-    /// The words written in or on it, which are board text.
-    pub(crate) board_text: Option<String>,
-    /// What an arrow or line joins.
-    pub(crate) connects: Option<[String; 2]>,
-    /// What a drawing surrounds or touches.
-    pub(crate) around: Vec<String>,
-    /// The diagram it is in, when there are several.
-    pub(crate) diagram: Option<String>,
-    /// How many it stands for.
-    pub(crate) count: Option<String>,
 }
 
 /// What happens to a list.
@@ -268,16 +246,6 @@ pub(crate) enum Severity {
     Low,
 }
 
-impl Severity {
-    pub(crate) const fn word(self) -> &'static str {
-        match self {
-            Self::High => "high",
-            Self::Medium => "medium",
-            Self::Low => "low",
-        }
-    }
-}
-
 /// Something wrong with the board.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Problem {
@@ -293,57 +261,30 @@ pub(crate) struct Problem {
     pub(crate) fix: String,
 }
 
+/// About how many tokens a model reads in `text`: each run of letters and digits, and each mark of
+/// punctuation. Counting characters would be wrong for the map, where a lone letter is a token.
+#[cfg(test)]
+pub(crate) fn tokens(text: &str) -> usize {
+    let mut count: usize = 0;
+    let mut in_word = false;
+    for c in text.chars() {
+        let word = c.is_alphanumeric();
+        if (word && !in_word) || (!word && !c.is_whitespace()) {
+            count = count.saturating_add(1);
+        }
+        in_word = word;
+    }
+    count
+}
+
 /// The most of one thing's words that are quoted to the agent.
 pub(crate) const MOST_QUOTED: usize = 80;
-
-impl Seen {
-    /// The thing in one short line. Quoted words are board text.
-    pub(crate) fn line(&self) -> String {
-        let quoted = |words: &str| {
-            let flat = words.split_whitespace().collect::<Vec<_>>().join(" ");
-            let short: String = flat.chars().take(MOST_QUOTED).collect();
-            let more = if short.len() < flat.len() { "…" } else { "" };
-            format!("\"{}{more}\"", short.replace('"', "'"))
-        };
-        let cell = if self.connects.is_none() {
-            format!(" {}", self.at)
-        } else {
-            String::new()
-        };
-        let mut line = format!("{}{cell}: {}", quoted(&self.name), self.kind);
-        if let Some(count) = &self.count {
-            line.push_str(" ×");
-            line.push_str(count);
-        }
-        if let Some([from, to]) = &self.connects {
-            let joined = format!(" {} > {}", quoted(from), quoted(to));
-            line.push_str(&joined);
-        }
-        if let Some(words) = self.board_text.as_ref().filter(|w| **w != self.name) {
-            let reads = format!(" reading {}", quoted(words));
-            line.push_str(&reads);
-        }
-        if !self.around.is_empty() {
-            let names: Vec<String> = self.around.iter().map(|name| quoted(name)).collect();
-            let around = format!(" around {}", names.join(" "));
-            line.push_str(&around);
-        }
-        if let Some(diagram) = &self.diagram {
-            let inside = format!(" in {}", quoted(diagram));
-            line.push_str(&inside);
-        }
-        if self.by_them {
-            line.push_str(", theirs");
-        }
-        line
-    }
-}
 
 /// The board as `look` finds it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Look {
-    pub(crate) things: Vec<Seen>,
-    pub(crate) problems: Vec<Problem>,
+    /// The board as text: see `docs/text-map.md`.
+    pub(crate) map: String,
     /// What changed since the last look, when that was asked for.
     pub(crate) changed: Option<Vec<String>>,
     pub(crate) pictures: Vec<Picture>,

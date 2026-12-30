@@ -1,19 +1,20 @@
 //! What is really on the board, and what is wrong with it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::page::Kind;
-use crate::domain::talk::{Problem, Seen, Severity};
+#[cfg(test)]
+use crate::domain::talk::tokens;
+use crate::domain::talk::{Problem, Severity};
 
-use super::cells::cells_of;
 use super::check::{Fault, check};
-use super::gesture::{self, Meaning};
+#[cfg(test)]
+use super::map::MOST_LISTED;
+use super::map::{self, Mapped, Plans};
 use super::news::{called, inside};
-use super::things::{Thing, ThingKind};
-use super::{Act, Point, Rect, Scene};
+use super::things::Thing;
+use super::{Act, Scene};
 
-/// The most problems one look reports.
-const MOST_PROBLEMS: usize = 40;
 /// The most things one look lists.
 const MOST_THINGS: usize = 200;
 /// How near a thing is to be in a close-up.
@@ -29,105 +30,6 @@ pub(crate) struct Since {
     pub(crate) changed: Vec<String>,
     /// What had been seen before, to put back.
     pub(crate) before: Option<Snapshot>,
-}
-
-const fn meaning(meaning: &Meaning) -> &'static str {
-    match meaning {
-        Meaning::Circle => "drawing (guess: circle)",
-        Meaning::Arrow { .. } => "drawing (guess: arrow)",
-        Meaning::Line { .. } => "drawing (guess: line)",
-        Meaning::Cross => "drawing (guess: cross)",
-        Meaning::Drawing => "drawing",
-    }
-}
-
-fn freehand(things: &[Thing]) -> Vec<Vec<Point>> {
-    things
-        .iter()
-        .filter(|thing| thing.kind == ThingKind::Drawing)
-        .map(|thing| thing.path.clone())
-        .collect()
-}
-
-/// The names of what a rectangle surrounds or touches.
-fn around(things: &[Thing], rect: Rect, but: &str) -> Vec<String> {
-    let but = [but.to_owned()];
-    let held = inside(things, rect, &but);
-    let touched = things.iter().filter(|thing| {
-        thing.kind.solid() && thing.rect.touches(rect, 4.0) && !thing.rect.contains(rect)
-    });
-    let mut names: Vec<String> = held.into_iter().map(|thing| thing.name.clone()).collect();
-    for thing in touched {
-        if !names.contains(&thing.name) {
-            names.push(thing.name.clone());
-        }
-    }
-    names
-}
-
-fn listing(things: &[Thing]) -> Vec<Seen> {
-    let name_of = |id: &Option<String>| {
-        id.as_ref()
-            .and_then(|id| things.iter().find(|thing| thing.id == *id))
-            .map_or_else(|| "nothing".to_owned(), |thing| thing.name.clone())
-    };
-    // With more than one diagram on the board, a name says which it is in.
-    let several = things
-        .iter()
-        .filter_map(|t| t.diagram.as_ref())
-        .collect::<std::collections::BTreeSet<_>>()
-        .len()
-        > 1;
-    let shapes = things
-        .iter()
-        .filter(|thing| thing.kind != ThingKind::Drawing)
-        .map(|thing| Seen {
-            name: thing.name.clone(),
-            kind: thing.kind.word(),
-            by_them: !thing.mine,
-            at: cells_of(thing.rect).name(),
-            board_text: thing.text.as_ref().map(|t| {
-                // A list reads as its heading and lines.
-                let lines = thing.rows.iter().map(|r| {
-                    r.strip_prefix('~')
-                        .map_or_else(|| r.clone(), |r| format!("struck {r}"))
-                });
-                std::iter::once(t.replace('\n', " "))
-                    .chain(lines)
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            }),
-            diagram: thing.diagram.clone().filter(|_| several),
-            count: thing.count.clone(),
-            connects: thing.kind.joins().then(|| {
-                let [from, to] = &thing.ends;
-                [name_of(from), name_of(to)]
-            }),
-            around: if thing.kind == ThingKind::Ring {
-                around(things, thing.rect, &thing.id)
-            } else {
-                Vec::new()
-            },
-        });
-    let drawings = gesture::read(&freehand(things))
-        .into_iter()
-        .filter_map(|gesture| {
-            let first = things.iter().find(|thing| {
-                thing.kind == ThingKind::Drawing && gesture.rect.holds(thing.rect.centre())
-            })?;
-            Some(Seen {
-                name: first.name.clone(),
-                kind: meaning(&gesture.meaning),
-                by_them: true,
-                at: cells_of(gesture.rect).name(),
-                board_text: None,
-                diagram: None,
-                count: None,
-                connects: None,
-                around: around(things, gesture.rect, &first.id),
-            })
-        });
-    shapes.chain(drawings).collect()
 }
 
 /// A thing and its neighbours: what is joined to it, and what is close by.
@@ -159,36 +61,64 @@ fn close(things: &[Thing], middle: &Thing) -> Vec<Thing> {
 }
 
 impl Scene {
-    /// The board as it really is: what is on it, and what is wrong. With `at`, the list is of that
-    /// thing and its neighbours, and their ids come too.
-    pub(crate) fn look(&self, at: Option<&str>) -> (Vec<Seen>, Vec<Problem>, Vec<String>) {
-        let (things, problems) = self.checked();
-        let middle = at
-            .and_then(|name| self.find(name))
-            .and_then(|found| things.iter().find(|t| t.id == found.id));
-        match middle {
-            Some(middle) => {
-                let near = close(&things, middle);
-                let ids = near.iter().map(|t| t.id.clone()).collect();
-                (listing(&near), problems, ids)
-            }
-            None => (listing(&things), problems, Vec::new()),
-        }
+    /// A thing and its neighbours, by id. Nothing when there is no such thing.
+    pub(crate) fn near(&self, at: &str) -> Vec<String> {
+        let things = self.real();
+        self.find(at)
+            .and_then(|found| things.iter().find(|t| t.id == found.id))
+            .map_or_else(Vec::new, |middle| {
+                close(&things, middle).into_iter().map(|t| t.id).collect()
+            })
     }
 
-    /// As `look`, listing only these, as for one diagram of several.
-    pub(crate) fn look_of(&self, shapes: &[String]) -> (Vec<Seen>, Vec<Problem>, Vec<String>) {
-        let (things, problems) = self.checked();
-        let own: Vec<Thing> = things
-            .into_iter()
-            .filter(|t| shapes.contains(&t.id))
-            .collect();
-        let ids = own.iter().map(|t| t.id.clone()).collect();
-        (listing(&own), problems, ids)
+    /// The board as it really is, as text: all of it, or `only` these, and what is wrong with it.
+    /// Nothing counts as told until `told_names`.
+    pub(crate) fn map(&self, only: Option<&[String]>, plans: &Plans, most: usize) -> Mapped {
+        let (things, faults) = self.checked();
+        let only: Option<BTreeSet<String>> = only.map(|ids| ids.iter().cloned().collect());
+        map::map(&map::Board {
+            things: &things,
+            only: only.as_ref(),
+            faults: &faults,
+            plans,
+            letters: &self.letters,
+            most,
+        })
+    }
+
+    /// The agent was given this map.
+    pub(crate) fn told_names(&mut self, mapped: &Mapped) {
+        self.letters.told(mapped);
+    }
+
+    /// It never got one that named these after all.
+    pub(crate) fn forget_names(&mut self, ids: &[String]) {
+        self.letters.forget(ids);
+    }
+
+    /// It may no longer remember any name.
+    pub(crate) fn forget_all_names(&mut self) {
+        self.letters.forget_all();
+    }
+
+    /// The tokens of a look, the first time and once the names are known.
+    #[cfg(test)]
+    pub(crate) fn look_tokens(&mut self, plans: &Plans) -> (usize, usize) {
+        self.forget_all_names();
+        let first = self.map(None, plans, MOST_LISTED);
+        self.told_names(&first);
+        let later = self.map(None, plans, MOST_LISTED);
+        (tokens(&first.text), tokens(&later.text))
+    }
+
+    /// Everything wrong with the board, the worst first.
+    #[cfg(test)]
+    pub(crate) fn problems(&self) -> Vec<Problem> {
+        self.checked().1.into_iter().map(|f| f.problem).collect()
     }
 
     /// Everything as it is drawn, and what is wrong with it.
-    fn checked(&self) -> (Vec<Thing>, Vec<Problem>) {
+    fn checked(&self) -> (Vec<Thing>, Vec<Fault>) {
         let things = self.real();
         let mut absent = self.missed.clone();
         for item in &self.items {
@@ -200,13 +130,10 @@ impl Scene {
             }
             absent.push((item.name.clone(), "the page did not draw it".to_owned()));
         }
-        let mut problems: Vec<Problem> = check(&things, self.view, &absent)
-            .into_iter()
-            .take(MOST_PROBLEMS)
-            .map(|fault| fault.problem)
-            .collect();
-        problems.extend(self.wide_rings(&things).into_iter().map(|f| f.problem));
-        (things, problems)
+        let mut faults = check(&things, self.view, &absent);
+        faults.extend(self.wide_rings(&things));
+        faults.sort_by_key(|fault| fault.problem.severity);
+        (things, faults)
     }
 
     /// What is wrong with `things` as the pen is to leave them, the worst first: `look`'s rules,

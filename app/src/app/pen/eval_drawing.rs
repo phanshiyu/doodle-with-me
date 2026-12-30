@@ -262,7 +262,12 @@ fn want(ask: Ask) -> Want {
 }
 
 /// For each case in turn: the longest drawing past the words, and the size of a `look`.
-const FLOORS: [(u64, usize); 4] = [(750, 165), (1_650, 85), (715, 81), (330, 37)];
+const FLOORS: [(u64, (usize, usize)); 4] = [
+    (750, (103, 56)),
+    (1_650, (64, 31)),
+    (715, (64, 34)),
+    (330, (24, 18)),
+];
 
 struct Score {
     name: &'static str,
@@ -274,7 +279,7 @@ struct Score {
     moved: f64,
     silence_ms: u64,
     millis: f64,
-    tokens: usize,
+    tokens: (usize, usize),
 }
 
 fn places(scene: &Scene) -> Vec<(String, Rect)> {
@@ -289,22 +294,16 @@ fn places(scene: &Scene) -> Vec<(String, Rect)> {
 fn run(case: &Case) -> Score {
     let began = Instant::now();
     let mut scene = Scene::default();
+    let mut book = Book::default();
     let mut shapes = 0_u32;
     let (mut moved, mut silence) = (0.0_f64, 0_u64);
     for (sentence, (text, asks)) in (1_u64..).zip(case.sentences) {
         let wants: Vec<Want> = asks.iter().copied().map(want).collect();
         let before = places(&scene);
-        let (planned, _) = place(
-            &mut scene,
-            &mut Book::default(),
-            sentence,
-            text,
-            &wants,
-            || {
-                shapes = shapes.saturating_add(1);
-                format!("s{shapes}")
-            },
-        );
+        let (planned, _) = place(&mut scene, &mut book, sentence, text, &wants, || {
+            shapes = shapes.saturating_add(1);
+            format!("s{shapes}")
+        });
         // A voice at about three words a second.
         let words: Vec<Word> = text
             .split_whitespace()
@@ -339,15 +338,20 @@ fn run(case: &Case) -> Score {
             }
         }
     }
-    let (things, problems, _) = scene.look(None);
+    let (things, problems) = (scene.things(), scene.problems());
+    let plans = book.plans(&scene);
+    let tokens = scene.look_tokens(&plans);
     let joined = case
         .joined
         .iter()
         .filter(|(from, to)| {
             things.iter().any(|t| {
-                t.connects
-                    .as_ref()
-                    .is_some_and(|[a, b]| a == from && b == to)
+                let named = |id: &Option<String>| {
+                    let found = things.iter().find(|t| Some(&t.id) == id.as_ref());
+                    found.map(|t| t.name.as_str())
+                };
+                let [a, b] = &t.ends;
+                t.kind.joins() && named(a) == Some(*from) && named(b) == Some(*to)
             })
         })
         .count();
@@ -360,8 +364,7 @@ fn run(case: &Case) -> Score {
         moved,
         silence_ms: silence,
         millis: began.elapsed().as_secs_f64() * 1_000.0,
-        // About four characters to a token.
-        tokens: things.iter().map(|t| t.line().len()).sum::<usize>() / 4,
+        tokens,
     }
 }
 
@@ -369,10 +372,10 @@ fn run(case: &Case) -> Score {
 fn eval_drawing() {
     let scores: Vec<Score> = CASES.iter().map(run).collect();
     let mut out = std::io::stdout();
-    let mut lines = vec!["case                     half      faults  joined  moved_px  silence_ms  time_ms  look_tokens".to_owned()];
+    let mut lines = vec!["case                     half      faults  joined  moved_px  silence_ms  time_ms  map_first  map_later".to_owned()];
     for s in &scores {
         lines.push(format!(
-            "{:<24} {:<9} {:>6}  {:>2}/{:<3}  {:>8.0}  {:>10}  {:>7.1}  {:>11}",
+            "{:<24} {:<9} {:>6}  {:>2}/{:<3}  {:>8.0}  {:>10}  {:>7.1}  {:>9}  {:>9}",
             s.name,
             if s.held_out { "held out" } else { "practice" },
             s.faults,
@@ -381,7 +384,8 @@ fn eval_drawing() {
             s.moved,
             s.silence_ms,
             s.millis,
-            s.tokens
+            s.tokens.0,
+            s.tokens.1
         ));
     }
     let mut worst: Vec<&Score> = scores.iter().collect();
@@ -399,6 +403,11 @@ fn eval_drawing() {
             s.name,
             s.silence_ms
         );
-        assert!(s.tokens <= tokens, "{}: {} tokens", s.name, s.tokens);
+        assert!(
+            s.tokens.0 <= tokens.0 && s.tokens.1 <= tokens.1,
+            "{}: {:?} tokens",
+            s.name,
+            s.tokens
+        );
     }
 }

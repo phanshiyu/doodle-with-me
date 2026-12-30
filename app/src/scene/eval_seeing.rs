@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::domain::page::{Colour, Kind};
+use crate::domain::talk::tokens;
 use fake_page::element;
 
 /// Numbers that look random and are the same every run.
@@ -272,6 +273,7 @@ fn eval_seeing() {
     );
     let (mut rows, mut worst) = (Vec::new(), Vec::new());
     let (mut said, mut tellings) = (0_usize, 0_usize);
+    let (mut first, mut later) = (0_usize, 0_usize);
     for case in CASES {
         let mut tally = Tally::default();
         for seed in 0..10_u64 {
@@ -285,7 +287,10 @@ fn eval_seeing() {
                     .collect();
                 scene.person(made, &[]);
                 let lines = scene.tell().lines;
-                said = said.saturating_add(lines.iter().map(String::len).sum());
+                said = said.saturating_add(tokens(&lines.join("\n")));
+                let looked = scene.look_tokens(&Plans::default());
+                first = first.saturating_add(looked.0);
+                later = later.saturating_add(looked.1);
                 tellings = tellings.saturating_add(1);
                 tally.add(case.truth, &lines);
                 if seed % 2 == 0 {
@@ -316,13 +321,15 @@ fn eval_seeing() {
     worst.truncate(6);
     let rows: Vec<String> = rows.into_iter().map(|row| row.1).collect();
     let report = format!(
-        "{}\npractice: {}\nheld out: {}\nneat: {}\nmessy: {}\n{millis:.2} ms and about {} tokens a telling\nworst: {}",
+        "{}\npractice: {}\nheld out: {}\nneat: {}\nmessy: {}\n{millis:.2} ms and about {} tokens a telling\na look's map after it: {} tokens first, {} with names known\nworst: {}",
         rows.join("\n"),
         practice.line(),
         held.line(),
         neat.line(),
         messy.line(),
-        said / 4 / tellings.max(1),
+        said / tellings.max(1),
+        first / tellings.max(1),
+        later / tellings.max(1),
         if worst.is_empty() {
             "none".to_owned()
         } else {
@@ -336,8 +343,5 @@ fn eval_seeing() {
         (practice.of, held.of),
         "{report}"
     );
-    assert!(
-        millis < 20.0 && said / 4 / tellings.max(1) <= 15,
-        "{report}"
-    );
+    assert!(millis < 20.0 && said / tellings.max(1) <= 20, "{report}");
 }

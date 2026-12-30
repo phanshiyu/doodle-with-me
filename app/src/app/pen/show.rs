@@ -5,7 +5,7 @@ use crate::app::layout::{Diagram, Piece, Status, is_area};
 use crate::domain::page::{Kind, Mark};
 use crate::scene::{Item, Rect, Thing, path_of, pixel};
 
-use super::{MOST_SHOWN, Plan, along, stands, way_between};
+use super::{MOST_SHOWN, Plan, along, lettered, stands, way_between};
 
 /// Whether two things lie on each other, one not being inside the other.
 fn on(a: Rect, b: Rect) -> bool {
@@ -25,7 +25,11 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             }
             None => None,
         };
-        let found = self.book.find(target, only, self.scene).and_then(|at| {
+        let found = match lettered(self.scene, self.book, target) {
+            Some(thing) => self.book.shown_by(&thing.id),
+            None => self.book.find(target, only, self.scene),
+        }
+        .and_then(|at| {
             let piece = self.book.diagrams.get(at.diagram)?.pieces.get(at.piece)?;
             Some((at.diagram, piece.key.clone()))
         });

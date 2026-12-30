@@ -13,7 +13,7 @@ use crate::domain::talk::Planning;
 use crate::scene::{Point, path_of};
 
 mod fold;
-mod random;
+pub(crate) mod random;
 mod rules;
 
 use random::Random;

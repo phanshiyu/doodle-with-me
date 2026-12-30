@@ -46,9 +46,9 @@ pub(crate) struct Answer {
     pub(crate) on_board: Vec<String>,
     #[serde(default)]
     pub(crate) note: Option<String>,
-    /// The whole board, when the agent may no longer remember it.
+    /// The whole board as text, when the agent may no longer remember it.
     #[serde(default)]
-    pub(crate) board: Vec<String>,
+    pub(crate) board: Option<String>,
     /// What a stop took back before it was drawn.
     #[serde(default)]
     pub(crate) not_drawn: Vec<String>,

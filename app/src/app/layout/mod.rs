@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::domain::page::Mark;
 use crate::domain::talk::{Place, Planning, Side, Stock};
 use crate::scene::{
-    CELL, Cells, Item, Rect, SPARE, Scene, cells_of, check, crossings, path_of, pixel,
+    CELL, Cells, Item, Plans, Rect, SPARE, Scene, cells_of, check, crossings, path_of, pixel,
 };
 
 pub(crate) use geometry::list_size;
@@ -566,6 +566,43 @@ impl Book {
         self.focus = diagram;
     }
 
+    /// The piece a shape on the board shows.
+    pub(crate) fn shown_by(&self, shape: &str) -> Option<At> {
+        self.diagrams.iter().enumerate().find_map(|(diagram, d)| {
+            let (key, _) = d.shown.iter().find(|(_, s)| *s == shape)?;
+            let piece = d.pieces.iter().position(|p| p.key == *key)?;
+            Some(At { diagram, piece })
+        })
+    }
+
+    /// What the map of the board needs to know of the diagrams.
+    pub(crate) fn plans(&self, scene: &Scene) -> Plans {
+        let mut plans = Plans::default();
+        for diagram in &self.diagrams {
+            if matches!(
+                diagram.doc.body,
+                Body::Sequence(_)
+                    | Body::Timeline(_)
+                    | Body::Quadrants(_)
+                    | Body::Grid(_)
+                    | Body::Screen(_)
+            ) {
+                plans.listed.insert(diagram.name.clone());
+            }
+            for (key, shape) in &diagram.shown {
+                let planned = diagram.piece(key).map(Piece::rect);
+                let at = scene.item(shape).map(|item| Rect::of(&item.mark));
+                if planned.zip(at).is_some_and(|(planned, at)| {
+                    let ((x, y), (px, py)) = (at.centre(), planned.centre());
+                    (x - px).abs() < STANDS && (y - py).abs() < STANDS
+                }) {
+                    plans.standing.insert(shape.clone());
+                }
+            }
+        }
+        plans
+    }
+
     pub(crate) fn current(&self) -> Option<&Diagram> {
         self.diagrams.get(self.focus)
     }
@@ -981,4 +1018,4 @@ fn changes(old: Option<&Diagram>, new: &Diagram, scene: &Scene) -> Stock {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

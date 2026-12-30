@@ -17,10 +17,11 @@ mod counts;
 mod large;
 mod plans;
 
-use plans::{CASES, Case, Step};
+pub(in crate::app::pen) use plans::{BROWSER, CASES};
+use plans::{Case, Step};
 
 /// What one case did.
-struct Score {
+pub(super) struct Score {
     name: &'static str,
     held_out: bool,
     parts: usize,
@@ -33,12 +34,12 @@ struct Score {
     most_in_a_sentence: usize,
     silence_ms: u64,
     millis: f64,
-    tokens: usize,
+    tokens: (usize, usize),
 }
 
-struct Call {
-    scene: Scene,
-    book: Book,
+pub(super) struct Call {
+    pub(super) scene: Scene,
+    pub(super) book: Book,
     shapes: u64,
     sentence: u64,
     /// Every sentence's strokes, as the page would be sent them.
@@ -199,7 +200,7 @@ fn places(scene: &Scene) -> Vec<(String, Rect)> {
 
 /// Runs a case the way a call would: plan, then show what the plan lists, two things to a
 /// sentence, with whatever the case does by hand in between.
-fn run(case: &Case) -> (Score, Call) {
+pub(super) fn run(case: &Case) -> (Score, Call) {
     let began = Instant::now();
     let mut call = Call::new();
     let (mut silence, mut most, mut moved) = (0_u64, 0_usize, 0.0_f64);
@@ -249,7 +250,9 @@ fn run(case: &Case) -> (Score, Call) {
             }
         }
     }
-    let (things, problems, _) = call.scene.look(None);
+    let (things, problems) = (call.scene.things(), call.scene.problems());
+    let plans = call.book.plans(&call.scene);
+    let tokens = call.scene.look_tokens(&plans);
     let mut faults: Vec<String> = problems.into_iter().map(|p| p.what).collect();
     for diagram in &call.book.diagrams {
         faults.extend(
@@ -265,9 +268,14 @@ fn run(case: &Case) -> (Score, Call) {
         .iter()
         .filter(|(from, to)| {
             things.iter().any(|t| {
-                t.connects
-                    .as_ref()
-                    .is_some_and(|[a, b]| same(a, from) && same(b, to))
+                let named = |id: &Option<String>| {
+                    let found = things.iter().find(|t| Some(&t.id) == id.as_ref());
+                    found.map(|t| t.name.as_str())
+                };
+                let [a, b] = &t.ends;
+                t.kind.joins()
+                    && named(a).is_some_and(|a| same(a, from))
+                    && named(b).is_some_and(|b| same(b, to))
             })
         })
         .count();
@@ -283,8 +291,7 @@ fn run(case: &Case) -> (Score, Call) {
         most_in_a_sentence: most,
         silence_ms: silence,
         millis: began.elapsed().as_secs_f64() * 1_000.0,
-        // About four characters to a token.
-        tokens: things.iter().map(|t| t.line().len()).sum::<usize>() / 4,
+        tokens,
     };
     (score, call)
 }
@@ -293,12 +300,12 @@ fn run(case: &Case) -> (Score, Call) {
 fn eval_diagrams() {
     let scores: Vec<Score> = CASES.iter().map(|case| run(case).0).collect();
     let mut lines = vec![
-        "case                      half      parts  said  faults  joined  moved_px  most  silence_ms  time_ms  look_tokens"
+        "case                      half      parts  said  faults  joined  moved_px  most  silence_ms  time_ms  map_first  map_later"
             .to_owned(),
     ];
     for s in &scores {
         lines.push(format!(
-            "{:<25} {:<9} {:>5}  {:>4}  {:>6}  {:>2}/{:<3}  {:>8.0}  {:>4}  {:>10}  {:>7.0}  {:>11}",
+            "{:<25} {:<9} {:>5}  {:>4}  {:>6}  {:>2}/{:<3}  {:>8.0}  {:>4}  {:>10}  {:>7.0}  {:>9}  {:>9}",
             s.name,
             if s.held_out { "held out" } else { "practice" },
             s.parts,
@@ -310,7 +317,8 @@ fn eval_diagrams() {
             s.most_in_a_sentence,
             s.silence_ms,
             s.millis,
-            s.tokens
+            s.tokens.0,
+            s.tokens.1
         ));
     }
     for s in &scores {
@@ -404,9 +412,29 @@ fn after_a_change_the_arrows_on_the_board_go_the_way_the_plan_has_them() {
     }
 }
 
+/// The map of every board, as told the first time and once the names are known, for a person to
+/// read: `cargo test prints_the_maps -- --ignored` writes them to `target/maps`.
+#[test]
+#[ignore = "writes the maps to target/maps"]
+fn prints_the_maps() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/maps");
+    assert!(std::fs::create_dir_all(&folder).is_ok());
+    for case in CASES.iter().chain(BROWSER) {
+        let (_, mut call) = run(case);
+        let plans = call.book.plans(&call.scene);
+        call.scene.forget_all_names();
+        let first = call.scene.map(None, &plans, crate::scene::MOST_LISTED);
+        call.scene.told_names(&first);
+        let later = call.scene.map(None, &plans, crate::scene::MOST_LISTED);
+        let name = case.name.replace(' ', "-").replace(',', "");
+        let text = format!("# first\n{}\n\n# later\n{}\n", first.text, later.text);
+        assert!(std::fs::write(folder.join(format!("{name}.txt")), text).is_ok());
+    }
+}
+
 /// The strokes of the browser tests, made by the real pen, one diagram of each kind.
 fn fixture() -> String {
-    let cases: Vec<Value> = plans::BROWSER
+    let cases: Vec<Value> = BROWSER
         .iter()
         .map(|case| {
             let (_, call) = run(case);

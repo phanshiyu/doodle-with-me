@@ -7,8 +7,8 @@ use tokio::sync::oneshot;
 
 use crate::app::turns::Input;
 use crate::domain::page::{FromPage, ToPage};
-use crate::domain::talk::{Look, Looking, News, Picture, Problem, Seen};
-use crate::scene::{Changes, Part, Rect, Snapshot};
+use crate::domain::talk::{Look, Looking, News, Picture};
+use crate::scene::{Changes, MOST_LISTED, Mapped, Part, Rect, Snapshot};
 
 use super::{Looked, Outside, PageOut, Session};
 
@@ -25,7 +25,7 @@ const MOST_SENT: usize = 6;
 /// After this many changes since the agent last had the whole board, it gets it again, in case it
 /// has been forgetting.
 const MANY_CHANGES: usize = 30;
-/// The most lines of a board sent unasked.
+/// The most things of a board sent unasked.
 const MOST_RECAPPED: usize = 60;
 /// Where the numbers of the pictures the app asks for on its own begin, clear of the calls'.
 const OWN: u64 = 1 << 40;
@@ -39,6 +39,8 @@ struct Given {
     changes: Changes,
     /// The whole board went with it.
     recapped: bool,
+    /// The things its map named.
+    named: Vec<String>,
     /// The pictures that went with it.
     pictures: Vec<String>,
     taken_back: Vec<String>,
@@ -81,7 +83,7 @@ pub(super) struct Seeing {
     /// The pictures the agent was given lately.
     sent: VecDeque<String>,
     /// How to take back what a `look` marked as seen, by call.
-    looked: VecDeque<(u64, Option<Snapshot>)>,
+    looked: VecDeque<(u64, Option<Snapshot>, Vec<String>)>,
 }
 
 impl Seeing {
@@ -222,17 +224,16 @@ impl<O: Outside> Session<O> {
         if told.lines.is_empty() && not_drawn.is_empty() && !recap {
             return News::default();
         }
-        let mut board: Vec<String> = Vec::new();
-        if recap {
-            board = self.scene.look(None).0.iter().map(Seen::line).collect();
-            let more = board.len().saturating_sub(MOST_RECAPPED);
-            board.truncate(MOST_RECAPPED);
-            if more > 0 {
-                board.push(format!("and {more} more; call look for all of them"));
-            }
+        let board = recap.then(|| {
             live.seeing.forgotten = false;
             live.seeing.changes = 0;
-        }
+            // All of it, names too: it goes because they may have been forgotten.
+            self.scene.forget_all_names();
+            let plans = self.book.plans(&self.scene);
+            let mapped = self.scene.map(None, &plans, MOST_RECAPPED);
+            self.scene.told_names(&mapped);
+            mapped
+        });
         let ready = if told.needs_picture {
             self.scene.pictures()
         } else {
@@ -248,6 +249,7 @@ impl<O: Outside> Session<O> {
             asker,
             changes: told.held,
             recapped: recap,
+            named: board.as_ref().map_or_else(Vec::new, |m| m.named.clone()),
             pictures: pictures.iter().map(|p| p.png.clone()).collect(),
             taken_back: not_drawn.clone(),
         });
@@ -260,7 +262,7 @@ impl<O: Outside> Session<O> {
             },
             pictures,
             note,
-            board,
+            board: board.map(|m| m.text),
             not_drawn,
         }
     }
@@ -271,6 +273,7 @@ impl<O: Outside> Session<O> {
         live.seeing.forgotten = true;
         live.seeing.sent.clear();
         self.scene.unlook(None);
+        self.scene.forget_all_names();
     }
 
     /// When words will not do for what the person has just done, asks the page for pictures of
@@ -304,6 +307,7 @@ impl<O: Outside> Session<O> {
             // A picture that never arrived has not been sent.
             live.seeing.sent.retain(|png| !given.pictures.contains(png));
             self.scene.untell(given.changes);
+            self.scene.forget_names(&given.named);
             self.scene.still_taken_back(given.taken_back);
         }
     }
@@ -346,7 +350,7 @@ impl<O: Outside> Session<O> {
 
     /// The pictures a look should be given: of a thing, of what changed, or of everything.
     fn parts_for(&mut self, what: &Looking) -> Vec<Part> {
-        let (_, _, near) = self.looked_at(what.at.as_deref());
+        let near = self.looked_at(what.at.as_deref()).unwrap_or_default();
         if what.since_last && near.is_empty() {
             // Only worked out here: it counts as seen when the answer goes.
             let since = self.scene.since_last_look();
@@ -357,27 +361,39 @@ impl<O: Outside> Session<O> {
             only: near,
             line: what.at.as_ref().map_or_else(
                 || "The whole board.".to_owned(),
-                |name| format!("Close up on \"{name}\"."),
+                |at| {
+                    let name = self
+                        .scene
+                        .lettered(at)
+                        .map_or_else(|| at.clone(), |t| t.name);
+                    format!("Close up on \"{name}\".")
+                },
             ),
         }]
     }
 
-    /// What a look lists: a whole diagram, a thing with its neighbours, or everything.
-    fn looked_at(&self, at: Option<&str>) -> (Vec<Seen>, Vec<Problem>, Vec<String>) {
-        let diagram = at
-            .and_then(|name| self.book.get(name))
-            .and_then(|d| self.book.diagrams.get(d));
-        diagram.map_or_else(
-            || self.scene.look(at),
+    /// The things a look is of: a whole diagram, or a thing with its neighbours. `None` for
+    /// everything, which is also what a name of nothing gets.
+    fn looked_at(&self, at: Option<&str>) -> Option<Vec<String>> {
+        let at = at?;
+        let diagram = self.book.get(at).and_then(|d| self.book.diagrams.get(d));
+        let ids = diagram.map_or_else(
+            || self.scene.near(at),
             |diagram| {
-                let shapes: Vec<String> = diagram
+                diagram
                     .pieces
                     .iter()
                     .filter_map(|p| diagram.shape(&p.key).map(str::to_owned))
-                    .collect();
-                self.scene.look_of(&shapes)
+                    .collect()
             },
-        )
+        );
+        (diagram.is_some() || !ids.is_empty()).then_some(ids)
+    }
+
+    fn mapped(&self, at: Option<&str>) -> Mapped {
+        let only = self.looked_at(at);
+        let plans = self.book.plans(&self.scene);
+        self.scene.map(only.as_deref(), &plans, MOST_LISTED)
     }
 
     /// What a look says of the plans: what isn't shown, what has changed since, and on request
@@ -432,22 +448,18 @@ impl<O: Outside> Session<O> {
     /// Answers one look, and counts what it showed as seen only if the answer goes.
     fn answer(&mut self, look: Waiting, pictures: Vec<Picture>, note: Option<&str>) {
         let what = &look.what;
-        let (things, problems, near) = self.looked_at(what.at.as_deref());
+        let mapped = self.mapped(what.at.as_deref());
         let (planned, text) = self.plans(what);
-        let is_diagram = what
-            .at
-            .as_ref()
-            .is_some_and(|at| self.book.get(at).is_some());
         let unknown = what
             .at
-            .as_ref()
-            .filter(|_| near.is_empty() && !is_diagram)
+            .as_deref()
+            .filter(|at| self.looked_at(Some(at)).is_none())
             .map(|name| format!("There is nothing called \"{name}\", so this is the whole board."));
         let since = self.scene.since_last_look();
         let undrawn = self.scene.undrawn();
         let still = (!undrawn.is_empty()).then(|| {
             format!(
-                "Still being drawn, so not listed yet: {}. Look again in a moment.",
+                "Still being drawn, so not on the map yet: {}. Look again in a moment.",
                 undrawn.join(", ")
             )
         });
@@ -457,8 +469,7 @@ impl<O: Outside> Session<O> {
             .chain(planned)
             .collect();
         let found = Look {
-            things,
-            problems,
+            map: mapped.text.clone(),
             changed: what.since_last.then_some(since.lines),
             pictures,
             note: (!notes.is_empty()).then(|| notes.join(" ")),
@@ -467,22 +478,29 @@ impl<O: Outside> Session<O> {
         if look.reply.send(Looked::Saw(found)).is_err() {
             self.scene.unlook(since.before);
         } else if let Some(live) = &mut self.live {
-            live.seeing.changes = 0;
+            self.scene.told_names(&mapped);
+            // Only a map that names all it shows stands in for the whole board.
+            if mapped.complete {
+                live.seeing.changes = 0;
+            }
             if live.seeing.looked.len() >= MOST_GIVEN {
                 live.seeing.looked.pop_front();
             }
-            live.seeing.looked.push_back((look.call, since.before));
+            live.seeing
+                .looked
+                .push_back((look.call, since.before, mapped.named));
         }
     }
 
     /// The agent gave up on a `look` whose answer had already left.
     pub(super) fn unsee(&mut self, call: u64) {
         let Some(live) = &mut self.live else { return };
-        let Some(at) = live.seeing.looked.iter().position(|(c, _)| *c == call) else {
+        let Some(at) = live.seeing.looked.iter().position(|(c, ..)| *c == call) else {
             return;
         };
-        if let Some((_, before)) = live.seeing.looked.remove(at) {
+        if let Some((_, before, named)) = live.seeing.looked.remove(at) {
             self.scene.unlook(before);
+            self.scene.forget_names(&named);
         }
     }
 

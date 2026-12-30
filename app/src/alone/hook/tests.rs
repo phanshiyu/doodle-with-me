@@ -55,7 +55,7 @@ fn the_words_are_quoted() {
         heard_of_you: String::new(),
         on_board: vec!["erased your \"API\"".to_owned()],
         note: None,
-        board: vec!["\"API\": box, left".to_owned()],
+        board: Some("a API\n  A\n1 a\noff: nothing".to_owned()),
         say_first: false,
         not_said: Vec::new(),
         not_drawn: Vec::new(),

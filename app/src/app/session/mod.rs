@@ -7,6 +7,8 @@
 mod handle;
 mod live;
 mod seeing;
+#[cfg(test)]
+mod tests;
 
 use std::time::{Duration, Instant};
 

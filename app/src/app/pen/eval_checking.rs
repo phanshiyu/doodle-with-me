@@ -194,12 +194,12 @@ fn eval_checking() {
     let (mut followed, mut fixed) = (0_u32, 0_u32);
     let mut worst = Vec::new();
     let began = Instant::now();
-    let mut said = 0_usize;
+    let (mut first, mut later) = (0_usize, 0_usize);
     for n in 0..BOARDS {
         let half = if n % 2 == 0 { "practice" } else { "held out" };
         let (scene, _) = tidy(n);
         good = good.saturating_add(1);
-        let (_, problems, _) = scene.look(None);
+        let problems = scene.problems();
         if !problems.is_empty() {
             alarms = alarms.saturating_add(1);
             worst.push(format!(
@@ -211,13 +211,10 @@ fn eval_checking() {
             let (mut scene, mut ids) = tidy(n);
             let rule = plant(&mut scene, kind);
             planted = planted.saturating_add(1);
-            let (_, problems, _) = scene.look(None);
-            said = said.saturating_add(
-                problems
-                    .iter()
-                    .map(|p| p.what.len().saturating_add(p.fix.len()))
-                    .sum(),
-            );
+            let problems = scene.problems();
+            let looked = scene.look_tokens(&crate::scene::Plans::default());
+            first = first.saturating_add(looked.0);
+            later = later.saturating_add(looked.1);
             let Some(problem) = problems.iter().find(|p| p.rule == rule) else {
                 worst.push(format!("missed: {name} on board {n} ({half})"));
                 continue;
@@ -226,7 +223,7 @@ fn eval_checking() {
             if follow(&mut scene, &mut ids, problem) {
                 followed = followed.saturating_add(1);
                 let same = |p: &Problem| p.rule == problem.rule && p.names == problem.names;
-                if scene.look(None).1.iter().any(same) {
+                if scene.problems().iter().any(same) {
                     worst.push(format!(
                         "fix did not work: {name} on board {n} ({half}): {}",
                         problem.fix
@@ -238,10 +235,11 @@ fn eval_checking() {
         }
     }
     let millis = began.elapsed().as_secs_f64() * 1_000.0;
-    let tokens = said / 4 / usize::try_from(planted.max(1)).unwrap_or(1);
+    let boards = usize::try_from(planted.max(1)).unwrap_or(1);
+    let (first, later) = (first / boards, later / boards);
     worst.truncate(5);
     let report = format!(
-        "faults found {found}/{planted}\nfalse alarms {alarms}/{good}\nmove fixes that worked when followed {fixed}/{followed}\ntime {millis:.0} ms for {} boards\nabout {tokens} tokens of problems for a faulty board\nworst: {}",
+        "faults found {found}/{planted}\nfalse alarms {alarms}/{good}\nmove fixes that worked when followed {fixed}/{followed}\ntime {millis:.0} ms for {} boards\nabout {first} tokens of map for a faulty board, {later} with names known\nworst: {}",
         good.saturating_add(planted),
         if worst.is_empty() {
             "none".to_owned()
