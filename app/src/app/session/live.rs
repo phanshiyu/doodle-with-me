@@ -734,6 +734,8 @@ impl<O: Outside> Session<O> {
         let Some(live) = &mut self.live else { return };
         live.seeing.told();
         let Some(asked) = live.says.remove(&call) else {
+            // Nobody takes it, so it is still to be told.
+            self.untell(Asker::Call(call));
             return;
         };
         // Nothing of the refused sentence is on the board, and the agent may think it is.
@@ -774,6 +776,7 @@ impl<O: Outside> Session<O> {
         let quiet = self.turns.quiet_all_round();
         let Some(live) = &mut self.live else { return };
         let Some(waiting) = live.hooks.remove(&hook) else {
+            self.untell(Asker::Hook(hook));
             return;
         };
         // The tool runs, and nothing is being said: the page says what kind of thing it is.
