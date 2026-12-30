@@ -6,11 +6,23 @@
 (* A stretch is the talking between two pauses, and a remark is one or more   *)
 (* of them. Speech keeps the sound of the whole remark and reads all of it    *)
 (* again at each pause, until the app says it has taken it.                   *)
+(*                                                                            *)
+(* Talking stops the voice, not the drawing. What a stopped sentence was to   *)
+(* draw is held until the remark is over. If the remark is no objection, the  *)
+(* drawing is kept: it is finished without a word, and more talking does not  *)
+(* touch it. Only an objection takes a kept drawing back. The same goes for   *)
+(* the drawing of a `say` that was cut in, which never had a voice.           *)
 EXTENDS Integers, Sequences, FiniteSets
 
 CONSTANTS MaxSentences, MaxRemarks, MaxChannel,
           Patience,      \* ticks of sound without words before it counts as noise
-          MaxHookDeaths
+          MaxHookDeaths,
+          MaxCutIns      \* `say`s with a drawing that are cut in
+
+(* The drawings: each sentence has one, numbered like its text, and each      *)
+(* `say` that is cut in has one too, numbered after them.                     *)
+Cuts == (MaxSentences + 1)..(MaxSentences + MaxCutIns)
+Drawings == 1..(MaxSentences + MaxCutIns)
 
 (* A reading of the sound so far: no words, only listening noises, words      *)
 (* speech was sure of, or words it wasn't sure of, which begin with "x" or    *)
@@ -69,13 +81,21 @@ VARIABLES
   talkedOver, \* history: a sentence was queued while the person had the floor
   early,      \* the app: stretches that were a "yes" over its question, still playing
   unkept,     \* history: such a "yes" was not kept
-  tooSoon     \* history: it was handed over before the question had ended
+  tooSoon,    \* history: it was handed over before the question had ended
+  ink,        \* what became of each drawing: "unasked" (a cut-in `say` that hasn't come),
+              \* "none" (it goes with its voice), "kept" (it will be finished without a
+              \* word), "drawn", "dropped"
+  objected,   \* the app: somebody objected since the agent last asked for something
+  toldNot,    \* the drawings that were dropped and are named to the agent
+  lateInk,    \* history: a kept drawing was finished after an objection
+  wrongDrop   \* history: a drawing was dropped although nobody objected
 
 dropped == <<text, held, heard, unsaid, named, real, badDrop>>
 quietly == <<unsaid_reply, asked, badHold>>
 asides == <<early, unkept, tooSoon>>
+inked == <<ink, objected, toldNot, lateInk, wrongDrop>>
 \* `mumble` is named by itself in the actions that leave it alone.
-vars == <<asides, mumble, quietly, dropped, person, ticks, words, remark, open, sound, waiting, given, agent, aside, hook, deaths, sentence, making, dead, floor,
+vars == <<inked, asides, mumble, quietly, dropped, person, ticks, words, remark, open, sound, waiting, given, agent, aside, hook, deaths, sentence, making, dead, floor,
           chan, pageDead, playing, soft, line, over, told, lost, late, badStops, missed, wordy, talkedOver>>
 speech == <<person, ticks, words, remark, open, sound, waiting>>
 telling == <<given, agent, aside, hook, deaths>>
@@ -91,6 +111,8 @@ Init ==
   /\ line = <<>> /\ told = 0 /\ lost = FALSE
   /\ late = FALSE /\ badStops = {} /\ missed = FALSE /\ wordy = {} /\ talkedOver = FALSE
   /\ early = {} /\ unkept = FALSE /\ tooSoon = FALSE
+  /\ ink = [d \in Drawings |-> IF d \in Cuts THEN "unasked" ELSE "none"]
+  /\ objected = FALSE /\ toldNot = {} /\ lateInk = FALSE /\ wrongDrop = FALSE
 
 (* The app counts a sentence as live until the page says it ended. *)
 Live == sentence > dead /\ told < sentence
@@ -107,6 +129,10 @@ LiveNumbers == {n \in (dead + 1)..sentence : n > told}
 Room(n) == Len(chan) + n <= MaxChannel
 (* What waits is only a "yes" to the question that is still playing.          *)
 Early(rs) == Live /\ rs \subseteq early
+(* An objection takes back every drawing that was kept and not yet made.     *)
+Scrapped(f) == [d \in DOMAIN f |-> IF f[d] = "kept" THEN "dropped" ELSE f[d]]
+(* The agent is told of every drawing that was dropped, with the next words.  *)
+DroppedIn(f) == {d \in DOMAIN f : f[d] = "dropped"}
 
 (* ---- the person ------------------------------------------------------- *)
 StartTalking ==
@@ -116,7 +142,7 @@ StartTalking ==
   /\ IF Live THEN floor' = "ducked" /\ Post([kind |-> "duck", n |-> sentence])
              ELSE UNCHANGED <<floor, chan>>
   /\ UNCHANGED <<mumble, quietly, dropped, open, waiting, telling, sentence, making, dead, page, badStops, missed, wordy, talkedOver>>
-  /\ UNCHANGED asides
+  /\ UNCHANGED asides /\ UNCHANGED inked
 
 (* A stop keeps what it stopped: it may turn out there were no words. *)
 Stop ==
@@ -132,9 +158,14 @@ Stop ==
 KeepTalking ==
   /\ person = "talking" /\ (ticks < Patience \/ words = "none") /\ Room(1)
   /\ ticks' = (IF ticks < Patience THEN ticks + 1 ELSE Patience)
-  /\ \E w \in Readings :
+  /\ \E w \in Readings : \E obj \in (IF w \in Spoken THEN BOOLEAN ELSE {FALSE}) :
        /\ (words \in Spoken => w \in Spoken) /\ (words = "nod" => w # "none")
        /\ words' = w
+       (* Words that earned it and object take back what was kept, at once.  *)
+       /\ IF obj /\ Earned(w)
+          THEN /\ ink' = Scrapped(ink) /\ objected' = TRUE
+               /\ UNCHANGED <<wrongDrop, toldNot>>
+          ELSE UNCHANGED <<ink, objected, wrongDrop, toldNot>>
        /\ IF (floor = "ducked" \/ Live) /\ (w = "sure" \/ (w \in Doubt /\ w = words))
           THEN Stop
           ELSE IF floor = "ducked" /\ w = "none" /\ ticks' = Patience
@@ -143,7 +174,7 @@ KeepTalking ==
        /\ badStops' = IF dead' # dead /\ ~Earned(w) THEN badStops \cup {w} ELSE badStops
        /\ missed' = (missed \/ (Live /\ Earned(w) /\ dead' = dead))
   /\ UNCHANGED <<mumble, quietly, text, heard, unsaid, named, badDrop, person, remark, open, sound, waiting, telling, sentence, making, page, wordy, talkedOver>>
-  /\ UNCHANGED asides
+  /\ UNCHANGED <<asides, lateInk>>
 
 (* A pause. The last reading may turn out to hold no words after all. A      *)
 (* stretch with no words is dropped. So is anything said over the agent that  *)
@@ -161,9 +192,14 @@ StopTalking ==
   /\ IF floor = "ducked"
      THEN floor' = "free" /\ Post([kind |-> "resume", n |-> sentence])
      ELSE UNCHANGED <<floor, chan>>
-  /\ \E final \in {words, "none"} : \E question \in BOOLEAN :
+  /\ \E final \in {words, "none"} : \E question \in BOOLEAN : \E obj \in BOOLEAN :
        LET answers == question /\ final = "nod" /\ Cardinality(LiveNumbers) = 1
-           kept == final # "none" /\ (~Live \/ answers) IN
+           kept == final # "none" /\ (~Live \/ answers)
+           (* The words the app kept, if they are real, may object. *)
+           objects == obj /\ kept /\ final \in Spoken IN
+       /\ objected' = (objected \/ objects)
+       /\ ink' = IF objects THEN Scrapped(ink) ELSE ink
+       /\ UNCHANGED <<toldNot, lateInk, wrongDrop>>
        /\ words' = final
        /\ real' = (real \/ final \in Spoken)
        /\ open' = IF kept THEN open \cup {remark} ELSE open
@@ -184,7 +220,7 @@ Finish ==
   /\ mumble' = "no"
   /\ UNCHANGED <<quietly, dropped, person, ticks, words, remark, telling, sentence, making, dead, floor, chan, page, badStops, missed,
                  wordy, talkedOver>>
-  /\ UNCHANGED asides
+  /\ UNCHANGED asides /\ UNCHANGED inked
 
 (* ---- telling the agent ------------------------------------------------- *)
 Ready == waiting \ hook
@@ -194,6 +230,7 @@ HandOver(rs) ==
   (* With the words goes what they threw away. *)
   /\ named' = named \cup unsaid /\ unsaid' = {}
   /\ early' = early \ rs /\ UNCHANGED unkept
+  /\ toldNot' = toldNot \cup DroppedIn(ink')
 
 (* Words are owed an answer: the listen is ended at once to say so, once.    *)
 Listen ==
@@ -202,11 +239,14 @@ Listen ==
      THEN aside' = "told" /\ UNCHANGED agent
      ELSE agent' = "listening" /\ UNCHANGED aside
   /\ UNCHANGED <<mumble, quietly, dropped, speech, given, hook, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
-  /\ UNCHANGED asides
+  /\ UNCHANGED asides /\ UNCHANGED inked
 
-(* The person pressed Esc, or 90 seconds went by. *)
+(* The person pressed Esc, or 90 seconds went by. Every answer, this one too, *)
+(* names the drawings that were dropped since the agent was last told.        *)
 ListenEnds ==
   /\ agent = "listening" /\ agent' = "away"
+  /\ toldNot' = toldNot \cup DroppedIn(ink)
+  /\ UNCHANGED <<ink, objected, lateInk, wrongDrop>>
   /\ UNCHANGED <<mumble, quietly, dropped, speech, given, aside, hook, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
   /\ UNCHANGED asides
 
@@ -214,6 +254,7 @@ ListenReturns ==
   /\ agent = "listening" /\ (person = "quiet" \/ Noise) /\ open = {} /\ hook = {} /\ held = {} /\ Ready # {}
   /\ ~Early(Ready)
   /\ tooSoon' = (tooSoon \/ Early(Ready))
+  /\ UNCHANGED <<ink, objected, lateInk, wrongDrop>>
   /\ HandOver(Ready) /\ agent' = "away" /\ aside' = "none"
   /\ unsaid_reply' = "owes" /\ asked' = FALSE /\ UNCHANGED badHold
   /\ UNCHANGED mumble
@@ -232,6 +273,7 @@ SayQueues ==
   /\ aside' = "none"
   /\ unsaid_reply' = "no" /\ UNCHANGED <<asked, badHold>>
   /\ mumble' = (IF mumble = "pending" THEN "told" ELSE mumble)
+  /\ objected' = FALSE /\ UNCHANGED <<ink, toldNot, lateInk, wrongDrop>>
   /\ UNCHANGED <<held, heard, unsaid, named, real, badDrop, speech, given, agent, hook, deaths, dead, floor, chan, page, badStops, missed, wordy>>
   /\ UNCHANGED asides
 
@@ -241,7 +283,7 @@ SoundReady ==
   /\ making # <<>> /\ Room(1) /\ making' = Tail(making)
   /\ Post([kind |-> "say", n |-> Head(making)])
   /\ UNCHANGED <<mumble, quietly, dropped, speech, telling, sentence, dead, floor, page, badStops, missed, wordy, talkedOver>>
-  /\ UNCHANGED asides
+  /\ UNCHANGED asides /\ UNCHANGED inked
 
 (* Words that go out other than through listen are owed an answer. A listen  *)
 (* that already waits, perhaps sent along with that very call, ends at once. *)
@@ -251,8 +293,18 @@ Aside ==
   ELSE aside' = "owed" /\ UNCHANGED agent
 
 (* The words go out as the cut-in of a say or a look. *)
+(* It may have had a drawing. It is not said, but under the same rule as the  *)
+(* drawing of a stopped sentence it is made without a word, unless the words  *)
+(* object. The agent is told when it is not.                                  *)
 SayReturnsWords ==
   /\ hook = {} /\ held = {} /\ Ready # {}
+  /\ \E draws \in BOOLEAN :
+       IF draws /\ \E d \in Cuts : ink[d] = "unasked"
+       THEN LET d == CHOOSE d \in Cuts : ink[d] = "unasked" IN
+            /\ ink' = [ink EXCEPT ![d] = IF objected THEN "dropped" ELSE "kept"]
+            /\ wrongDrop' = (wrongDrop \/ (ink'[d] = "dropped" /\ ~objected))
+       ELSE UNCHANGED <<ink, wrongDrop>>
+  /\ UNCHANGED <<objected, lateInk>>
   /\ HandOver(Ready) /\ Aside
   /\ unsaid_reply' = "owes" /\ asked' = FALSE /\ UNCHANGED badHold
   /\ UNCHANGED <<mumble, text, held, heard, real, badDrop, person, ticks, words, remark, open, sound, hook, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
@@ -263,16 +315,18 @@ HookAsks ==
   /\ agent = "away" /\ hook = {} /\ held = {} /\ Ready # {} /\ hook' = Ready
   /\ ~Early(Ready)
   /\ tooSoon' = (tooSoon \/ Early(Ready)) /\ UNCHANGED <<early, unkept>>
+  /\ UNCHANGED inked
   /\ UNCHANGED <<mumble, quietly, dropped, speech, given, agent, aside, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
 HookAcks ==
-  /\ hook # {} /\ HandOver(hook) /\ hook' = {} /\ Aside
+  /\ hook # {} /\ UNCHANGED <<ink, objected, lateInk, wrongDrop>>
+  /\ HandOver(hook) /\ hook' = {} /\ Aside
   /\ unsaid_reply' = "asked" /\ asked' = FALSE /\ UNCHANGED badHold
   /\ UNCHANGED <<mumble, text, held, heard, real, badDrop, person, ticks, words, remark, open, sound, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
   /\ UNCHANGED tooSoon
 HookDies ==
   /\ hook # {} /\ deaths < MaxHookDeaths /\ deaths' = deaths + 1 /\ hook' = {}
   /\ UNCHANGED <<mumble, quietly, dropped, speech, given, agent, aside, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
-  /\ UNCHANGED asides
+  /\ UNCHANGED asides /\ UNCHANGED inked
 
 (* The person waits in silence while the agent looks something up: its tool  *)
 (* call is held once, to ask it to say so first. Never while there are words *)
@@ -284,24 +338,43 @@ SayFirst ==
   /\ unsaid_reply' = "asked" /\ asked' = TRUE
   /\ badHold' = (badHold \/ asked \/ Ready # {})
   /\ UNCHANGED <<mumble, dropped, speech, telling, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
-  /\ UNCHANGED asides
+  /\ UNCHANGED asides /\ UNCHANGED inked
 
 (* What became of the sentences a stop stopped, once nobody is talking and   *)
-(* the page has said what it played. Real words throw them away, and they    *)
-(* are named with the words. Without words they are said again, in order.    *)
+(* the page has said what it played. Real words throw their voice away, and  *)
+(* it is named with the words. Their drawings are kept, unless somebody      *)
+(* objected, and then they are dropped and named too. Without words the      *)
+(* sentences are said again, in order.                                       *)
 Again == SelectSeq([i \in 1..MaxSentences |-> i], LAMBDA t : t \in held /\ t \notin heard)
 Verdict ==
   /\ held # {} /\ (person = "quiet" \/ Noise) /\ open = {} /\ chan = <<>> /\ told = over
   /\ held' = {}
   /\ IF real
      THEN /\ unsaid' = unsaid \cup (held \ heard) /\ badDrop' = (badDrop \/ ~real)
+          /\ ink' = [t \in DOMAIN ink |->
+                       IF t \in held \ heard /\ ink[t] = "none"
+                       THEN (IF objected THEN "dropped" ELSE "kept")
+                       ELSE ink[t]]
+          /\ wrongDrop' = (wrongDrop \/ (\E t \in held \ heard : ink'[t] = "dropped" /\ ~objected))
           /\ UNCHANGED <<sentence, text, making>>
      ELSE /\ sentence' = sentence + Len(Again)
           /\ text' = text \o Again
           /\ making' = making \o [i \in 1..Len(Again) |-> sentence + i]
-          /\ UNCHANGED <<unsaid, badDrop>>
+          /\ UNCHANGED <<unsaid, badDrop, ink, wrongDrop>>
   /\ UNCHANGED <<mumble, quietly, speech, telling, dead, floor, chan, page, heard, named, real, badStops, missed, wordy, talkedOver>>
-  /\ UNCHANGED asides
+  /\ UNCHANGED asides /\ UNCHANGED <<objected, toldNot, lateInk>>
+
+(* The pen finishes the drawings that were kept, one after the other, with no *)
+(* word. Talking has nothing to do with it: the voice is not in this. After   *)
+(* an objection nothing is made until the agent asks again.                   *)
+KeptDraws ==
+  /\ \E d \in Drawings :
+       /\ ink[d] = "kept" /\ \A e \in Drawings : ink[e] = "kept" => e >= d
+       /\ ink' = [ink EXCEPT ![d] = "drawn"]
+  /\ ~objected
+  /\ lateInk' = (lateInk \/ objected)
+  /\ UNCHANGED <<mumble, quietly, dropped, speech, telling, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
+  /\ UNCHANGED asides /\ UNCHANGED <<objected, toldNot, wrongDrop>>
 
 (* Real speech with no words in it. Whether it followed a question is not    *)
 (* modelled: any quiet moment may be one.                                    *)
@@ -309,13 +382,13 @@ Mumbled ==
   /\ person = "quiet" /\ open = {} /\ waiting = {} /\ held = {} /\ ~Live
   /\ mumble = "no" /\ mumble' = "pending"
   /\ UNCHANGED <<quietly, dropped, speech, telling, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
-  /\ UNCHANGED asides
+  /\ UNCHANGED asides /\ UNCHANGED inked
 
 ListenMumble ==
   /\ agent = "listening" /\ (person = "quiet" \/ Noise) /\ open = {} /\ hook = {} /\ waiting = {} /\ held = {}
   /\ mumble = "pending" /\ mumble' = "told" /\ agent' = "away"
   /\ UNCHANGED <<quietly, dropped, speech, given, aside, hook, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
-  /\ UNCHANGED asides
+  /\ UNCHANGED asides /\ UNCHANGED inked
 
 (* ---- the page ---------------------------------------------------------- *)
 (* The page never makes a message wait for a sentence to end: sentences line *)
@@ -332,33 +405,33 @@ PageReads ==
      \/ /\ m.kind = "duck" /\ soft' = TRUE /\ UNCHANGED <<pageDead, playing, line, over>>
      \/ /\ m.kind = "resume" /\ soft' = FALSE /\ UNCHANGED <<pageDead, playing, line, over>>
   /\ UNCHANGED <<mumble, quietly, dropped, speech, telling, sentence, making, dead, floor, told, lost, late, badStops, missed, wordy, talkedOver>>
-  /\ UNCHANGED asides
+  /\ UNCHANGED asides /\ UNCHANGED inked
 
 SentenceStarts ==
   /\ playing = 0 /\ line # <<>>
   /\ playing' = Head(line) /\ line' = Tail(line) /\ late' = (late \/ Head(line) <= pageDead)
   /\ UNCHANGED <<mumble, quietly, dropped, speech, telling, sentence, making, dead, floor, chan, pageDead, soft, over, told, lost, badStops, missed, wordy, talkedOver>>
-  /\ UNCHANGED asides
+  /\ UNCHANGED asides /\ UNCHANGED inked
 
 (* A ducked voice goes on quietly, so a sentence can end while ducked. *)
 SentenceEnds ==
   /\ playing # 0 /\ over' = playing /\ playing' = 0
   /\ heard' = heard \cup {text[playing]}
   /\ UNCHANGED <<mumble, quietly, text, held, unsaid, named, real, badDrop, speech, telling, sentence, making, dead, floor, chan, pageDead, soft, line, told, lost, late, badStops, missed, wordy, talkedOver>>
-  /\ UNCHANGED asides
+  /\ UNCHANGED asides /\ UNCHANGED inked
 
 AppLearns ==
   /\ told # over /\ told' = over
   /\ UNCHANGED <<mumble, quietly, dropped, speech, telling, sentence, making, dead, floor, chan, pageDead, playing, soft, line, over, lost, late, badStops, missed, wordy, talkedOver>>
-  /\ UNCHANGED asides
+  /\ UNCHANGED asides /\ UNCHANGED inked
 
 Next == StartTalking \/ KeepTalking \/ StopTalking \/ Finish \/ Listen \/ ListenEnds \/ ListenReturns \/ SayQueues \/ SoundReady
         \/ SayReturnsWords \/ HookAsks \/ HookAcks \/ HookDies \/ PageReads \/ SentenceStarts \/ SentenceEnds
-        \/ AppLearns \/ Verdict \/ SayFirst \/ Mumbled \/ ListenMumble
+        \/ AppLearns \/ Verdict \/ SayFirst \/ Mumbled \/ ListenMumble \/ KeptDraws
 
 Fairness ==
   /\ SF_vars(StopTalking) /\ SF_vars(Finish) /\ WF_vars(PageReads) /\ WF_vars(SentenceStarts) /\ SF_vars(SoundReady) /\ WF_vars(AppLearns) /\ WF_vars(SentenceEnds) /\ WF_vars(HookAcks)
-  /\ SF_vars(Listen) /\ SF_vars(ListenReturns) /\ SF_vars(Verdict)
+  /\ SF_vars(Listen) /\ SF_vars(ListenReturns) /\ SF_vars(Verdict) /\ WF_vars(KeptDraws) /\ WF_vars(ListenEnds)
 Spec == Init /\ [][Next]_vars /\ Fairness
 
 (* ---- the rules --------------------------------------------------------- *)
@@ -377,6 +450,25 @@ OneHoldForEachRemark == ~badHold
 (* A sound waits to be mentioned only while there is nothing better to say.  *)
 NoMumbleOverWords == mumble = "pending" => waiting = {}
 NothingDisappears == \A t \in 1..MaxSentences : (t \in Accepted) ~> (t \in heard \/ t \in named)
+(* ---- the drawings ------------------------------------------------------ *)
+(* Nothing is drawn after an objection until the agent asks again: no kept   *)
+(* drawing is left, and none was finished while the objection stood.         *)
+NoInkAfterObjection == ~lateInk /\ (objected => \A d \in Drawings : ink[d] # "kept")
+(* A drawing is dropped only for an objection.                                *)
+OnlyObjectionDrops == ~wrongDrop
+(* Every drawing ends once. One that went with its voice to the end is not    *)
+(* kept or dropped as well; one that is dropped is not drawn after.           *)
+InkOnce == \A t \in 1..MaxSentences : t \in heard => ink[t] = "none"
+(* A kept drawing waits for nobody: if it may be made, the pen can make it,   *)
+(* whoever is talking.                                                        *)
+KeptNeverWaits == (~objected /\ \E d \in Drawings : ink[d] = "kept") => ENABLED KeptDraws
+(* Drawings asked for end as drawn, or dropped and named to the agent.        *)
+EveryDrawingEnds == \A d \in Drawings :
+  (ink[d] \in {"kept", "dropped"}) ~> (ink[d] = "drawn" \/ d \in toldNot)
+(* A drawing that goes with its voice ends in being heard or in being kept     *)
+(* or dropped, and what is dropped is named.                                  *)
+NoDrawingIsLost == \A t \in 1..MaxSentences :
+  (t \in Accepted) ~> (t \in heard \/ ink[t] = "drawn" \/ t \in toldNot)
 (* The next reading replaces what the app has of an open remark, so it must   *)
 (* still have all of its sound. And what is finished must have none, or the   *)
 (* next reading would say it again.                                           *)

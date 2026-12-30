@@ -17,6 +17,10 @@ Interruptions are easy to get wrong, so we wrote the rules down in `turns/Turns.
 - if you say "yeah" just as it finishes, that counts as an answer
 - a "yes" while it is still asking its last question counts too, and it hears it once the question is over
 - nothing gets stuck on quiet
+- talking stops the voice, not the drawing: what a stopped sentence was to draw is held until the remark is over, then finished without a word, unless the remark objects
+- the drawing of a `say` that was cut in is held and kept or dropped under the same rule
+- after an objection nothing is drawn until your agent asks again, and what was kept but not yet drawn is taken back
+- every drawing ends once, drawn or named to your agent as not drawn, and a kept drawing finishes however long you go on talking
 
 To run it you need Java and `tla2tools.jar`. The check is in two parts, because checking that things happen in the end takes far more memory than checking that nothing bad happens.
 
@@ -24,18 +28,22 @@ To run it you need Java and `tla2tools.jar`. The check is in two parts, because 
 cd models/turns
 java -cp tla2tools.jar tlc2.TLC -workers auto -config Turns.cfg Turns.tla
 java -cp tla2tools.jar tlc2.TLC -workers auto -config Live.cfg -lncheck final Turns.tla
+java -cp tla2tools.jar tlc2.TLC -workers auto -config Ink.cfg -lncheck final Turns.tla
 cd ../.. && python3 models/mutate.py java tla2tools.jar
 ```
 
 The last one breaks the rules on purpose, one at a time, and complains if TLC doesn't notice.
 
-| Config | What it checks | Sentences, remarks, messages on the way, ticks to noise, hooks that die | Situations |
+| Config | What it checks | Sentences, remarks, messages on the way, ticks to noise, hooks that die, `say`s cut in with a drawing | Situations |
 | --- | --- | --- | --- |
-| `Turns.cfg` | that nothing bad happens | 2, 2, 5, 3, 1 | 1,121,014, no problems in 7 minutes (30 December 2026) |
-| `Live.cfg` | that everything that should happen does | 1, 2, 4, 2, 1 | 143,795, no problems in 7 minutes (30 December 2026) |
+| `Turns.cfg` | that nothing bad happens | 2, 2, 5, 3, 1, 1 | 4,328,260, no problems in 35 seconds (31 December 2026) |
+| `Live.cfg` | that everything that should happen does | 1, 2, 4, 2, 1, 0 | 262,435, no problems in 8 minutes (31 December 2026) |
+| `Ink.cfg` | that every drawing ends, drawn or named as not drawn | 1, 2, 2, 1, 0, 1 | 102,862, no problems in 1 minute 19 seconds (31 December 2026) |
 
-So what should happen in the end is checked on the smaller size only, with one sentence. At the size of `Turns.cfg` TLC was still checking it after 50 minutes and we stopped it.
+So what should happen in the end is checked on smaller sizes only. At the size of `Turns.cfg` the old check of the end took more than 50 minutes on 30 December and was stopped.
 
-`Full.cfg` tries longer conversations. It hasn't been run since a yes over a question was added. Its last run took 50 minutes on a busy Mac mini: 2,229,864 situations, no problems (27 December 2026), before the rules about noise.
+`Full.cfg` tries longer conversations. It hasn't been run since a yes over a question was added. Its last run took 50 minutes on a busy Mac mini: 2,229,864 situations, no problems (27 December 2026), before the rules about noise and drawings.
+
+The drawing of a stroke the app makes by itself, to finish a move the person cut off, has no voice and is not in the model.
 
 It doesn't check timing, what the words mean or how the drawing looks.
