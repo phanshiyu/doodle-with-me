@@ -250,6 +250,63 @@ const cases: readonly Case[] = [
     limits: { false_claims: 0 },
   },
   {
+    name: "an answer that says a thing is not coming and then it comes",
+    good: trace({
+      moments: [at(1_000, box("a", "Server", 0, 0))],
+      calls: [call("say", { text: "Here." }, 100, { not_drawn: ['"Storage"'] })],
+    }),
+    bad: trace({
+      moments: [at(1_000, two)],
+      calls: [call("say", { text: "Here." }, 100, { not_drawn: ['"Storage"'] })],
+    }),
+    limits: { false_not_drawn: 0 },
+  },
+  {
+    name: "a thing it said was not coming, asked for again",
+    good: trace({
+      moments: [at(1_000, two)],
+      calls: [
+        call("say", { text: "Here." }, 100, { not_drawn: ['"Storage"'] }),
+        call("say", { text: "Again.", draw: [{ kind: "box", label: "Storage" }] }, 500),
+      ],
+    }),
+    bad: trace({
+      moments: [at(1_000, two)],
+      calls: [
+        call("say", { text: "Again.", draw: [{ kind: "box", label: "Storage" }] }, 50),
+        call("say", { text: "Here." }, 100, { not_drawn: ['"Storage"'] }),
+      ],
+    }),
+    limits: { false_not_drawn: 0 },
+  },
+  {
+    name: "the agent is told of a heap while it listens",
+    good: trace({
+      moments: [at(1_000, two)],
+      acts: [act({ t: 5_000, kind: "drag", what: "heap" })],
+      calls: [call("listen", {}, 3_000, { they_rearranged: ["Server", "Storage", "Cache"] })].map((c) => ({ ...c, end: 8_000 })),
+    }),
+    bad: trace({ moments: [at(1_000, two)], acts: [act({ t: 5_000, kind: "drag", what: "heap" })], calls: [call("listen", {}, 3_000, {})] }),
+    limits: { heap_told_s: 8 },
+  },
+  {
+    name: "the same heap told twice",
+    good: trace({
+      moments: [at(1_000, two)],
+      acts: [act({ t: 5_000, kind: "drag", what: "heap" })],
+      calls: [call("listen", {}, 3_000, { they_rearranged: ["Server", "Storage", "Cache"] })].map((c) => ({ ...c, end: 8_000 })),
+    }),
+    bad: trace({
+      moments: [at(1_000, two)],
+      acts: [act({ t: 5_000, kind: "drag", what: "heap" })],
+      calls: [
+        { ...call("listen", {}, 3_000, { they_rearranged: ["Server", "Storage", "Cache"] }), end: 8_000 },
+        { ...call("listen", {}, 8_100, { they_rearranged: ["Server", "Storage", "Cache"] }), end: 9_000 },
+      ],
+    }),
+    limits: { heap_told_again: 0 },
+  },
+  {
     name: "a cut-off that made it worse",
     good: trace({ moments: [at(1_000, two), at(11_000, two)], stops: [{ t: 10_000, sentence: 3 }] }),
     bad: trace({

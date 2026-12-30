@@ -96,6 +96,7 @@ fn play(clip: &Clip<'_>, talking: bool) -> Outcome {
             Input::Say {
                 call: calls,
                 text: "a long sentence".to_owned(),
+                draws: Draws::Nothing,
             },
             Input::Voice {
                 sentence: 1,

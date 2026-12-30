@@ -323,7 +323,13 @@ pub(crate) fn speech_dies_and_a_new_call_follows() -> Option<()> {
     );
     let cut = mcp.result(cut);
     assert_eq!(cut.get("cut_in"), Some(&json!(true)), "{cut}");
-    assert_eq!(cut.get("not_drawn"), Some(&json!(["\"Store\""])), "{cut}");
+    // Nobody objected: the box is not said, but it is still drawn, and the agent is told so.
+    assert_eq!(
+        cut.get("still_drawing"),
+        Some(&json!(["\"Store\""])),
+        "{cut}"
+    );
+    assert_eq!(cut.get("not_drawn"), None, "{cut}");
     let listen = mcp.tool("listen", &json!({}));
     page.say(QUEUE, 700);
     assert_eq!(mcp.result(listen).get("said"), Some(&json!("Add a queue.")));

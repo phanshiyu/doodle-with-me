@@ -522,3 +522,51 @@ describe("a drawing without a word", () => {
     expect(sent(out).at(-1)).toMatchObject({ type: "stopped", sentence: 1, finished: [] });
   });
 });
+
+describe("a kept drawing", () => {
+  const kept = (sentence: number): Say => ({ ...say(sentence), length_ms: 0, kept: true });
+
+  test("talking does not pause it", () => {
+    const timeline = new Timeline();
+    timeline.say(kept(1), at(0));
+    timeline.sayDone(1, at(0));
+    timeline.duck(at(10));
+    const out = run(timeline, 25, 900);
+    expect(finished(out)).toEqual(["s1"]);
+    expect(sent(out).at(-1)).toEqual({ type: "played", sentence: 1 });
+  });
+
+  test("an ordinary stop does not take it, and what is said stays stopped", () => {
+    const timeline = new Timeline();
+    timeline.say(say(1), at(0));
+    timeline.say(kept(2), at(0));
+    timeline.sayDone(2, at(0));
+    const out = timeline.stop(3, at(100));
+    expect(dropped(out)).toEqual(["s1"]);
+    // The voiced one is gone; the kept one comes next and is drawn.
+    const later = run(timeline, 125, 1_000);
+    expect(finished(later)).toEqual(["s2"]);
+    // A sentence numbered below the stop never starts.
+    expect(timeline.say(say(3), at(1_100)).some((e) => e.type === "draw")).toBe(false);
+  });
+
+  test("a stop of the kept ones takes only them, and says what they had finished", () => {
+    const timeline = new Timeline();
+    timeline.say(say(1), at(0));
+    timeline.sound(1, pcm(1000), at(0));
+    timeline.sayDone(1, at(0));
+    timeline.say(kept(2), at(0));
+    timeline.sayDone(2, at(0));
+    const out = timeline.stop(2, at(100), true);
+    // The voice goes on; no level change, no stop of the ordinary sentence.
+    expect(levels(out)).toEqual([]);
+    expect(sent(out).at(-1)).toMatchObject({ type: "stopped", sentence: 2, finished: [] });
+    const later = run(timeline, 125, 1_200);
+    expect(finished(later)).toEqual(["s1"]);
+    // And a later ordinary sentence is not refused as stopped.
+    timeline.say(say(4), at(1_300));
+    timeline.sound(4, pcm(500), at(1_300));
+    expect(played(run(timeline, 1_325, 1_400))).toEqual([]);
+    expect(timeline.busy).toBe(true);
+  });
+});

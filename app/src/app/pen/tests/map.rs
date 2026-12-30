@@ -229,6 +229,7 @@ fn random_board(seed: u64) -> (Scene, Book) {
     let (mut scene, mut book, mut ids) = (Scene::default(), Book::default(), numbered());
     let planning = Planning {
         reasons: Vec::new(),
+        new_diagram_because: None,
         name: "d".to_owned(),
         text,
         title: None,

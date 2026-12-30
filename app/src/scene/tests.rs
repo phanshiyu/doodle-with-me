@@ -802,3 +802,5 @@ fn an_image_too_large_to_keep_is_told_once() {
     assert_eq!(scene.tell().lines.len(), 1);
     assert_eq!(scene.tell().lines.len(), 0);
 }
+
+mod named;

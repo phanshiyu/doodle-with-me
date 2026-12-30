@@ -5,6 +5,7 @@
 //! needs a lock. The outside world is reached through the ports in `domain`.
 
 mod handle;
+mod heap;
 mod live;
 mod seeing;
 #[cfg(test)]

@@ -11,7 +11,7 @@ use crate::app::layout::Book;
 use crate::app::layout::route;
 use crate::domain::page::Mark;
 use crate::domain::talk::{Reason, Side, Want};
-use crate::scene::{Own, Point, Scene, Thing, cells_of, given, own, quoted};
+use crate::scene::{Own, Point, Scene, Thing, cells_of, given, loose_excused, own, quoted};
 
 use super::{Planned, along, blockers, end, place, spots, world};
 
@@ -102,14 +102,22 @@ fn judge(
         if !fault.ids.iter().any(|id| touched.contains(id)) {
             continue;
         }
-        let excused = fault.excusable()
-            && fault.pair().is_some_and(|(x, y)| {
-                given
-                    .iter()
-                    .any(|(gx, gy, _)| (gx.as_str(), gy.as_str()) == (x, y))
-                    || scene.allowed(after, x, y).is_some()
-                    || book.excused(x, y)
-            });
+        // A thing the person put where it is may grow over what lies near: its place is theirs.
+        if fault.rule == "overlap" && fault.ids.iter().any(|id| scene.is_placed(id)) {
+            continue;
+        }
+        let excused = if fault.rule == "loose_end" {
+            loose_excused(&fault, after, &given)
+        } else {
+            fault.excusable()
+                && fault.pair().is_some_and(|(x, y)| {
+                    given
+                        .iter()
+                        .any(|(gx, gy, _)| (gx.as_str(), gy.as_str()) == (x, y))
+                        || scene.allowed(after, x, y).is_some()
+                        || book.excused(x, y)
+                })
+        };
         if excused {
             verdict.let_through = verdict.let_through.saturating_add(1);
         } else {
@@ -162,7 +170,15 @@ fn refusal(found: &[Own], after: &[Thing], notes: &[String]) -> Refused {
                 fault.what
             ),
             ("loose_end", [_]) => format!(
-                "{}; draw it again between two things that are on the board",
+                "{}; draw it again between two things that are on the board. Only if an end must \
+                 be free (traffic from outside, the axis of a graph), add on_purpose with the \
+                 arrow and the thing at its other end, and a sentence that says which end is \
+                 free (the start or the end) and why",
+                fault.what
+            ),
+            ("person", [_, _]) => format!(
+                "{}; draw an arrow from the person who is there instead (in a plan, say it in \
+                 its text), or give a reason if they really are two people",
                 fault.what
             ),
             _ => format!(

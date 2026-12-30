@@ -35,6 +35,7 @@ off: nothing
 | `c Needs: fast; cheap (struck)` | a list and its lines |
 | `b Servers ×3` | a stack |
 | `theirs: a,d` | which of the things just named are yours |
+| `put: c` | you dragged or resized `c`: where it is is yours, what is written on it is still your agent's |
 | `also: e,f` | things already named that the grid doesn't show |
 | `-A`, `0`, `~`, `3:7 empty` | cells left of `A` and above row 1, a long run of empty columns, a run of empty rows |
 | `Login B1:E4: a,b,c` | the parts of a sequence, screen, timeline, comparison or quadrant chart, whose cells say little |

@@ -145,6 +145,17 @@ fn adjusted(scene: &Scene) -> (Vec<Element>, Vec<String>) {
     (changed, removed)
 }
 
+/// What the page tells the app when the person drags one of the agent's things by this much, its
+/// words as they were.
+pub(crate) fn dragged(scene: &Scene, shape: &str, (dx, dy): (i32, i32)) -> Vec<Element> {
+    scene.item(shape).map_or_else(Vec::new, |item| {
+        let mut mark = item.mark.clone();
+        mark.x = mark.x.saturating_add(dx);
+        mark.y = mark.y.saturating_add(dy);
+        elements(&mark)
+    })
+}
+
 /// Draws everything the agent has on the board and says it is finished.
 pub(crate) fn draw(scene: &mut Scene) {
     let (changed, removed) = adjusted(scene);

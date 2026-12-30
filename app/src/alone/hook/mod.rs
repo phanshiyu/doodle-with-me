@@ -187,6 +187,14 @@ fn reason(said: &str, answer: &Answer) -> Option<String> {
             " Stopping you, they cut off your drawing of {not}; don't redraw it unless they want it."
         )
     };
+    let going = if answer.still_drawing.is_empty() {
+        String::new()
+    } else {
+        let still = serde_json::to_string(&answer.still_drawing).ok()?;
+        format!(
+            " Your drawing of {still} is still being made, without a word: don't ask for it again."
+        )
+    };
     let unsaid = if answer.not_said.is_empty() {
         String::new()
     } else {
@@ -195,7 +203,7 @@ fn reason(said: &str, answer: &Answer) -> Option<String> {
     };
     Some(format!(
         "The person on the whiteboard call spoke while you were working, so this tool call was \
-         held back. The person said: {said}.{heard}{unsaid}{did}{board}{stopped} {next}"
+         held back. The person said: {said}.{heard}{unsaid}{did}{board}{stopped}{going} {next}"
     ))
 }
 

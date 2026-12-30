@@ -97,7 +97,7 @@ export class Player {
         this.#run((clock) => this.#timeline.resume(clock));
         break;
       case "stop":
-        this.#run((clock) => this.#timeline.stop(message.sentence, clock));
+        this.#run((clock) => this.#timeline.stop(message.sentence, clock, message.kept === true));
         break;
       case "call":
         if (message.state === "ended") this.hush();

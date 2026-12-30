@@ -2,9 +2,10 @@
 //! on each other, an arrow through a thing that is not an end, words on a thing, an arrow with an
 //! end on nothing, and arrows lying along each other or crossing. A pure function of the board.
 
+use crate::domain::page::Form;
 use crate::domain::talk::Reason;
 
-use super::things::Thing;
+use super::things::{Thing, ThingKind};
 use super::{Point, check, cross};
 
 /// A reason is at least this many words.
@@ -15,6 +16,12 @@ const ALONG: f64 = 24.0;
 const APART: f64 = 6.0;
 /// Arrows that cross at less than this many degrees lie along each other, as far as the eye goes.
 const CLEAR_ANGLE: f64 = 30.0;
+/// Words that name a person on a board. A second one beside the first is the same person drawn
+/// again, so it needs a reason.
+const PEOPLE: &[&str] = &[
+    "user", "viewer", "visitor", "customer", "client", "reader", "guest", "person", "admin",
+];
+
 /// One fault of the agent's own drawing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Own {
@@ -32,7 +39,8 @@ impl Own {
         (self.rule, &self.ids)
     }
 
-    /// Whether a reason can let it through. An arrow with an end on nothing never is.
+    /// Whether a reason about a pair of things can let it through. An arrow with an end on
+    /// nothing has its own kind of reason: see `loose_excused`.
     pub(crate) fn excusable(&self) -> bool {
         self.rule != "loose_end"
     }
@@ -165,6 +173,32 @@ fn arrows(things: &[Thing]) -> Vec<Own> {
     found
 }
 
+/// Whether this is a person: shaped like one, or a circle or box with only a person's word on it.
+fn is_person(thing: &Thing) -> bool {
+    thing.mine
+        && !thing.kind.joins()
+        && (thing.form == Some(Form::Person)
+            || (matches!(thing.kind, ThingKind::Circle | ThingKind::Box)
+                && PEOPLE.contains(&thing.name.trim().to_lowercase().as_str())))
+}
+
+/// A second person in a diagram of the agent's: the one drawn later is the fault.
+fn people(things: &[Thing]) -> Vec<Own> {
+    let mut found = Vec::new();
+    let all: Vec<&Thing> = things.iter().filter(|t| is_person(t)).collect();
+    for (i, later) in all.iter().enumerate().skip(1) {
+        if let Some(first) = all.iter().take(i).find(|t| t.diagram == later.diagram) {
+            let what = format!(
+                "{} would be a second person beside {}",
+                quoted(&later.name),
+                quoted(&first.name)
+            );
+            found.push(pair(first, later, "person", what));
+        }
+    }
+    found
+}
+
 /// Every fault of the agent's own drawing on this board.
 pub(crate) fn own(things: &[Thing]) -> Vec<Own> {
     let mut found: Vec<Own> = Vec::new();
@@ -224,6 +258,7 @@ pub(crate) fn own(things: &[Thing]) -> Vec<Own> {
         }
     }
     found.extend(arrows(things));
+    found.extend(people(things));
     found.sort_by(|a, b| a.key().cmp(&b.key()));
     found.dedup_by(|a, b| a.key() == b.key());
     found
@@ -256,6 +291,41 @@ pub(crate) fn named<'a>(things: &'a [Thing], name: &str) -> Option<&'a Thing> {
 /// Whether a reason is a real sentence: not empty and not one word.
 pub(crate) fn sentence(why: &str) -> bool {
     why.split_whitespace().count() >= LEAST_WORDS
+}
+
+/// Whether a reason for an arrow with an end on nothing says which end is free.
+pub(crate) fn says_which_end(why: &str) -> bool {
+    sentence(why)
+        && why
+            .to_lowercase()
+            .split(|c: char| !c.is_alphabetic())
+            .any(|word| matches!(word, "start" | "end" | "head" | "tail" | "first" | "last"))
+}
+
+/// Whether an arrow with an end on nothing has a reason: one given for it and the thing at its
+/// other end, which says which end is free. An arrow with both ends free joins nothing, and
+/// nothing excuses that.
+pub(crate) fn loose_excused(
+    fault: &Own,
+    things: &[Thing],
+    given: &[(String, String, String)],
+) -> bool {
+    let [arrow] = fault.ids.as_slice() else {
+        return false;
+    };
+    let Some(thing) = things.iter().find(|t| t.id == *arrow) else {
+        return false;
+    };
+    let tied: Vec<&String> = thing.ends.iter().flatten().collect();
+    let [other] = tied.as_slice() else {
+        return false;
+    };
+    let mut both = [arrow.clone(), (*other).clone()];
+    both.sort();
+    let [x, y] = both;
+    given
+        .iter()
+        .any(|(gx, gy, why)| *gx == x && *gy == y && says_which_end(why))
 }
 
 /// The reasons of one call that can be used, and what to tell the agent about the rest.

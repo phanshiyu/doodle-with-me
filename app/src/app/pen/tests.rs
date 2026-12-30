@@ -248,8 +248,45 @@ fn a_taken_name_gets_a_number_and_is_said() {
     let mut scene = Scene::default();
     let mut ids = numbered();
     say(&mut scene, &mut ids, &[thing("API", None)]);
-    let (_, notes) = say(&mut scene, &mut ids, &[thing("API", None)]);
+    let named = want(Wanted::Thing {
+        kind: Kind::Box,
+        label: "API".to_owned(),
+        name: Some("API".to_owned()),
+        colour: Colour::Plain,
+        count: None,
+        place: None,
+    });
+    let (_, notes) = say(&mut scene, &mut ids, &[named]);
     assert!(notes.iter().any(|n| n.contains("\"API 2\"")), "{notes:?}");
+}
+
+#[test]
+fn a_thing_asked_for_again_is_a_quiet_note_and_never_a_second_one() {
+    let mut scene = Scene::default();
+    let mut ids = numbered();
+    let (planned, _) = say(&mut scene, &mut ids, &[thing("API", None)]);
+    assert_eq!(planned.len(), 1);
+    // Still on its way: the pen has not finished it.
+    let (again, notes) = place_unfinished(&mut scene, &mut ids, &[thing("api", None)]);
+    assert_eq!(again, Vec::new(), "{notes:?}");
+    assert!(notes.iter().any(|n| n.contains("already")), "{notes:?}");
+    assert_eq!(
+        scene
+            .items()
+            .iter()
+            .filter(|i| i.name.eq_ignore_ascii_case("api"))
+            .count(),
+        1
+    );
+}
+
+/// As `say`, but the page has not drawn it.
+fn place_unfinished(
+    scene: &mut Scene,
+    ids: &mut impl FnMut() -> String,
+    wants: &[Want],
+) -> (Vec<Planned>, Vec<String>) {
+    place(scene, &mut Book::default(), 2, "Again.", wants, ids)
 }
 
 #[test]
@@ -281,6 +318,9 @@ fn what_cannot_be_drawn_is_said_and_remembered() {
         notes.iter().any(|n| n.contains("just asked you to move")),
         "{notes:?}"
     );
+    // It was said in these notes, so a look leaves it out, unless it is asked for what isn't there.
+    assert_eq!(problems(&scene).len(), 0);
+    scene.ask_not_there(true);
     let missing: Vec<String> = problems(&scene).into_iter().map(|p| p.what).collect();
     assert_eq!(
         missing.len(),
@@ -1085,6 +1125,7 @@ fn what_is_said_stands_an_empty_cell_from_a_diagram() {
     let mut book = Book::default();
     let plan = crate::domain::talk::Planning {
         reasons: Vec::new(),
+        new_diagram_because: None,
         name: "flow".to_owned(),
         text: "flowchart LR\n  a[Phone] --> b[API] --> c[Database]\n".to_owned(),
         title: None,
@@ -1208,6 +1249,7 @@ fn what_grows_a_diagram_one_box_at_a_time_stays_with_it() {
     let mut ids = numbered();
     let plan = crate::domain::talk::Planning {
         reasons: Vec::new(),
+        new_diagram_because: None,
         name: "feed".to_owned(),
         text: "flowchart LR\n  Phone --> Gateway\n  Gateway --> ps[Post service]\n  \
                Gateway --> fs[Feed service]\n  ps --> db[Database]\n  fs --> fc[Feed cache]\n"
@@ -1285,6 +1327,7 @@ fn a_part_of_a_diagram_takes_a_box_right_beside_it() {
     let mut ids = numbered();
     let plan = crate::domain::talk::Planning {
         reasons: Vec::new(),
+        new_diagram_because: None,
         name: "flow".to_owned(),
         text: "flowchart LR\n  a[Phone] --> b[API]\n".to_owned(),
         title: None,
@@ -1541,6 +1584,7 @@ fn an_undone_change_puts_the_agents_part_back_and_the_plan_goes_on() {
     let mut ids = numbered();
     let mut plan = crate::domain::talk::Planning {
         reasons: Vec::new(),
+        new_diagram_because: None,
         name: "flow".to_owned(),
         text: "flowchart LR\n  Phone --> API\n".to_owned(),
         title: None,
@@ -1836,3 +1880,13 @@ mod call;
 mod hard;
 mod map;
 mod room;
+
+mod placed;
+
+mod one_diagram;
+
+mod loose;
+
+mod silent_show;
+
+mod recheck;

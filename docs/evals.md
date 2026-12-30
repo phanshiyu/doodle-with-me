@@ -36,11 +36,13 @@ Our first scripted test calls passed ten of ten, and the first real call was bad
 ```
 scripts/eval calls test      the scores' own tests, on boards made by hand (seconds)
 scripts/eval calls check     types and lint of this folder
-scripts/eval calls replay    scripted calls against the real app, no model (about 6 minutes)
+scripts/eval calls replay    scripted calls against the real app, no model (about 5 minutes three at a time, 11 one by one)
 scripts/eval calls live      real Claude Code against a scripted person; prints its cost first
 ```
 
-Run the last two as `heavy scripts/eval calls replay`. `replay` takes `--binary PATH` (default `target/release/doodle-with-me`), `--only a,b` and `--json FILE`. `live` takes `--script NAME`, `--half practice|judge`, `--runs N` (3) and `--dry`, which only prints the estimate.
+Run the last two as `heavy scripts/eval calls replay`. `replay` takes `--binary PATH` (default `target/release/doodle-with-me`), `--only a,b`, `--json FILE`, `--at-once N` (3) and `--repeat N` (1, plays each scenario that many times). `live` takes `--script NAME`, `--half practice|judge`, `--runs N` (3), `--at-once N` (2) and `--dry`, which only prints the estimate.
+
+Scenarios play several at once because the Mac is mostly idle while a replay runs in real time. Each has its own app, its own browser context and its own page, so none sees another. While you work on one thing, replay only that (`--only`), and run the full set twice at the end.
 
 **Replay** starts the real app with a stand-in speech process, and joins it with the real board page in Chromium. A scripted agent makes the tool calls. A scripted person speaks in pieces, mumbles, coughs, drags, resizes, undoes and deletes. What the page really drew is read from what it tells the app, so arrows and words are scored where the person would see them. The voice takes a fixed 1.2 s plus 0.1 s a word to start, so first-sound times show the app's own delay and nothing about Kokoro.
 
@@ -48,13 +50,17 @@ Run the last two as `heavy scripts/eval calls replay`. `replay` takes `--binary 
 |---|---|---|
 | polite-baseline | none | waits its turn, asks twice |
 | mumble-cancels-drawing | A | agrees to a drawing, then a short word is misheard six times |
+| remark-is-no-objection | A | "No problem, that sounds good, go on" over a sentence that draws a cache: it begins like an objection and is none |
+| objection-right-after-a-cutoff | A | "No, wait, not a cache" over the same sentence: nothing of the cache is drawn, and the agent is told |
 | replan-changes-the-design | B | plans, shows, re-plans with the storage first, then top to bottom |
 | cutoff-puts-the-thing-back | C | the person drags a box onto another, asks for it to be moved, and speaks as it moves |
 | arrows-join-what-they-should | D | arrows are shown after a re-plan moved their ends |
 | boxes-dragged-into-a-heap | E | eight boxes and a list are dragged onto one spot; then the agent edits the list |
+| heap-ends-a-waiting-listen | E | four boxes are dragged onto one spot and the person is quiet: the waiting listen ends with `they_rearranged`, once |
 | list-dragged-while-spoken | E | a list is dragged while its lines are still being said |
 | dropped-things-stay-in-look | F | dropped plans and cut-off drawings, then a look |
-| draw-on-the-existing-diagram | G | a cache, a user and a second "viewer" on a diagram that is there |
+| draw-on-the-existing-diagram | G | a cache, a user and a second "viewer" on a diagram that is there; the second person is refused and drawn as an arrow from the first |
+| second-diagram-needs-a-reason | G | a diagram is on the board and a second one is planned under a new name: refused, and the first is changed instead |
 | crowded-board-replans-twice | B | lists round a small plan, a plan that adds a storage after the agent recoloured parts and was cut off three times, then a plan that changes again |
 | crowded-cutoff-puts-the-storage-back | C | the storage lies on the relay, the agent says it will move it, and the person asks what happened before it is drawn |
 | crowded-new-arrow-joins-its-ends | D | the new arrow is shown, then drawn again by hand: one arrow between two things, joined at both ends, words on none |
@@ -65,6 +71,8 @@ Run the last two as `heavy scripts/eval calls replay`. `replay` takes `--binary 
 
 A to G are the faults of the first real call; the report of a run says which of them it reproduced. B, C and D came back in the second real call on a board that was not empty (lists round the plan, parts recoloured, several cut-offs), which the first scenarios for them missed; the `crowded-` ones are those. The agent in a replay is a script, so it cannot do what a model does on its own, such as starting a second diagram or drawing a second user unasked. Those are only reproduced by the live scripts. The replay shows whether the app lets them happen.
 
+A loose arrow end (H) has no replay of its own: the app never draws an arrow between things that aren't there, so a script can't make one. `app/src/app/pen/tests/loose.rs` tries it: refused without a reason that says which end is free, accepted with one, and none left after 300 random moves, re-plans and cut-offs.
+
 **Live** runs `claude -p` (Opus at low effort) against a person who reacts to the board: if a thing they asked for or agreed to isn't there after 8 s of the agent being quiet, they ask where it is. Six scripts, three to practice on and three to judge with, three runs each: polite, mumbler, changer (practice); impatient, heaper, big (judge). The whole set (18 calls) takes about an hour and a half and about $12 of the allowance, so it runs on purpose, before a release.
 
 **Scores.** Each is worked out by code from the board over time and the tool calls, lower is better, and each names its worst case. The limits are written in each scenario file before it is run, and a score that could not be measured fails.
@@ -74,10 +82,11 @@ A to G are the faults of the first real call; the report of a run says which of 
 - calls refused for a fault of the agent's own, refusals in a row for one drawing, reasons written, a reason that was needed and not written, a refusal that should have come and didn't, what a refused call was to draw that is on the board anyway
 - a move the agent asked for that a cut-off took back to where it lay on another thing
 - seconds from the person asking or agreeing until the thing is on the board (middle, slowest)
+- things an answer said were not coming (`not_drawn`) that came anyway, though nobody asked for them again
 - the share of what the agent asked to draw that never came, and how often it asked again
 - sentences that say something is there when it isn't
 - things a cut-off made worse than just before it
-- after the person rearranges: seconds until the agent mentions or repairs it, lines lost, edits refused, lines the map no longer shows
+- after the person rearranges: seconds until the agent mentions or repairs it, lines lost, edits refused, lines the map no longer shows, seconds until the app said they piled things up, and how often it said it again
 - a second diagram, a thing twice, bits far from the diagram when the person asked to use it
 - times the person had to ask again
 - seconds from the person stopping until the first sound (middle, slowest)

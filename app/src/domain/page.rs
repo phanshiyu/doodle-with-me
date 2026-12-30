@@ -172,6 +172,10 @@ pub(crate) struct Mark {
     /// Marks that are drawn with it and move with it. Each is named `shape~number`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) with: Vec<Self>,
+    /// The person put it where it is. Its place is theirs, so the page keeps it there and goes
+    /// on drawing what is written on it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) placed: bool,
 }
 
 impl Mark {
@@ -198,6 +202,7 @@ impl Mark {
             font: None,
             count: None,
             with: Vec::new(),
+            placed: false,
         }
     }
 
@@ -350,6 +355,10 @@ pub(crate) enum ToPage {
         words: Vec<Word>,
         length_ms: u64,
         strokes: Vec<Stroke>,
+        /// A drawing finished without a word that talking doesn't pause or stop: only a `stop`
+        /// with `kept` does.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        kept: bool,
     },
     SayDone {
         sentence: u64,
@@ -362,6 +371,9 @@ pub(crate) enum ToPage {
     },
     Stop {
         sentence: u64,
+        /// Stops the kept drawings up to `sentence` instead of the others.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        kept: bool,
     },
     Caption {
         who: Who,

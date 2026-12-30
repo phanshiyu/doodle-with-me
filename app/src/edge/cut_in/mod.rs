@@ -164,6 +164,7 @@ async fn serve(stream: UnixStream, session: &Handle, greeting: &Greeting, hook: 
         note,
         board: news.board,
         not_drawn: news.not_drawn,
+        still_drawing: news.still_drawing,
         say_first,
     };
     let shown = write(&mut reader, &answer).await;

@@ -168,3 +168,28 @@ describe("whose change it is", () => {
     expect(flush(changes, gone).removed).toEqual(["a"]);
   });
 });
+
+describe("a thing the person only moved", () => {
+  test("is theirs until the app says it is only placed, and then it is the agent's again", () => {
+    const changes = drawn();
+    const moved = [box("a", { x: 90 }), label("a", { x: 95 })];
+    expect(changes.isTheirs(moved)).toBe(true);
+    changes.place("a");
+    expect(changes.isTheirs(moved)).toBe(false);
+  });
+
+  test("a move of it still goes out, and it stays the agent's", () => {
+    const changes = drawn();
+    changes.place("a");
+    expect(flush(changes, [box("a", { x: 90 }), label("a", { x: 95 })]).changed).toEqual(["a", "a-label"]);
+    // Dragged again later, it is reported again.
+    expect(flush(changes, [box("a", { x: 190 }), label("a", { x: 195 })]).changed).toEqual(["a", "a-label"]);
+    expect(changes.isTheirs([box("a", { x: 190 }), label("a", { x: 195 })])).toBe(false);
+  });
+
+  test("new words in it are an edit, placed or not", () => {
+    const changes = drawn();
+    changes.place("a");
+    expect(changes.isTheirs([box("a", { x: 90 }), label("a", { text: "APIs" })])).toBe(true);
+  });
+});

@@ -25,6 +25,8 @@ const PLACED_BY_BOX = new Set(["x", "y", "width", "height"]);
 interface Signature {
   /** Everything that's compared. */
   all: string;
+  /** As `own`, and with no place or size: for a thing the person only moved. */
+  still: string;
   /** Without what others have bound to it: an arrow tied to a box doesn't take the box over. */
   own: string;
 }
@@ -50,11 +52,11 @@ const signature = (element: Seen): Signature => {
     .filter(([key, value]) => value !== undefined && !BOOKKEEPING.has(key))
     .filter(([key]) => !(bound && PLACED_BY_BOX.has(key)))
     .sort(([a], [b]) => a.localeCompare(b));
+  const own = fields.filter(([key]) => key !== "boundElements").map((field) => (tied(element) ? owned(field) : field));
   return {
     all: JSON.stringify(fields),
-    own: JSON.stringify(
-      fields.filter(([key]) => key !== "boundElements").map((field) => (tied(element) ? owned(field) : field)),
-    ),
+    own: JSON.stringify(own),
+    still: JSON.stringify(own.filter(([key]) => key === undefined || !PLACED_BY_BOX.has(key))),
   };
 };
 
@@ -96,6 +98,14 @@ export class Changes {
   /** Elements the agent drew, and units the person has taken over. */
   readonly #mine = new Set<string>();
   readonly #theirs = new Set<string>();
+  /** Units the person only moved or resized, which stay the agent's. */
+  readonly #placed = new Set<string>();
+
+  /** The app says the person only moved or resized this unit: where it is is theirs, its words are not. */
+  place(unit: string): void {
+    this.#placed.add(unit);
+    this.#theirs.delete(unit);
+  }
 
   /** The page itself put `element` on the board, on the agent's or the app's word. */
   wrote(element: Seen, by: "agent" | "app"): void {
@@ -110,11 +120,15 @@ export class Changes {
     if (first === undefined) return false;
     const unit = unitOf(first);
     const known = members.map((member) => this.#known.get(member.id));
+    // Where a thing the person only moved is, is not an edit of it.
+    const still = this.#placed.has(unit);
     const edited = members.some((member, i) => {
       const before = known[i];
       // A label the person typed into the agent's box counts, too.
       if (before === undefined) return known.some((other) => other !== undefined);
-      const own = signature(member).own;
+      const seen = signature(member);
+      if (still) return before.still !== seen.still && !this.#was(member.id, seen.own);
+      const own = seen.own;
       // Undo and redo bring back what the page itself had there.
       return before.own !== own && !this.#was(member.id, own);
     });
@@ -198,7 +212,9 @@ export class Changes {
       // Something drawn and thrown away before the app ever saw it is nothing to report.
       const news = members.some((m) => dirty.has(m.id) && (!m.isDeleted || this.#known.has(m.id)));
       if (!news) continue;
-      if (members.some((m) => this.#mine.has(m.id)) && !this.isTheirs(members)) {
+      // What the person only moved goes to the app as it is, and stays the agent's.
+      const moved = this.#placed.has(unit) && !this.isTheirs(members) && members.some((m) => dirty.has(m.id) && !m.isDeleted);
+      if (!moved && members.some((m) => this.#mine.has(m.id)) && !this.isTheirs(members)) {
         // Words move with their shape without that counting as a change to them, so they go with it.
         const inMoved = (m: Seen) => typeof m.containerId === "string" && dirty.has(m.containerId) && this.#moved(m);
         report.followed.push(...members.filter((m) => !m.isDeleted && (dirty.has(m.id) || inMoved(m))));
@@ -229,7 +245,7 @@ export class Changes {
     for (const element of elements) {
       if (!ids.delete(element.id)) continue;
       this.#known.set(element.id, signature(element));
-      this.#theirs.add(unitOf(element));
+      if (!this.#placed.has(unitOf(element))) this.#theirs.add(unitOf(element));
     }
     // What's left is gone from the board altogether.
     for (const id of ids) this.#known.delete(id);
@@ -238,7 +254,7 @@ export class Changes {
   /** The app's copy is out of date: report this one again, whatever it looks like. */
   stale(id: string): void {
     const known = this.#known.get(id);
-    this.#known.set(id, { all: "", own: known?.own ?? "" });
+    this.#known.set(id, { all: "", own: known?.own ?? "", still: known?.still ?? "" });
   }
 
   /** The app said what it has. What it lacks of the person's has to be reported again. */

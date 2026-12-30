@@ -103,6 +103,7 @@ impl Sim {
         let out = self.give(Input::Say {
             call,
             text: text.to_owned(),
+            draws: Draws::Nothing,
         });
         let sentence = out.iter().find_map(|o| match o {
             Output::Queued { call: c, sentence } if *c == call => Some(*sentence),
@@ -463,6 +464,7 @@ fn a_say_after_a_cut_in_says_nothing_and_tells_what_was_said() {
     let out = sim.give(Input::Say {
         call: 2,
         text: "and".to_owned(),
+        draws: Draws::Nothing,
     });
     let told = said("No, the other one.", "");
     assert_eq!(cut_in(&out), Some(never_heard(told, "one two three")));
@@ -481,6 +483,7 @@ fn a_say_while_the_person_is_still_talking_returns_without_words() {
     let out = sim.give(Input::Say {
         call: 1,
         text: "hello".to_owned(),
+        draws: Draws::Nothing,
     });
     assert_eq!(
         cut_in(&out),
@@ -504,6 +507,7 @@ fn a_say_waits_out_the_last_moments_of_a_remark() {
     let out = sim.give(Input::Say {
         call: 1,
         text: "sure".to_owned(),
+        draws: Draws::Nothing,
     });
     assert_eq!(out, []);
     assert_eq!(cut_in(&sim.pass(400)), Some(said("Draw it.", "")));
@@ -517,6 +521,7 @@ fn a_say_during_a_cough_is_queued_once_it_is_over() {
     let out = sim.give(Input::Say {
         call: 1,
         text: "hello".to_owned(),
+        draws: Draws::Nothing,
     });
     assert_eq!(out, []);
     let out = sim.quiet("");
@@ -545,6 +550,7 @@ fn a_hook_is_shown_the_words_and_they_go_on_its_acknowledgement() {
     let out = sim.give(Input::Say {
         call: 2,
         text: "x".to_owned(),
+        draws: Draws::Nothing,
     });
     assert!(cut_in(&out).is_none() && !out.iter().any(|o| matches!(o, Output::Queued { .. })));
     assert_eq!(
@@ -720,6 +726,7 @@ fn losing_the_page_stops_everything_and_says_so() {
     let out = sim.give(Input::Say {
         call: 2,
         text: "x".to_owned(),
+        draws: Draws::Nothing,
     });
     assert!(cut_in(&out).is_some());
 }
@@ -754,6 +761,7 @@ fn sentence_numbers_only_go_up() {
     sim.give(Input::Say {
         call: 2,
         text: "told".to_owned(),
+        draws: Draws::Nothing,
     });
     let b = sim.say(3, "b");
     assert!(b > a);
@@ -859,6 +867,7 @@ fn say_and_listen_cut_by(sim: &mut Sim, call: u64, words: &str) -> Vec<Output> {
     let mut out = sim.give(Input::Say {
         call,
         text: "Good one.".to_owned(),
+        draws: Draws::Nothing,
     });
     out.extend(sim.give(listen(call.saturating_add(1))));
     out.extend(sim.pass(2_000));
@@ -900,6 +909,7 @@ fn a_later_listen_is_reminded_once_and_then_waits() {
     sim.give(Input::Say {
         call: 1,
         text: "Sure.".to_owned(),
+        draws: Draws::Nothing,
     });
     sim.pass(2_000);
     assert_eq!(
@@ -978,10 +988,12 @@ fn a_say_made_after_such_a_stop_waits_and_is_queued_behind() {
     let mut out = sim.give(Input::Say {
         call: 2,
         text: "Then the database.".to_owned(),
+        draws: Draws::Nothing,
     });
     out.extend(sim.give(Input::Say {
         call: 3,
         text: "And a cache.".to_owned(),
+        draws: Draws::Nothing,
     }));
     assert_eq!(out, [], "nothing is decided yet");
     out.extend(sim.quiet(""));
@@ -1114,6 +1126,7 @@ fn a_silent_drawing_that_words_throw_away_is_not_named_as_unheard() {
     let out = sim.give(Input::Say {
         call: 3,
         text: "and".to_owned(),
+        draws: Draws::Nothing,
     });
     let told = cut_in(&out).map(|told| told.not_said);
     assert_eq!(told, Some(vec!["one two three".to_owned()]));
@@ -1300,13 +1313,17 @@ fn a_say_past_the_most_waiting_is_not_queued_and_is_not_a_cut_in() {
         let out = sim.give(Input::Say {
             call,
             text: "And then.".to_owned(),
+            draws: Draws::Nothing,
         });
         assert_eq!(cut_in(&out), None, "{call}");
     }
     let out = sim.give(Input::Say {
         call: 17,
         text: "And then.".to_owned(),
+        draws: Draws::Nothing,
     });
     assert!(out.contains(&Output::Full { call: 17 }), "{out:?}");
     assert_eq!(cut_in(&out), None);
 }
+
+mod keeping;

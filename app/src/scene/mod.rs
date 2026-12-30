@@ -16,6 +16,7 @@ mod check;
 pub(crate) mod fake_page;
 mod geometry;
 mod gesture;
+mod heap;
 mod look;
 mod map;
 mod news;
@@ -30,7 +31,7 @@ pub(crate) use geometry::{Point, Rect, cross, length, path_of, pixel};
 pub(crate) use look::Snapshot;
 pub(crate) use map::{MOST_LISTED, Mapped, Plans};
 pub(crate) use news::Changes;
-pub(crate) use own::{Own, given, own, quoted};
+pub(crate) use own::{Own, given, loose_excused, own, quoted, sentence};
 pub(crate) use parts::Part;
 pub(crate) use theirs::Shaped;
 pub(crate) use things::{Thing, ThingKind};
@@ -125,6 +126,9 @@ pub(crate) struct Scene {
     elements: BTreeMap<String, Element>,
     /// The room `elements` take.
     weight: usize,
+    /// The agent's things that the person moved or resized by hand, as a whole. Their place is
+    /// theirs; their words are still the agent's.
+    placed: BTreeSet<String>,
     /// The agent's shapes as the page says it drew them.
     seen: BTreeMap<String, Element>,
     /// What shapes without words are called.
@@ -137,6 +141,11 @@ pub(crate) struct Scene {
     view: Option<Rect>,
     /// What was asked for and isn't there: its name, and why.
     missed: Vec<(String, String)>,
+    /// The names in `missed` that the agent has been told of once. `look` leaves them out
+    /// unless it asks for what isn't there.
+    named: BTreeSet<String>,
+    /// The next look is asked for what isn't there too.
+    not_there: bool,
     /// What the person changed since the agent was last told.
     news: Changes,
     /// The pictures of the person's change, while they still show the board: each with its line.
@@ -173,6 +182,11 @@ fn number_of(element: &Element, field: &str) -> Option<f64> {
 
 fn deleted(element: &Element) -> bool {
     element.rest.get("isDeleted") == Some(&Json::Bool(true))
+}
+
+/// A name as the agent is told it, without the quotes round it.
+fn unquoted(told: &str) -> String {
+    told.trim_matches('"').to_owned()
 }
 
 /// The shape a label or a part belongs to, or the element itself. The parts of one thing are
@@ -397,6 +411,11 @@ impl Scene {
         true
     }
 
+    /// Whether the person put this thing of the agent's where it is.
+    pub(crate) fn is_placed(&self, shape: &str) -> bool {
+        self.placed.contains(shape)
+    }
+
     /// What the pen is still to do to this shape of the person's.
     fn coming(&self, id: &str) -> Option<&Change> {
         self.pending
@@ -480,6 +499,7 @@ impl Scene {
 
     /// Notes something that was asked for and isn't drawn.
     pub(crate) fn miss(&mut self, name: &str, why: &str) {
+        self.named.remove(name);
         self.missed.retain(|(known, _)| known != name);
         if self.missed.len() >= MOST_MISSED {
             self.missed.remove(0);
@@ -534,6 +554,9 @@ impl Scene {
         self.news_about(&units);
         for element in changed {
             let unit = unit_of(&element).to_owned();
+            if self.only_placed(&unit, &element) {
+                continue;
+            }
             self.take_over(&unit);
             self.seen.remove(&element.id);
             self.keep(element);
@@ -590,12 +613,68 @@ impl Scene {
         }
     }
 
+    /// The person only moved or resized a thing of the agent's, with its words as they were: it
+    /// stays the agent's, where they put it, and they own its place from now on.
+    fn only_placed(&mut self, unit: &str, element: &Element) -> bool {
+        let Some(item) = self.items.iter().find(|item| item.mark.shape == unit) else {
+            return false;
+        };
+        // Arrows follow what they join; rings and freehand lines are drawings, not boxes.
+        if matches!(
+            item.mark.kind,
+            Kind::Arrow | Kind::Line | Kind::Ring | Kind::Path
+        ) {
+            return false;
+        }
+        let Some(old) = self.seen.get(&element.id) else {
+            return false;
+        };
+        // Other words, or another colour, and it is theirs.
+        let same = |field: &str| text_of(old, field) == text_of(element, field);
+        if !same("text") || !same("backgroundColor") {
+            return false;
+        }
+        if element.id == unit {
+            let Some(rect) = bounds(element) else {
+                return false;
+            };
+            let at = Rect::of(&item.mark);
+            let moved = (rect.x - at.x).abs() >= 1.0
+                || (rect.y - at.y).abs() >= 1.0
+                || (rect.width - at.width).abs() >= 1.0
+                || (rect.height - at.height).abs() >= 1.0;
+            if !moved {
+                return false;
+            }
+            let (x, y) = (pixel(rect.x), pixel(rect.y));
+            if let Some(item) = self.items.iter_mut().find(|item| item.mark.shape == unit) {
+                item.mark.x = x;
+                item.mark.y = y;
+                item.mark.width = pixel(rect.width);
+                item.mark.height = pixel(rect.height);
+            }
+            // What the pen has still to do to it is done where they put it.
+            for pending in &mut self.pending {
+                if let Act::Move { mark, .. } = &mut pending.act
+                    && mark.shape == unit
+                {
+                    mark.x = x;
+                    mark.y = y;
+                }
+            }
+            self.placed.insert(unit.to_owned());
+        }
+        self.seen.insert(element.id.clone(), element.clone());
+        true
+    }
+
     /// Hands a thing of the agent's over to the person, with everything the page drew for it.
     fn take_over(&mut self, shape: &str) {
         let Some(at) = self.items.iter().position(|i| i.mark.shape == shape) else {
             return;
         };
         let item = self.items.remove(at);
+        self.placed.remove(shape);
         self.names.insert(item.mark.shape.clone(), item.name);
         self.pending.retain(|pending| pending.id != shape);
         // What they have taken hold of is no longer the pen's to wipe.
@@ -682,6 +761,7 @@ impl Scene {
                 for target in &targets {
                     self.erasing.remove(target);
                     self.parents.remove(target);
+                    self.placed.remove(target);
                 }
             }
         }
@@ -699,13 +779,53 @@ impl Scene {
         }
     }
 
-    /// What a stop took back since the agent was last told.
+    /// What the pen still has to do for this sentence.
+    pub(crate) fn pending(&self, sentence: u64) -> Vec<Act> {
+        self.pending
+            .iter()
+            .filter(|pending| pending.sentence == sentence)
+            .map(|pending| pending.act.clone())
+            .collect()
+    }
+
+    /// Whether the agent has a thing with this label and kind, drawn or still to be drawn.
+    pub(crate) fn has_item(&self, label: &str, kind: Kind) -> bool {
+        self.items.iter().any(|item| {
+            item.mark.kind == kind
+                && item.name.trim().eq_ignore_ascii_case(label.trim())
+                && !self.erasing.contains_key(&item.mark.shape)
+        })
+    }
+
+    /// The names of what these sentences have still to draw, each once.
+    pub(crate) fn drawing_names(&self, which: impl Fn(u64) -> bool) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for pending in &self.pending {
+            if which(pending.sentence)
+                && matches!(pending.act, Act::Draw(_))
+                && let Some(name) = self.name_of(&pending.id)
+                && !names.contains(&name)
+            {
+                names.push(name);
+            }
+        }
+        names
+    }
+
+    /// What a stop took back since the agent was last told. Told once, it is out of `look`.
     pub(crate) fn taken_back(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.taken_back)
+        let told = std::mem::take(&mut self.taken_back);
+        for what in &told {
+            self.named.insert(unquoted(what));
+        }
+        told
     }
 
     /// It was never told after all.
     pub(crate) fn still_taken_back(&mut self, held: Vec<String>) {
+        for what in &held {
+            self.named.remove(&unquoted(what));
+        }
         let newer = std::mem::replace(&mut self.taken_back, held);
         for name in newer {
             self.take_back(name);

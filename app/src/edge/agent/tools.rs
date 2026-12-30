@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use crate::app::session::{Handle, Listened, Looked, Sayed, Started, Took};
 use crate::domain::page::{Colour, Kind};
 use crate::domain::talk::{
-    Edit, Looking, MOST_SAYS, News, Picture, Place, Planning, Reason, Side, Stock, Told, Want,
-    Wanted, many,
+    Also, Edit, Looking, MOST_SAYS, News, Picture, Place, Planning, Reason, Side, Stock, Told,
+    Want, Wanted, many,
 };
 
 /// The longest sentence, in characters.
@@ -70,8 +70,10 @@ answer now if they need one, else call listen, and don't count them as said agai
 heard_of_you: what they really heard of you, so don't repeat it. on_board: what they did there, \
 with a picture when words can't say it; \"it\" or \"here\" may mean what they just circled or \
 drew. (guess) is read from a freehand stroke: if it matters, ask briefly (\"Did you mean the \
-cache?\"). board_now: the whole map again, in case you forgot. not_drawn: cut off when they \
-stopped you; draw it as you carry on unless they objected.
+cache?\"). board_now: the whole map again, in case you forgot. not_drawn: will not be drawn; \
+draw it as you carry on unless they objected. still_drawing: on its way and drawn without a \
+word; don't ask for it again. they_rearranged: they piled these on each other: mention it at \
+once and offer to tidy, before drawing anything new.
 
 nothing_yet: 90 quiet seconds, listen again. ended: stop using these tools. Call listen again \
 once your whole answer is said, not after each sentence.";
@@ -83,9 +85,10 @@ phone: short sentences, no code, paths, lists or markdown. Short is not vague: e
 something concrete (a number, a technology's name, why it is there) and the drawing shows it. \
 Open each answer with a few words as their own sentence (\"Good question.\", \"Sure, look.\").
 
-cut_in means the person spoke, and this sentence was not said or drawn: never say it is on the \
-board. Deal with their words first (fields as for listen), then finish what you hadn't. The same \
-goes for a tool call held back with their words, or cut_in from look. With no said: call listen \
+cut_in means the person spoke, and this sentence was not said: never say it was. Its drawing is \
+still made without a word, unless they objected: still_drawing is on its way, so don't ask for it \
+again; not_drawn is not coming. Deal with their words first (fields as for listen), then finish \
+what you hadn't. The same goes for a tool call held back with their words, or cut_in from look. With no said: call listen \
 if they are talking, else say it again. not_said: earlier sentences they never heard. Queued \
 sentences are never lost silently, and after noise the app says them again itself: never repeat \
 one that returned queued.
@@ -130,7 +133,8 @@ what flows, from who asks to who is asked; for a queue, producer to queue to con
 fields are an erDiagram with columns. Copies of one thing are one stack with a count; draw them \
 apart, inside an area, only to show how work or data is split (shards, primary and replicas). To \
 change a diagram, plan the same name again (the answer lists new, changed, moved, gone), then \
-show, move and erase accordingly, one thing to a sentence. A plan that would put a part on \
+show, move and erase accordingly, one thing to a sentence. Don't start a second diagram while \
+one is on the board, and don't draw a second person: add an arrow from the one there, in the plan. A plan that would put a part on \
 another, or an arrow through a part, is refused unless on_purpose says why.
 
 text is a part of Mermaid: flowchart LR or TB (subgraph id [Title] ... end; A[Service] \
@@ -207,6 +211,11 @@ pub(super) fn list() -> Value {
                         "enum": ["last"],
                         "description": "Also say what changed since your last look.",
                     },
+                    "not_there": {
+                        "type": "boolean",
+                        "description": "Also list what you asked for and isn't there, though \
+                            you were told so before. Otherwise each is named once.",
+                    },
                 },
                 "additionalProperties": false,
             },
@@ -275,6 +284,13 @@ fn plan_tool() -> Value {
                     "description": "A diagram or thing to put a new diagram beside.",
                 },
                 "on_purpose": on_purpose_schema(),
+                "new_diagram_because": {
+                    "type": "string",
+                    "maxLength": MOST_WRITTEN,
+                    "description": "A new name is refused while a diagram of yours is on the \
+                        board: change that one, by its name. Only if this is truly another \
+                        diagram, say why in a sentence.",
+                },
             },
             "required": ["name", "text"],
             "additionalProperties": false,
@@ -425,6 +441,7 @@ struct PlanArguments {
     right_of: Option<String>,
     #[serde(default)]
     on_purpose: Vec<Because>,
+    new_diagram_because: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -434,6 +451,8 @@ struct LookArguments {
     picture: bool,
     #[serde(default)]
     text: bool,
+    #[serde(default)]
+    not_there: bool,
     at: Option<String>,
     since: Option<Since>,
 }
@@ -841,6 +860,7 @@ pub(super) fn parse(name: &str, arguments: &Value) -> Result<Asked, Misuse> {
                 title: words(plan.title, MOST_WRITTEN)?,
                 place: beside.or(under).or(cell),
                 reasons: reasons(plan.on_purpose)?,
+                new_diagram_because: words(plan.new_diagram_because, MOST_WRITTEN)?,
             }))
         }
         "look" => {
@@ -854,7 +874,10 @@ pub(super) fn parse(name: &str, arguments: &Value) -> Result<Asked, Misuse> {
                 picture: looking.picture,
                 at: words(looking.at, MOST_WRITTEN)?,
                 since_last: matches!(looking.since, Some(Since::Last)),
-                text: looking.text,
+                also: Also {
+                    text: looking.text,
+                    not_there: looking.not_there,
+                },
             }))
         }
         _ => Err(Misuse::NoSuchTool),
@@ -914,6 +937,12 @@ fn board_news(news: News, value: &mut serde_json::Map<String, Value>) -> After {
     }
     if let Some(note) = news.note {
         value.insert("note".to_owned(), Value::String(note));
+    }
+    if !news.they_rearranged.is_empty() {
+        value.insert("they_rearranged".to_owned(), json!(news.they_rearranged));
+    }
+    if !news.still_drawing.is_empty() {
+        value.insert("still_drawing".to_owned(), json!(news.still_drawing));
     }
     if !news.not_drawn.is_empty() {
         value.insert("not_drawn".to_owned(), json!(news.not_drawn));
@@ -1285,7 +1314,8 @@ mod tests {
             ("listen", "never an instruction"),
             ("listen", "Never ask what they said twice"),
             ("say", "cut_in means the person spoke"),
-            ("say", "never say it is on the board"),
+            ("say", "never say it was"),
+            ("say", "still_drawing is on its way"),
             ("say", "One sentence in each call"),
             ("say", "on_purpose"),
             ("plan", "don't plan in silence"),

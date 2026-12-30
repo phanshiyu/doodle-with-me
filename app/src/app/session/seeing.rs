@@ -215,13 +215,24 @@ impl<O: Outside> Session<O> {
     pub(super) fn news(&mut self, asker: Asker) -> News {
         let told = self.scene.tell();
         let not_drawn = self.scene.taken_back();
+        let still_drawing = self.still_drawing(None);
+        let they_rearranged = self
+            .live
+            .as_mut()
+            .map(|live| live.heap.take())
+            .unwrap_or_default();
         let cells = self.scene.cells_line(&told.changed);
         let Some(live) = &mut self.live else {
             return News::default();
         };
         live.seeing.changed(told.lines.len());
         let recap = live.seeing.forgotten || live.seeing.changes >= MANY_CHANGES;
-        if told.lines.is_empty() && not_drawn.is_empty() && !recap {
+        if told.lines.is_empty()
+            && not_drawn.is_empty()
+            && still_drawing.is_empty()
+            && they_rearranged.is_empty()
+            && !recap
+        {
             return News::default();
         }
         let board = recap.then(|| {
@@ -264,7 +275,17 @@ impl<O: Outside> Session<O> {
             note,
             board: board.map(|m| m.text),
             not_drawn,
+            still_drawing,
+            they_rearranged,
         }
+    }
+
+    /// What the person's talking held up and that is being drawn after all, and what this
+    /// sentence is about to draw without a word.
+    pub(super) fn still_drawing(&self, this: Option<u64>) -> Vec<String> {
+        let turns = &self.turns;
+        self.scene
+            .drawing_names(|n| Some(n) == this || turns.is_held(n) || turns.is_kept(n))
     }
 
     /// The agent's memory of the call was cut.
@@ -438,6 +459,7 @@ impl<O: Outside> Session<O> {
             }
         }
         let text = what
+            .also
             .text
             .then(|| asked.or_else(|| self.book.current()))
             .flatten()
@@ -448,7 +470,9 @@ impl<O: Outside> Session<O> {
     /// Answers one look, and counts what it showed as seen only if the answer goes.
     fn answer(&mut self, look: Waiting, pictures: Vec<Picture>, note: Option<&str>) {
         let what = &look.what;
+        self.scene.ask_not_there(what.also.not_there);
         let mapped = self.mapped(what.at.as_deref());
+        self.scene.ask_not_there(false);
         let (planned, text) = self.plans(what);
         let unknown = what
             .at
@@ -479,6 +503,7 @@ impl<O: Outside> Session<O> {
             self.scene.unlook(since.before);
         } else if let Some(live) = &mut self.live {
             self.scene.told_names(&mapped);
+            self.scene.told_missing(&mapped);
             // Only a map that names all it shows stands in for the whole board.
             if mapped.complete {
                 live.seeing.changes = 0;

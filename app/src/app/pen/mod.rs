@@ -14,6 +14,7 @@ use crate::app::layout::{Book, Diagram, SHAPE_GAP, STANDS, list_size, unwrap_row
 use spots::World;
 
 mod faults;
+mod recheck;
 mod report;
 mod room;
 mod show;
@@ -39,6 +40,7 @@ const fn layout_gap() -> f64 {
 }
 
 pub(crate) use faults::{Refused, attempt, check_call};
+pub(crate) use recheck::recheck;
 pub(crate) use report::Before;
 
 /// The most things one sentence draws.
@@ -361,6 +363,8 @@ impl<N: FnMut() -> String> Plan<'_, N> {
 
     fn missed(&mut self, what: &str, why: &str) {
         self.scene.miss(what, why);
+        // It is said in this answer, so a look needn't say it again.
+        self.scene.name_missed(what);
         self.notes.push(format!("\"{what}\" was not drawn: {why}"));
     }
 
@@ -523,6 +527,12 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         });
         let things = self.scene.things();
         let Some((way, anchor)) = anchor else {
+            // With no place, a new thing goes next to the diagram on the board, not far off.
+            if let Some((at, room)) = self.book.drawn_room(self.scene) {
+                // It belongs to it, so the room kept round a diagram is not kept from it.
+                self.of = Some(at);
+                return spots::beside(size, Side::Below, room, gap, &self.world(&things, &[]));
+            }
             let last = self
                 .scene
                 .items()
@@ -808,6 +818,14 @@ impl<N: FnMut() -> String> Plan<'_, N> {
     ) {
         if place.is_some_and(|place| place.side == Side::Over) {
             self.missed(label, "only a path can go over something");
+            return;
+        }
+        // Asked for again, drawn or on its way: said quietly, never drawn a second time. Two of
+        // a kind are asked for with a name of their own.
+        if name.is_none() && self.scene.has_item(label, kind) {
+            self.notes.push(format!(
+                "\"{label}\" is on the board or on its way already, so it was not drawn again"
+            ));
             return;
         }
         let name = self.name(name.unwrap_or(label));
@@ -1105,6 +1123,16 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             let why = format!(
                 "\"{}\" is theirs. Ask them, or, if they just asked you to {verb} it, set \
                  they_asked",
+                thing.name
+            );
+            self.refuse(&what, &why);
+            return None;
+        }
+        // Where they put it is theirs; what is written on it is still yours.
+        if self.scene.is_placed(&thing.id) && !self.asked && matches!(verb, "move" | "erase") {
+            let why = format!(
+                "they put \"{}\" where it is. Ask them, or, if they just asked you to {verb} \
+                 it, set they_asked; its words you may still change",
                 thing.name
             );
             self.refuse(&what, &why);
@@ -1747,6 +1775,12 @@ fn takes(act: &Act) -> u64 {
 /// as a hand does. A thing the person has taken over in the meantime is left out.
 pub(crate) fn strokes(scene: &Scene, planned: &[Planned], words: &[Word]) -> Vec<Stroke> {
     let mut free = 0_u64;
+    // What the person put where it is says so, so that the page goes on drawing on it.
+    let placed = |mark: &Mark| Mark {
+        placed: scene.is_placed(&mark.shape),
+        ..mark.clone()
+    };
+    let placed_all = |marks: &[Mark]| marks.iter().map(placed).collect::<Vec<_>>();
     planned
         .iter()
         .filter_map(|plan| {
@@ -1756,21 +1790,21 @@ pub(crate) fn strokes(scene: &Scene, planned: &[Planned], words: &[Word]) -> Vec
             free = end_ms;
             Some(match act {
                 Act::Draw(mark) => Stroke::Draw {
-                    mark: mark.clone(),
+                    mark: placed(mark),
                     start_ms,
                     end_ms,
                 },
                 Act::Move { mark, also } => Stroke::Move {
                     shape: plan.shape.clone(),
-                    mark: mark.clone(),
-                    also: also.clone(),
+                    mark: placed(mark),
+                    also: placed_all(also),
                     start_ms,
                     end_ms,
                 },
                 Act::Adjust { changes, also, .. } => Stroke::Adjust {
                     shape: plan.shape.clone(),
                     changes: changes.clone(),
-                    also: also.clone(),
+                    also: placed_all(also),
                     start_ms,
                     end_ms,
                 },

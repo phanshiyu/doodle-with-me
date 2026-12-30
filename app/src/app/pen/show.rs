@@ -126,14 +126,31 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             return;
         };
         match self.status(diagram, &key) {
-            Status::Hidden if self.silent => self.refuse(
-                &format!("show {target}"),
-                "new things are drawn while you explain them, so say a sentence with it",
-            ),
+            // A part the agent has spoken about, and that was cut off, may come back unspoken.
+            Status::Hidden
+                if self.silent
+                    && !self
+                        .book
+                        .diagrams
+                        .get(diagram)
+                        .is_some_and(|d| d.has_spoken_of(&key)) =>
+            {
+                self.refuse(
+                    &format!("show {target}"),
+                    "new things are drawn while you explain them, so say a sentence with it",
+                );
+            }
             Status::Hidden if self.waits(diagram, &key) => self.notes.push(format!(
                 "\"{target}\" is drawn round its parts as they appear"
             )),
-            Status::Hidden => self.reveal(diagram, &key, target),
+            Status::Hidden => {
+                if !self.silent
+                    && let Some(d) = self.book.diagrams.get_mut(diagram)
+                {
+                    d.speaks_of(&key);
+                }
+                self.reveal(diagram, &key, target);
+            }
             Status::Stale => self.update(diagram, &key),
             Status::Shown => self
                 .notes

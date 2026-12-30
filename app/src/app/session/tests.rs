@@ -102,3 +102,5 @@ async fn a_cut_memory_brings_the_names_again() {
     session.forgot().await;
     assert_eq!(look(&session, 3).await, NAMED);
 }
+
+mod drawing;

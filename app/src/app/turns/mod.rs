@@ -9,8 +9,12 @@ use std::collections::VecDeque;
 use crate::domain::page::Word;
 use crate::domain::talk::{MOST_SAYS, Told};
 
+mod keeping;
+mod objection;
+mod withdraw;
 mod words;
 
+use objection::objects;
 pub(crate) use words::{Words, classify, dangling, ends_sentence, first_real, says_yes, scrap};
 
 /// Quiet after which the person has finished.
@@ -51,6 +55,17 @@ pub(crate) struct Clock {
     pub(crate) now_ms: u64,
 }
 
+/// What a `say` has to draw.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Draws {
+    #[default]
+    Nothing,
+    /// The agent asked for a drawing.
+    Agent,
+    /// The app's own stroke: it is not the agent asking again.
+    Own,
+}
+
 /// Something that happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Input {
@@ -81,10 +96,18 @@ pub(crate) enum Input {
     Say {
         call: u64,
         text: String,
+        draws: Draws,
     },
     /// The agent gave up on a `listen` or a `say`.
     Cancel {
         call: u64,
+    },
+    /// The agent's `listen` ends with nothing new from the person: the board has news.
+    EndListen,
+    /// A sentence that was just queued is refused after all: it is taken back whole, as if it
+    /// had never been queued.
+    Withdraw {
+        sentence: u64,
     },
     HookAsks {
         hook: u64,
@@ -135,10 +158,12 @@ pub(crate) enum Output {
         call: u64,
         sentence: u64,
     },
-    /// The person cut in, so the `say` says nothing.
+    /// The person cut in, so the `say` says nothing. Its drawing, if it had one, has this number
+    /// and is held like a stopped sentence's until their remark is over.
     CutIn {
         call: u64,
         told: Told,
+        drawing: Option<u64>,
     },
     /// Too many `say`s wait to be decided, so this one is not queued.
     Full {
@@ -176,6 +201,16 @@ pub(crate) enum Output {
     /// Words threw this stopped sentence away: what the pen had not finished of it goes.
     Dropped {
         sentence: u64,
+    },
+    /// What the pen had not finished of this stopped sentence is finished without a word, as
+    /// this new sentence. Talking doesn't touch it after this; an objection does.
+    Kept {
+        old: u64,
+        sentence: u64,
+    },
+    /// An objection takes these kept drawings back.
+    Scrap {
+        sentences: Vec<u64>,
     },
     /// The person waits in silence while the agent is about to look something up: hold the hook's
     /// tool call once, to ask the agent to say so first.
@@ -360,7 +395,7 @@ enum Waits {
 
 /// Words that went out with a `say`, a `look` or a hook, and that the agent has said nothing
 /// since. It may not have seen them: it can't until every call it made together has come back.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 struct Owed {
     words: Vec<String>,
     /// The `listen` that was ended to say they still need an answer. There is only ever one, so
@@ -372,6 +407,7 @@ struct Owed {
 struct Asking {
     call: u64,
     text: String,
+    draws: Draws,
     since_ms: u64,
 }
 
@@ -411,6 +447,15 @@ pub(crate) struct Turns {
     held: Vec<u64>,
     /// Sentences thrown away that the agent hasn't been told of.
     unsaid: Vec<String>,
+    /// What the last sentence queued changed, so that it can be taken back.
+    before_queue: Option<withdraw::Before>,
+    /// Of those held, the drawings of a `say` that was cut in: they never had a voice to stop.
+    cut_drawings: Vec<u64>,
+    /// Drawings of stopped sentences that are being finished without a word, by their number.
+    /// Talking doesn't stop or duck them.
+    kept: Vec<u64>,
+    /// Somebody objected since the agent last asked for something.
+    objected: bool,
     /// Speech was told it may forget the sound up to here.
     taken_ms: u64,
     /// The last words are in for the talking up to here.
@@ -419,8 +464,8 @@ pub(crate) struct Turns {
 
 impl Turns {
     /// Whether nothing of this sentence may be played or drawn any more.
-    pub(crate) const fn is_dead(&self, sentence: u64) -> bool {
-        sentence <= self.dead
+    pub(crate) fn is_dead(&self, sentence: u64) -> bool {
+        sentence <= self.dead && !self.kept.contains(&sentence)
     }
 
     /// Whether this sentence was stopped and may yet be said again, so that what the pen has
@@ -470,11 +515,12 @@ impl Turns {
                 }
             }
             Input::Listen { call, for_look } => self.listen(clock, call, for_look, out),
-            Input::Say { call, text } => {
+            Input::Say { call, text, draws } => {
                 if self.says.len() < MOST_SAYS {
                     self.says.push_back(Asking {
                         call,
                         text,
+                        draws,
                         since_ms: clock.now_ms,
                     });
                 } else {
@@ -482,6 +528,8 @@ impl Turns {
                 }
             }
             Input::Cancel { call } => self.cancel(call),
+            Input::Withdraw { sentence } => self.withdraw(sentence),
+            Input::EndListen => self.end_listen(out),
             Input::HookAsks { hook } => self.hook_asks(clock, hook, out),
             Input::HookAcks { hook } => self.hook_acks(hook, out),
             Input::HookDies { hook } => {
@@ -507,6 +555,7 @@ impl Turns {
                     }
                 }
                 self.held.retain(|number| *number != sentence);
+                self.kept.retain(|number| *number > sentence);
             }
             Input::Voice { sentence, words } => {
                 if let Some(found) = self.find(sentence) {
@@ -519,8 +568,12 @@ impl Turns {
                     found.ended = Some(Ended::Stopped);
                 }
                 self.held.retain(|number| *number != sentence);
+                self.kept.retain(|number| *number != sentence);
             }
-            Input::PageLost => self.lose(out),
+            Input::PageLost => {
+                self.kept.clear();
+                self.lose(out);
+            }
             Input::SpeechLost => {
                 self.lose(out);
                 let now = self.mic_ms;
@@ -550,6 +603,18 @@ impl Turns {
                 told: Told::default(),
             });
         }
+    }
+
+    /// Ends a waiting `listen` at once, with nothing from the person: the board has news.
+    fn end_listen(&mut self, out: &mut Vec<Output>) {
+        if self.busy() || self.hook.is_some() || !self.waiting.is_empty() {
+            return;
+        }
+        let Some(call) = self.listening.take_if(|l| !l.for_look).map(|l| l.call) else {
+            return;
+        };
+        let told = self.told(call, None);
+        out.push(Output::Listened { call, told });
     }
 
     /// Ends the `listen` call to say that words it never returned still need an answer, unless
@@ -598,7 +663,7 @@ impl Turns {
 
     /// Whether a `say` or a sentence is under way, or the person has the floor.
     pub(crate) fn quiet_all_round(&self) -> bool {
-        !self.busy() && !self.live() && self.says.is_empty()
+        !self.busy() && !self.live() && self.says.is_empty() && self.kept.is_empty()
     }
 
     fn owe(&mut self, words: String, out: &mut Vec<Output>) {
@@ -667,45 +732,25 @@ impl Turns {
         self.remark.cut = true;
     }
 
-    /// The held sentences are gone. Those never heard at all are named to the agent; of the
-    /// others, `heard_of_you` says how far they got.
-    fn throw_away(&mut self, out: &mut Vec<Output>) {
-        let held = std::mem::take(&mut self.held);
-        for number in held.iter().copied() {
-            if let Some(sentence) = self.sentences.iter().find(|s| s.number == number)
-                && sentence.heard().is_empty()
-                && !sentence.text.is_empty()
-            {
-                let mut words = sentence.text.split_whitespace();
-                let mut short: Vec<&str> = words.by_ref().take(MOST_NAMED_WORDS).collect();
-                if words.next().is_some() {
-                    short.push("…");
-                }
-                if self.unsaid.len() >= MOST_SENTENCES {
-                    self.unsaid.remove(0);
-                }
-                self.unsaid.push(short.join(" "));
-            }
-        }
-        // The newest first, so that each drawing goes back to what it was before.
-        let dropped = held.into_iter().rev();
-        out.extend(dropped.map(|sentence| Output::Dropped { sentence }));
-    }
-
     /// There were no words after all: the held sentences are said again, in order, each from
     /// its start.
     fn say_again(&mut self, out: &mut Vec<Output>) {
+        let cut = std::mem::take(&mut self.cut_drawings);
         for old in std::mem::take(&mut self.held) {
-            let Some(at) = self.sentences.iter().position(|s| s.number == old) else {
-                continue;
-            };
-            let Some(gone) = self.sentences.remove(at) else {
+            let gone = self
+                .sentences
+                .iter()
+                .position(|s| s.number == old)
+                .and_then(|at| self.sentences.remove(at))
+                .map(|gone| gone.text);
+            // A drawing that was only cut in has nothing to say, and may be forgotten by now.
+            let Some(text) = gone.or_else(|| cut.contains(&old).then(String::new)) else {
                 continue;
             };
             self.sentence = self.sentence.saturating_add(1);
             self.sentences.push_back(Sentence {
                 number: self.sentence,
-                text: gone.text.clone(),
+                text: text.clone(),
                 words: Vec::new(),
                 played_ms: 0,
                 ended: None,
@@ -713,7 +758,7 @@ impl Turns {
             out.push(Output::Again {
                 old,
                 sentence: self.sentence,
-                text: gone.text,
+                text,
             });
         }
     }
@@ -725,8 +770,9 @@ impl Turns {
         if self.live() || self.floor == Floor::Ducked {
             self.stop(out);
         }
-        // Nothing will be said again, so the agent is told what was never heard.
-        self.throw_away(out);
+        // Nothing will be said again, so the agent is told what was never heard, and what they
+        // had drawn is gone.
+        self.settle_held(false, out);
     }
 
     fn talking(&mut self, at_ms: u64, out: &mut Vec<Output>) {
@@ -783,6 +829,11 @@ impl Turns {
         }
         if earned && self.over_the_agent() {
             self.interrupt(out);
+        }
+        // Words speech is sure of that object take back what was kept, without waiting for the
+        // end of the remark. A reading it isn't sure of is judged when the stretch is over.
+        if earned && sure {
+            self.object_to(text, out);
         }
     }
 
@@ -873,6 +924,9 @@ impl Turns {
                     sentence: self.sentence,
                 });
             }
+        }
+        if keep && words == Words::Real {
+            self.object_to(text, out);
         }
         if keep {
             // A later reading that reaches back covers the earlier ones.
@@ -1131,12 +1185,13 @@ impl Turns {
         if !stalled && self.mic_ms.saturating_sub(self.remark.quiet_ms) < wait {
             return;
         }
-        // Listening noises after a stop are no reason to lose what was queued.
-        if !words && !self.held.is_empty() {
+        // Listening noises after a stop are no reason to lose what was queued. A drawing that was
+        // only cut in has no voice to lose, so what was said instead is handed over as it is.
+        if !words && self.voiced_held() {
             self.no_words(out);
             return;
         }
-        self.throw_away(out);
+        self.settle_held(true, out);
         let doubtful = self.remark.doubtful();
         self.remark = Remark::default();
         self.take_sound(self.resolved_ms, out);
@@ -1179,7 +1234,10 @@ impl Turns {
             let speaking = self.talking_now() || !self.closing.is_empty();
             let long = clock.now_ms.saturating_sub(say.since_ms) >= SAY_MS;
             let call = say.call;
-            let cut_in = if !self.waiting.is_empty() || self.cut {
+            // The app's own strokes are not the person's to cut in on: they are queued at once.
+            let cut_in = if say.draws == Draws::Own {
+                false
+            } else if !self.waiting.is_empty() || self.cut {
                 if !speaking && self.remark.open() && !long {
                     return;
                 }
@@ -1210,11 +1268,30 @@ impl Turns {
                 if words.is_some() {
                     self.reached(told.unsure);
                 }
-                out.push(Output::CutIn { call, told });
+                let drawing = (say.draws == Draws::Agent).then(|| self.hold_drawing());
+                out.push(Output::CutIn {
+                    call,
+                    told,
+                    drawing,
+                });
+                if drawing.is_some() {
+                    if self.busy() {
+                        // Whatever they are saying decides it, even if it turns out to be noise.
+                        self.remark.cut = true;
+                    } else {
+                        // Their words are all in: no need to wait to know whether they object.
+                        self.settle_held(true, out);
+                    }
+                }
                 if let Some(words) = words {
                     self.owe(words, out);
                 }
             } else {
+                self.remember_before(self.sentence.saturating_add(1));
+                // The app's own strokes are not the agent asking again.
+                if say.draws != Draws::Own {
+                    self.objected = false;
+                }
                 // The agent has said something since. Drawing without a word isn't that.
                 if !say.text.is_empty() {
                     // Said something else: the sound is no longer what's being talked about.

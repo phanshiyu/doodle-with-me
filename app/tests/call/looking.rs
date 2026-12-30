@@ -364,10 +364,13 @@ fn seen_without_words(mcp: &mut Mcp, page: &mut Page) {
     let cut = mcp.result(looked);
     assert_eq!(cut.get("cut_in"), Some(&json!(true)), "{cut}");
     assert_eq!(cut.get("said"), Some(&json!("Stop that.")), "{cut}");
-    // The box it had not drawn is gone and said once. `look` lists it as missing until it is
-    // drawn, so that it is not forgotten.
+    // The box it had not drawn is gone and said once. After that `look` leaves it out, unless it
+    // is asked for what isn't there.
     assert_eq!(cut.get("not_drawn"), Some(&json!(["\"Store\""])), "{cut}");
     let looked = mcp.tool("look", &json!({}));
+    let seen = mcp.result(looked);
+    assert!(!off(&seen).contains("Store"), "{seen}");
+    let looked = mcp.tool("look", &json!({ "not_there": true }));
     let seen = mcp.result(looked);
     assert!(off(&seen).starts_with("off: \"Store\" not there"), "{seen}");
 }

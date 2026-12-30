@@ -69,6 +69,8 @@ impl Call {
     fn plan(&mut self, name: &str, text: &str) -> Vec<String> {
         let planning = Planning {
             reasons: Vec::new(),
+            // Each eval diagram is another design, played on the same board one after the other.
+            new_diagram_because: Some("this is another design from the eval".to_owned()),
             name: name.to_owned(),
             text: text.to_owned(),
             title: None,
@@ -165,6 +167,7 @@ impl Call {
             words,
             length_ms: spoken.max(last),
             strokes: drawn,
+            kept: false,
         };
         self.said
             .push(serde_json::to_value(&message).unwrap_or_default());

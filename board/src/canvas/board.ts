@@ -209,6 +209,7 @@ export class Board {
     }
     const drawn: string[] = [];
     for (const mark of marks) {
+      if (mark.placed === true) this.#changes.place(mark.shape);
       const members = this.#unit(mark.shape);
       if (this.#changes.isTheirs(members)) {
         // The app still has the agent's version of a thing the person has changed.
@@ -321,7 +322,9 @@ export class Board {
 
   /** `replacing`: the thing is being changed, so parts it no longer has go. */
   #mark(mark: Mark, shown: Omit<Pose, "visible">, whole: boolean, replacing = false): void {
-    // A thing the person has touched is theirs: the pen leaves all of it alone.
+    // A thing the person has touched is theirs: the pen leaves all of it alone, unless they only
+    // moved it, and then it goes on drawing what is written on it, where they put it.
+    if (mark.placed === true) this.#changes.place(mark.shape);
     const members = this.#unit(mark.shape);
     if (this.#changes.isTheirs(members)) return;
     const full = mark.font === undefined ? {} : { full: mark.font };

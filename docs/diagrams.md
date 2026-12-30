@@ -65,14 +65,16 @@ Two arrows that cross at a clear angle are fine when a diagram can't be drawn wi
 
 ## Faults are errors
 
-What your agent draws must not lie on anything: no box on another, no arrow through a thing that isn't one of its ends, no words on a thing, no arrows along or across each other, and no arrow with an end on nothing.
+What your agent draws must not lie on anything: no box on another, no arrow through a thing that isn't one of its ends, no words on a thing, no arrows along or across each other, no arrow with an end on nothing, and no second person in a diagram.
 
 - **The app puts it right first**, without a word: free room nearby, another way for the arrow, another place for its words, and for a plan a fresh layout of the agent's own parts, or the whole diagram in free space. What you drew or moved never moves by itself.
 - **If it can't, the call is refused.** Nothing of that sentence is said or drawn, a plan is not taken, and the board is as it was. The answer names each fault with both things ("Storage" would lie on "Server") and says where there is room, in cells.
-- **The only way through is a reason**, sent with the drawing or the plan: `on_purpose: [{ things: [a, b], why: "a sentence" }]`. It lets that one pair through and nothing else. It lapses when either thing is moved, resized or redrawn by the agent. An arrow with an end on nothing is never let through.
+- **The only way through is a reason**, sent with the drawing or the plan: `on_purpose: [{ things: [a, b], why: "a sentence" }]`. It lets that one pair through and nothing else. It lapses when either thing is moved, resized or redrawn by the agent. An arrow with an end on nothing needs a reason of its own: the arrow, the thing at its other end and a sentence that says which end is free (the start or the end) and why, such as traffic from outside or the axis of a graph. An arrow with both ends free joins nothing, and nothing lets it through. The app itself never leaves an end loose: when it moves, redraws or drops a thing, the arrows on it follow or go with it. An arrow you drew may end anywhere.
 - **Only what a call adds counts.** A fault that was already there, or that you caused by dragging, never gets a call refused, and a drawing that repairs part of a mess goes through.
 - **Things that are meant to touch are never faults**: a box in its own area or group, a ring round things, a label on its own shape or arrow, an arrow touching its ends, a strike or a tick.
 - **A move that is cut off goes on to its end**, not back, when going back would leave more faults than going on.
+
+**One diagram, one person.** While a diagram of the agent's is on the board, `plan` with a new name is refused unless it has `new_diagram_because`, a sentence saying why. The refusal names the diagram to change. A second person in a diagram (a part shaped like a person, or a circle or box that is only "User", "Viewer", "Customer" and the like) is refused unless a reason names both. The refusal says to draw an arrow from the person who is there, in the plan's text. A new thing with no place goes next to the diagram on the board, not far off.
 
 The log notes each refusal and each reason as kinds and counts, never words.
 

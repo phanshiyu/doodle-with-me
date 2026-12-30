@@ -72,6 +72,7 @@ impl Call {
     ) -> crate::domain::talk::Stock {
         let planning = Planning {
             reasons: Vec::new(),
+            new_diagram_because: None,
             name: name.to_owned(),
             text: text.to_owned(),
             title: None,

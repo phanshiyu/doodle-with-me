@@ -86,6 +86,16 @@ struct World {
     /// Whether the current stretch may stop the agent.
     may_stop: bool,
     seed: u64,
+    /// Which calls came with a drawing.
+    draws: BTreeMap<u64, bool>,
+    /// The sentence each drawing began as, by its number now.
+    root: BTreeMap<u64, u64>,
+    /// What became of each drawing: `drawn` with its voice, `kept`, `dropped`.
+    outcome: BTreeMap<u64, BTreeSet<&'static str>>,
+    /// The page's lane for kept drawings, which a stop doesn't touch.
+    kept_line: VecDeque<u64>,
+    /// What came out and went in, for the message of a failure.
+    story: Vec<String>,
 }
 
 fn said_again(tokens: &[u64], nods: usize) -> String {
@@ -104,11 +114,38 @@ fn tokens_in(text: &str) -> Vec<u64> {
 impl World {
     fn give(&mut self, input: Input) {
         let lost = matches!(input, Input::PageLost | Input::SpeechLost);
+        if !matches!(
+            input,
+            Input::Tick | Input::Progress { .. } | Input::Heard { .. }
+        ) {
+            self.story.push(format!("in {input:?}"));
+        }
         let out = self.turns.step(self.clock, input);
         for output in out {
+            if !matches!(
+                output,
+                Output::Hearing { .. }
+                    | Output::Talked { .. }
+                    | Output::Taken { .. }
+                    | Output::Settled
+            ) {
+                self.story.push(format!("out {output:?}"));
+            }
             self.check(&output, lost);
         }
         // `NeverBothWait` in the model.
+        // `NoInkAfterObjection`: an objection leaves nothing kept, and a stop takes no kept
+        // drawing.
+        assert!(
+            !self.turns.objected() || self.turns.kept.is_empty(),
+            "seed {}: kept drawings stand after an objection",
+            self.seed
+        );
+        assert!(
+            self.turns.kept.iter().all(|k| !self.turns.is_dead(*k)),
+            "seed {}: a kept drawing was stopped",
+            self.seed
+        );
         let waits = self.turns.listening.as_ref().is_some_and(|l| !l.for_look);
         let owed = self
             .turns
@@ -161,15 +198,21 @@ impl World {
                 self.to_page.push_back(output.clone());
             }
             // Said again: to the page it is a sentence like any other.
-            Output::Again { sentence, .. } => {
+            Output::Again { old, sentence, .. } => {
                 assert!(!self.turns.is_dead(*sentence), "seed {seed}");
+                if let Some(root) = self.root.get(old).copied() {
+                    self.root.insert(*sentence, root);
+                }
                 self.to_page.push_back(Output::Queued {
                     call: 0,
                     sentence: *sentence,
                 });
             }
-            Output::Queued { sentence, .. } => {
+            Output::Queued { call, sentence } => {
                 assert!(!self.turns.is_dead(*sentence), "seed {seed}");
+                if self.draws.get(call).copied().unwrap_or(false) {
+                    self.root.insert(*sentence, *sentence);
+                }
                 let real = self.turns.stretch.as_ref().map(|s| s.reading.words);
                 assert!(
                     !self.turns.talking_now()
@@ -179,11 +222,29 @@ impl World {
                 assert!(self.turns.waiting.is_empty(), "seed {seed}: unheard words");
                 self.to_page.push_back(output.clone());
             }
-            Output::CutIn { call, told } | Output::Listened { call, told } => {
-                if matches!(output, Output::Listened { .. }) && self.listening == Some(*call) {
+            Output::CutIn {
+                call,
+                told,
+                drawing,
+            } => {
+                assert_eq!(
+                    drawing.is_some(),
+                    self.draws.get(call).copied().unwrap_or(false),
+                    "seed {seed}: a cut-in say's drawing is held"
+                );
+                if let Some(drawing) = drawing {
+                    self.root.insert(*drawing, *drawing);
+                }
+                self.record(*call, told.said.as_ref());
+            }
+            Output::Listened { call, told } => {
+                if self.listening == Some(*call) {
                     self.listening = None;
                 }
                 self.record(*call, told.said.as_ref());
+            }
+            Output::Kept { .. } | Output::Dropped { .. } | Output::Scrap { .. } => {
+                self.drawings(output);
             }
             // Never over words that are waiting for the agent.
             Output::SayFirst { .. } => {
@@ -200,6 +261,39 @@ impl World {
             } => {
                 let nods = said.split_whitespace().filter(|w| *w == "yeah").count();
                 self.hook = Some((*hook, tokens_in(said), nods));
+            }
+            _ => {}
+        }
+    }
+
+    /// What became of a drawing: kept, taken back, or scrapped by an objection.
+    fn drawings(&mut self, output: &Output) {
+        let seed = self.seed;
+        match output {
+            Output::Kept { old, sentence } => {
+                // `NoInkAfterObjection`: nothing is kept once somebody has objected.
+                assert!(
+                    !self.turns.objected(),
+                    "seed {seed}: kept after an objection"
+                );
+                if let Some(root) = self.root.get(old).copied() {
+                    self.root.insert(*sentence, root);
+                    self.outcome.entry(root).or_default().insert("kept");
+                }
+                self.kept_line.push_back(*sentence);
+            }
+            Output::Dropped { sentence } => {
+                if let Some(root) = self.root.get(sentence).copied() {
+                    self.outcome.entry(root).or_default().insert("dropped");
+                }
+            }
+            Output::Scrap { sentences } => {
+                for sentence in sentences {
+                    if let Some(root) = self.root.get(sentence).copied() {
+                        self.outcome.entry(root).or_default().insert("dropped");
+                    }
+                }
+                self.kept_line.retain(|n| !sentences.contains(n));
             }
             _ => {}
         }
@@ -260,6 +354,8 @@ impl World {
         let text = match kind {
             Kind::Cough => String::new(),
             Kind::Nod => "yeah".to_owned(),
+            // Some of what is said objects, which the agent gets all the same.
+            Kind::Words if token % 5 == 0 => format!("no w{token}"),
             Kind::Words | Kind::Doubt => format!("w{token}"),
         };
         let sure = kind != Kind::Doubt;
@@ -354,6 +450,25 @@ impl World {
             Some(Output::Resume { .. }) => self.soft = false,
             _ => {}
         }
+        // The kept drawings are finished one after the other, whatever is said or stopped. Each
+        // waits its turn on the page, behind the sentences before it that are still to be played.
+        let behind = |n: u64| {
+            self.playing.is_some_and(|(playing, _)| playing < n)
+                || self.line.iter().any(|queued| *queued < n)
+                || self
+                    .to_page
+                    .iter()
+                    .any(|out| matches!(out, Output::Queued { sentence, .. } if *sentence < n))
+        };
+        if dice.one_in(15)
+            && self.kept_line.front().is_some_and(|n| !behind(*n))
+            && let Some(sentence) = self.kept_line.pop_front()
+        {
+            if let Some(root) = self.root.get(&sentence).copied() {
+                self.outcome.entry(root).or_default().insert("drawn");
+            }
+            self.from_page.push_back(Input::Played { sentence });
+        }
         match &mut self.playing {
             None => {
                 if let Some(next) = self.line.pop_front() {
@@ -364,6 +479,9 @@ impl World {
             Some((n, played)) => {
                 *played = played.saturating_add(STEP);
                 if dice.one_in(30) {
+                    if let Some(root) = self.root.get(n).copied() {
+                        self.outcome.entry(root).or_default().insert("drawn");
+                    }
                     self.from_page.push_back(Input::Played { sentence: *n });
                     self.playing = None;
                 }
@@ -407,10 +525,16 @@ impl World {
                     });
                 }
             }
-            3..=5 => self.give(Input::Say {
-                call,
-                text: "one two".to_owned(),
-            }),
+            3..=5 => {
+                // Not rolled, so that the other rolls fall as they always did.
+                let draws = call.is_multiple_of(2);
+                self.draws.insert(call, draws);
+                self.give(Input::Say {
+                    call,
+                    text: "one two".to_owned(),
+                    draws: if draws { Draws::Agent } else { Draws::Nothing },
+                });
+            }
             6 => self.give(Input::HookAsks { hook: call }),
             7 => self.cancel_late(),
             _ => {
@@ -553,6 +677,41 @@ fn random_calls_keep_the_promises_of_the_model() {
             );
         }
         assert!(!world.duck_open && !world.soft, "seed {seed}: still ducked");
+        // `EveryDrawingEnds` and `InkOnce`: each drawing asked for was drawn or dropped, never
+        // both kept and dropped, and no kept one is left.
+        assert!(
+            world.turns.kept.is_empty(),
+            "seed {seed}: a kept drawing never ended"
+        );
+        for root in world.root.values() {
+            let outcomes = world.outcome.get(root);
+            let told: Vec<&String> = world
+                .story
+                .iter()
+                .filter(|line| {
+                    [
+                        format!("sentence: {root}"),
+                        format!("old: {root}"),
+                        format!("[{root}"),
+                    ]
+                    .iter()
+                    .any(|key| line.contains(key.as_str()))
+                        || [
+                            "Stop {", "Played", "Kept", "Scrap", "Again", "Dropped", "CutIn",
+                        ]
+                        .iter()
+                        .any(|key| line.contains(key))
+                })
+                .collect();
+            assert!(
+                outcomes.is_some_and(|o| !o.is_empty()),
+                "seed {seed}: drawing {root} was lost: {told:#?} line {:?} playing {:?} page_dead {} to_page {}",
+                world.line,
+                world.playing,
+                world.page_dead,
+                world.to_page.len()
+            );
+        }
         assert!(
             world.told_nods >= world.owed_nods,
             "seed {seed}: an answer was lost: {} of {}",

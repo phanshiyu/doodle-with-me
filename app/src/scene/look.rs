@@ -82,6 +82,7 @@ impl Scene {
             faults: &faults,
             plans,
             letters: &self.letters,
+            placed: &self.placed,
             most,
         })
     }
@@ -89,6 +90,25 @@ impl Scene {
     /// The agent was given this map.
     pub(crate) fn told_names(&mut self, mapped: &Mapped) {
         self.letters.told(mapped);
+    }
+
+    /// The next look is asked for what isn't there as well, or not.
+    pub(crate) const fn ask_not_there(&mut self, asked: bool) {
+        self.not_there = asked;
+    }
+
+    /// Something asked for that isn't there was named to the agent: not again.
+    pub(crate) fn name_missed(&mut self, name: &str) {
+        self.named.insert(name.to_owned());
+    }
+
+    /// The agent was given this map, which named what isn't there.
+    pub(crate) fn told_missing(&mut self, mapped: &Mapped) {
+        for (name, _) in &self.missed {
+            if mapped.text.contains(&format!("\"{name}\" not there")) {
+                self.named.insert(name.clone());
+            }
+        }
     }
 
     /// It never got one that named these after all.
@@ -120,7 +140,13 @@ impl Scene {
     /// Everything as it is drawn, and what is wrong with it.
     fn checked(&self) -> (Vec<Thing>, Vec<Fault>) {
         let things = self.real();
-        let mut absent = self.missed.clone();
+        // What the agent was told is not there once is not told again, unless it asks.
+        let mut absent: Vec<(String, String)> = self
+            .missed
+            .iter()
+            .filter(|(name, _)| self.not_there || !self.named.contains(name))
+            .cloned()
+            .collect();
         for item in &self.items {
             // What the pen has yet to draw is not a fault.
             if things.iter().any(|t| t.id == item.mark.shape)

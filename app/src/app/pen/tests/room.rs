@@ -207,6 +207,7 @@ fn no_growing_edit_leaves_one_thing_on_another() {
         if dice.roll(3) == 0 {
             let plan = Planning {
                 reasons: Vec::new(),
+                new_diagram_because: None,
                 name: "flow".to_owned(),
                 text: "flowchart LR\n  Phone --> Gateway --> Store\n".to_owned(),
                 title: None,
@@ -380,6 +381,7 @@ fn planned(text: &str, parts: &[&str]) -> (Scene, Book, impl FnMut() -> String) 
     let mut ids = numbered();
     let plan = Planning {
         reasons: Vec::new(),
+        new_diagram_because: None,
         name: "flow".to_owned(),
         text: text.to_owned(),
         title: Some("Taking an order".to_owned()),

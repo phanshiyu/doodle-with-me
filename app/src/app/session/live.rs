@@ -6,7 +6,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::app::pen::{self, Planned};
-use crate::app::turns::{Input, Output};
+use crate::app::turns::{Draws, Input, Output};
 use crate::domain::page::{Activity, CallState, FromPage, ToPage, Who, Word};
 use crate::domain::ports::{SpeechEvent, SpeechLost};
 
@@ -25,6 +25,8 @@ const GOODBYE: Duration = Duration::from_millis(100);
 const SILENT_RATE: u32 = 24_000;
 /// The most sentences whose sound and drawing are followed.
 const MOST_VOICING: usize = 64;
+/// Calls numbered from here up are the app's own strokes, not the agent's.
+const OWN_CALLS: u64 = u64::MAX / 2;
 
 /// A sentence on its way to the page.
 #[derive(Debug, Default)]
@@ -88,6 +90,8 @@ pub(super) struct Live {
     untold: Vec<String>,
     /// By sentence number.
     voicing: BTreeMap<u64, Voicing>,
+    /// What the person piled up, to tell the agent.
+    pub(super) heap: super::heap::Heap,
 }
 
 impl Live {
@@ -110,6 +114,7 @@ impl Live {
             seeing: Seeing::default(),
             untold: Vec::new(),
             voicing: BTreeMap::new(),
+            heap: super::heap::Heap::default(),
         }
     }
 
@@ -262,6 +267,7 @@ impl<O: Outside> Session<O> {
         if due.is_some_and(|at| now >= at) && self.turns.quiet_all_round() {
             self.doing(Activity::Thinking);
         }
+        self.heap_tick();
         self.answer_start();
         self.answer_looks();
     }
@@ -375,6 +381,7 @@ impl<O: Outside> Session<O> {
             tracing::info!(step = "reasons_given", count = reasons.len(), "timing");
         }
         let Some(live) = &mut self.live else { return };
+        let has_boxes = !boxes.is_empty();
         live.says.insert(
             call,
             Asked {
@@ -385,7 +392,15 @@ impl<O: Outside> Session<O> {
                 at_ms,
             },
         );
-        self.turn(Input::Say { call, text });
+        // The app's own strokes are numbered from the top, and are not the agent asking again.
+        let draws = if call >= OWN_CALLS {
+            Draws::Own
+        } else if has_boxes {
+            Draws::Agent
+        } else {
+            Draws::Nothing
+        };
+        self.turn(Input::Say { call, text, draws });
     }
 
     /// Lays a diagram out. Nothing is drawn: the pen does that, a part at a time.
@@ -547,9 +562,9 @@ impl<O: Outside> Session<O> {
                 self.scene.finish(&finished);
                 // What may be said again keeps its strokes until that is known.
                 let turns = &self.turns;
-                let (_, going) = self
-                    .scene
-                    .drop_unfinished_going_on(|n| n <= sentence && !turns.is_held(n));
+                let (_, going) = self.scene.drop_unfinished_going_on(|n| {
+                    n <= sentence && !turns.is_held(n) && !turns.is_kept(n)
+                });
                 for (old, shapes) in going {
                     self.carry_on(old, shapes);
                 }
@@ -560,6 +575,7 @@ impl<O: Outside> Session<O> {
                 });
             }
             FromPage::Shapes { changed, removed } => {
+                live.heap.moved(now);
                 self.scene.person(changed, &removed);
                 self.save_board();
                 self.want_picture();
@@ -693,6 +709,7 @@ impl<O: Outside> Session<O> {
             words,
             length_ms,
             strokes,
+            kept: false,
         }));
         self.save_board();
         if !taken {
@@ -732,10 +749,15 @@ impl<O: Outside> Session<O> {
                 text,
             } => self.say_again(old, sentence, text),
             Output::Dropped { sentence } => self.thrown_away(sentence),
+            Output::Kept { old, sentence } => self.kept_on(old, sentence),
+            Output::Scrap { sentences } => self.scrapped(&sentences),
             Output::Stop { sentence } => {
                 live.call.speech.cancel(sentence);
                 step("stop_sent", now, Some(sentence));
-                taken = live.send(PageOut::Message(ToPage::Stop { sentence }));
+                taken = live.send(PageOut::Message(ToPage::Stop {
+                    sentence,
+                    kept: false,
+                }));
                 if !live.losing {
                     live.seeing.cut();
                 }
@@ -743,14 +765,23 @@ impl<O: Outside> Session<O> {
                 let unsent: Vec<u64> = live
                     .voicing
                     .iter()
-                    .filter(|(n, v)| **n <= sentence && !v.sent && !self.turns.is_held(**n))
+                    .filter(|(n, v)| {
+                        **n <= sentence
+                            && !v.sent
+                            && !self.turns.is_held(**n)
+                            && !self.turns.is_kept(**n)
+                    })
                     .map(|(n, _)| *n)
                     .collect();
                 let (_, going) = self.scene.drop_unfinished_going_on(|n| unsent.contains(&n));
                 carry.extend(going);
             }
             Output::Queued { call, sentence } => self.queued(call, sentence),
-            Output::CutIn { call, told } => self.cut_in(call, told),
+            Output::CutIn {
+                call,
+                told,
+                drawing,
+            } => self.cut_in(call, told, drawing),
             Output::Full { call } => {
                 if let Some(asked) = live.says.remove(&call) {
                     asked.reply.send(Sayed::Full).ok();
@@ -810,7 +841,7 @@ impl<O: Outside> Session<O> {
         }
     }
 
-    fn cut_in(&mut self, call: u64, told: Told) {
+    fn cut_in(&mut self, call: u64, told: Told, drawing: Option<u64>) {
         let mut news = self.news(Asker::Call(call));
         let Some(live) = &mut self.live else { return };
         live.seeing.told();
@@ -819,12 +850,51 @@ impl<O: Outside> Session<O> {
             self.untell(Asker::Call(call));
             return;
         };
-        // Nothing of the refused sentence is on the board, and the agent may think it is.
         let boxes = pen::spoken(&self.scene, &self.book, asked.boxes.clone());
-        for name in boxes.iter().filter_map(|w| pen::naming(&w.wanted)) {
-            let name = format!("\"{}\"", name.replace('"', "'"));
-            if !news.not_drawn.contains(&name) {
-                news.not_drawn.push(name);
+        match drawing.filter(|_| !self.turns.objected()) {
+            // The words are not said, but the drawing is made without them, unless the person
+            // objects: it waits for the end of their remark.
+            Some(sentence) => {
+                let shapes = &mut self.shapes;
+                let placed = pen::attempt(
+                    &mut self.scene,
+                    &mut self.book,
+                    sentence,
+                    "",
+                    &boxes,
+                    &asked.reasons,
+                    || {
+                        *shapes = shapes.saturating_add(1);
+                        format!("s{shapes}")
+                    },
+                );
+                match placed {
+                    Ok((strokes, _)) => {
+                        if let Some(live) = &mut self.live {
+                            live.voicing.insert(
+                                sentence,
+                                Voicing {
+                                    strokes,
+                                    ..Voicing::default()
+                                },
+                            );
+                        }
+                    }
+                    Err(refused) => {
+                        log_refusal(asked.at_ms, &refused, asked.reasons.len());
+                        news.note = Some(format!("not drawn, {}", refused.why));
+                    }
+                }
+                news.still_drawing = self.still_drawing(Some(sentence));
+            }
+            // They object, so none of it is on the board, and the agent may think it is.
+            None => {
+                for name in boxes.iter().filter_map(|w| pen::naming(&w.wanted)) {
+                    let name = format!("\"{}\"", name.replace('"', "'"));
+                    if !news.not_drawn.contains(&name) {
+                        news.not_drawn.push(name);
+                    }
+                }
             }
         }
         if asked.reply.send(Sayed::CutIn(told, news)).is_err() {
@@ -916,8 +986,67 @@ impl<O: Outside> Session<O> {
     fn thrown_away(&mut self, sentence: u64) {
         let Some(live) = &mut self.live else { return };
         live.voicing.remove(&sentence);
-        if self.scene.drop_unfinished(|n| n == sentence) {
+        // As a cut-off by words does: a move that going back would make worse goes on to its end.
+        let (any, going) = self.scene.drop_unfinished_going_on(|n| n == sentence);
+        for (old, shapes) in going {
+            self.carry_on(old, shapes);
+        }
+        if any {
             self.save_board();
+        }
+    }
+
+    /// What a stopped sentence had not finished of its drawing is finished, without a word, as a
+    /// sentence of its own that talking does not stop.
+    fn kept_on(&mut self, old: u64, sentence: u64) {
+        let Some(live) = &mut self.live else { return };
+        let strokes = live
+            .voicing
+            .remove(&old)
+            .map_or_else(Vec::new, |v| v.strokes);
+        self.scene.renumber(old, sentence);
+        // The board may have changed since it was placed: what would now lie on something stays
+        // off, and the agent is told, as for any cut-off.
+        if !pen::recheck(&mut self.scene, sentence).is_empty() {
+            tracing::info!(step = "kept_drawing_would_lie_on_something", "timing");
+        }
+        tracing::info!(step = "drawing_kept", sentence, "timing");
+        live.voicing.insert(
+            sentence,
+            Voicing {
+                strokes,
+                ..Voicing::default()
+            },
+        );
+        self.send_silent();
+    }
+
+    /// An objection takes back drawings that were being finished. What the page had not drawn of
+    /// them goes, and the agent is told, as for any cut-off.
+    fn scrapped(&mut self, sentences: &[u64]) {
+        let Some(live) = &mut self.live else { return };
+        let mut on_page = None;
+        let mut unsent = Vec::new();
+        for number in sentences {
+            if live.voicing.remove(number).is_some_and(|v| v.sent) {
+                on_page = on_page.max(Some(*number));
+            } else {
+                unsent.push(*number);
+            }
+        }
+        // Those the page never had go now; for the others it says what it finished.
+        let taken = on_page.is_none_or(|top| {
+            tracing::info!(step = "kept_drawing_scrapped", "timing");
+            live.send(PageOut::Message(ToPage::Stop {
+                sentence: top,
+                kept: true,
+            }))
+        });
+        if self.scene.drop_unfinished(|n| unsent.contains(&n)) {
+            self.save_board();
+        }
+        if !taken {
+            self.page_lost();
         }
     }
 
@@ -944,16 +1073,23 @@ impl<O: Outside> Session<O> {
                 format!("s{shapes}")
             },
         );
-        // The board can have changed since the check at `say`, so this can still be refused. The
-        // sentence is already queued, so it is said, and what it would draw is told as not drawn.
+        // The board can have changed since the check at `say`, so this can still be refused. It
+        // ends as a refusal at arrival does: the sentence is taken back whole, not said, and the
+        // agent is told why.
         let carried = self
             .live
             .as_mut()
             .and_then(|live| live.carrying.remove(&call));
-        let (mut strokes, mut notes) = placed.unwrap_or_else(|refused| {
-            log_refusal(asked.at_ms, &refused, asked.reasons.len());
-            (Vec::new(), vec![format!("not drawn, {}", refused.why)])
-        });
+        let (mut strokes, mut notes) = match placed {
+            Ok(placed) => placed,
+            Err(refused) => {
+                log_refusal(asked.at_ms, &refused, asked.reasons.len());
+                self.untell(Asker::Call(call));
+                self.turn(Input::Withdraw { sentence });
+                asked.reply.send(Sayed::Refused(refused.why)).ok();
+                return;
+            }
+        };
         if let Some((old, shapes)) = carried {
             self.scene.renumber(old, sentence);
             strokes.extend(shapes.into_iter().map(Planned::at_once));
@@ -1005,8 +1141,9 @@ impl<O: Outside> Session<O> {
             let Some((&sentence, voicing)) = live.voicing.iter_mut().find(|(_, v)| !v.sent) else {
                 return;
             };
-            // One the person has stopped never goes, and holds nothing up.
-            if self.turns.is_dead(sentence) {
+            // One the person has stopped never goes, and holds nothing up. Nor does one whose
+            // fate is not known yet: it is kept, dropped or said again when their remark is over.
+            if self.turns.is_dead(sentence) || self.turns.is_held(sentence) {
                 voicing.sent = true;
                 continue;
             }
@@ -1015,6 +1152,7 @@ impl<O: Outside> Session<O> {
             }
             voicing.sent = true;
             let strokes = pen::strokes(&self.scene, &voicing.strokes, &[]);
+            let kept = self.turns.is_kept(sentence);
             let taken = live.send(PageOut::Message(ToPage::Say {
                 sentence,
                 text: String::new(),
@@ -1022,6 +1160,7 @@ impl<O: Outside> Session<O> {
                 words: Vec::new(),
                 length_ms: 0,
                 strokes,
+                kept,
             })) && live.send(PageOut::Message(ToPage::SayDone { sentence }));
             self.save_board();
             if !taken {

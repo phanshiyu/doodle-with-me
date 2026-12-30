@@ -136,6 +136,8 @@ pub(crate) struct Planning {
     pub(crate) place: Option<Place>,
     /// Reasons for things that have to lie on each other.
     pub(crate) reasons: Vec<Reason>,
+    /// Why this is another diagram, when one of the agent's is on the board already.
+    pub(crate) new_diagram_because: Option<String>,
 }
 
 /// What the app says of a plan.
@@ -195,6 +197,11 @@ pub(crate) struct News {
     pub(crate) board: Option<String>,
     /// What a stop took back before it was drawn.
     pub(crate) not_drawn: Vec<String>,
+    /// What was held up by their talking and is being drawn anyway, so that it isn't asked for
+    /// again.
+    pub(crate) still_drawing: Vec<String>,
+    /// Three or more things they put on each other, and then were quiet.
+    pub(crate) they_rearranged: Vec<String>,
 }
 
 /// What happens to a list.
@@ -245,8 +252,16 @@ pub(crate) struct Looking {
     pub(crate) at: Option<String>,
     /// Say what changed since the last look.
     pub(crate) since_last: bool,
+    pub(crate) also: Also,
+}
+
+/// What else a `look` is asked for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Also {
     /// With `at` naming a diagram, give it back in the plan language.
     pub(crate) text: bool,
+    /// List what was asked for and isn't there, though the agent was told of it before.
+    pub(crate) not_there: bool,
 }
 
 /// How bad a problem is; the worst come first.

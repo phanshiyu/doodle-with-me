@@ -336,9 +336,28 @@ export const falseClaims = (trace: Trace): Metric => {
   return { value: found.length, worst: found[0] ?? "none" };
 };
 
+/** Things an answer said were not coming (`not_drawn`) that came anyway, though nobody asked for them again. */
+export const falseNotDrawn = (trace: Trace): Metric => {
+  const final = trace.moments.at(-1)?.board ?? [];
+  const asked = requests(trace.calls);
+  const found: string[] = [];
+  for (const call of trace.calls) {
+    for (const raw of list(call.result["not_drawn"])) {
+      const name = norm(text(raw));
+      if (name === "" || asked.some((r) => r.at > call.start && norm(r.label) === name)) continue;
+      if (present(final, name)) found.push(`${name} after ${(call.start / 1_000).toFixed(0)} s`);
+    }
+  }
+  const unique = [...new Set(found)];
+  return { value: unique.length, worst: unique[0] ?? "none" };
+};
+
 const WINDOW_MS = 4_000;
-/** How far apart things may be and still be one diagram, in board pixels. */
-const ISLAND_GAP = 300;
+/**
+ * How far apart things may be and still be one diagram, in board pixels. A plan leaves up to 420
+ * between its columns when its arrows carry words, so this has to be more than that.
+ */
+const ISLAND_GAP = 450;
 
 /** Things a cut-off made worse than they were when the person spoke. */
 export const cutWorse = (trace: Trace): Metric => {
@@ -441,12 +460,15 @@ const REARRANGE: readonly Act["kind"][] = ["drag", "resize", "undo", "delete"];
 /** After the person rearranges: seconds until the agent mentions or repairs it, and what was lost. */
 export const rearranged = (
   trace: Trace,
-): { notice: Metric; drew: Metric; lost: Metric; refused: Metric; look: Metric } => {
+): { notice: Metric; drew: Metric; lost: Metric; refused: Metric; look: Metric; heard: Metric; again: Metric } => {
   const acts = trace.acts.filter((a) => REARRANGE.includes(a.kind));
   const none = { value: undefined, worst: "the person never rearranged anything" } as const;
   const last = acts.at(-1);
   const first = acts[0];
-  if (last === undefined || first === undefined) return { notice: none, drew: none, lost: none, refused: none, look: none };
+  if (last === undefined || first === undefined) return { notice: none, drew: none, lost: none, refused: none, look: none, heard: none, again: none };
+  // The answers that carried `they_rearranged`, and when the first came after the last drag.
+  const told = trace.calls.filter((c) => c.end > last.t && list(c.result["they_rearranged"]).length > 0);
+  const heard = told[0] === undefined ? Number.POSITIVE_INFINITY : round((told[0].end - last.t) / 1_000);
   const noticed = says(trace.calls).find(
     (c) =>
       c.start > last.t &&
@@ -474,20 +496,25 @@ export const rearranged = (
   const wanted = [...new Set(requests(trace.calls).filter((r) => r.kind === "line").map((r) => norm(r.label)))].filter(
     (l) => !taken.some((t) => t !== "" && (l.includes(t) || t.includes(l))),
   );
-  const map = norm(text(looks[0]?.result["map"]));
-  const unlisted = looks[0] === undefined ? wanted : wanted.filter((l) => !map.includes(l));
+  // The last look: lines asked for after an earlier one can't be in it.
+  const lastLook = looks.at(-1);
+  const map = norm(text(lastLook?.result["map"]));
+  const unlisted = lastLook === undefined ? wanted : wanted.filter((l) => !map.includes(l));
   return {
     notice: { value: seconds, worst: noticed === undefined ? "never mentioned or repaired" : `${noticed.name} after ${seconds.toString()} s` },
     drew: { value: drew.length, worst: drew.slice(0, 4).join("; ") || "none" },
     lost: { value: lost.length, worst: lost.slice(0, 4).join("; ") || "none" },
     refused: { value: refused.length, worst: refused.length === 0 ? "none" : JSON.stringify(refused[0]?.args["draw"]).slice(0, 80) },
-    look: { value: unlisted.length, worst: unlisted.slice(0, 4).join("; ") || (looks[0] === undefined ? "no look after" : "none") },
+    look: { value: unlisted.length, worst: unlisted.slice(0, 4).join("; ") || (lastLook === undefined ? "no look after" : "none") },
+    heard: { value: heard, worst: told[0] === undefined ? "the app never said so" : `${list(told[0].result["they_rearranged"]).map((n) => text(n)).join(", ")} after ${heard.toString()} s` },
+    again: { value: Math.max(0, told.length - 1), worst: `${told.length.toString()} answers carried it` },
   };
 };
 
 /** A second diagram, a thing twice, and bits cut off from the rest. */
 export const doubled = (trace: Trace, expect: Expect): { plans: Metric; twice: Metric; islands: Metric } => {
-  const names = new Set(trace.calls.filter((c) => c.name === "plan").map((c) => norm(text(c.args["name"]))));
+  // A plan that was refused started nothing.
+  const names = new Set(trace.calls.filter((c) => c.name === "plan" && !refused(c)).map((c) => norm(text(c.args["name"]))));
   const allowed = new Set(expect.plans.map(norm));
   const extra = [...names].filter((n) => !allowed.has(n));
   const final = trace.moments.at(-1)?.board ?? [];
@@ -496,7 +523,7 @@ export const doubled = (trace: Trace, expect: Expect): { plans: Metric; twice: M
     const matching = all.filter((u) => pattern.test(u.label));
     return matching.length > 1 ? [matching.map((u) => u.label).join(" + ")] : [];
   });
-  // Islands: things less than 300 px apart belong together, which is how far a plan spaces its parts.
+  // Islands: things less than 450 px apart belong together, which is more than a plan spaces its parts.
   const parent = new Map(all.map((u) => [u.id, u.id]));
   const root = (id: string): string => {
     const p = parent.get(id) ?? id;
@@ -615,12 +642,15 @@ export const score = (trace: Trace, expect: Expect): Scores => {
     never_share: never.share,
     asked_again: never.again,
     false_claims: falseClaims(trace),
+    false_not_drawn: falseNotDrawn(trace),
     cut_worse: cutWorse(trace),
     notice_s: after.notice,
     drew_first: after.drew,
     lost: after.lost,
     edit_refused: after.refused,
     look_missing_lines: after.look,
+    heap_told_s: after.heard,
+    heap_told_again: after.again,
     extra_plans: doubles.plans,
     twice: doubles.twice,
     islands: doubles.islands,

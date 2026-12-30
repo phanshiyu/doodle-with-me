@@ -59,6 +59,7 @@ fn the_words_are_quoted() {
         say_first: false,
         not_said: Vec::new(),
         not_drawn: Vec::new(),
+        still_drawing: Vec::new(),
     };
     let reason = reason("say \"hi\"\nnow", &answer).unwrap_or_default();
     assert!(reason.contains("erased your"), "{reason}");

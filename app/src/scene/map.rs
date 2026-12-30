@@ -85,6 +85,8 @@ pub(crate) struct Board<'a> {
     pub(crate) faults: &'a [Fault],
     pub(crate) plans: &'a Plans,
     pub(crate) letters: &'a Letters,
+    /// The agent's things the person put where they are.
+    pub(crate) placed: &'a BTreeSet<String>,
     pub(crate) most: usize,
 }
 
@@ -867,7 +869,7 @@ fn names(
     used: &[usize],
     arrows: &[&Arrow<'_>],
     letter_of: &BTreeMap<&str, String>,
-    known: &Letters,
+    (known, placed): (&Letters, &BTreeSet<String>),
 ) -> Names {
     let mut found = Names {
         lines: Vec::new(),
@@ -877,6 +879,7 @@ fn names(
     let mut write = |id: &str| letter_of.get(id).cloned().unwrap_or_else(|| "?".to_owned());
     let mut kinds: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     let mut theirs = Vec::new();
+    let mut put = Vec::new();
     let mut entries: Vec<(&str, &Entry<'_>)> = used
         .iter()
         .filter_map(|&i| sorted.entries.get(i))
@@ -887,7 +890,12 @@ fn names(
         let id = &entry.thing.id;
         let line = sorted.line(entry, &mut write);
         let kind = kind_word(entry.thing).filter(|_| !entry.drawing);
-        let signature = format!("{line}|{}|{}", kind.unwrap_or(""), entry.thing.mine);
+        let signature = format!(
+            "{line}|{}|{}|{}",
+            kind.unwrap_or(""),
+            entry.thing.mine,
+            placed.contains(&entry.thing.id)
+        );
         if known.told.get(id) == Some(&signature) {
             continue;
         }
@@ -897,6 +905,8 @@ fn names(
         }
         if !entry.thing.mine {
             theirs.push(letter.to_owned());
+        } else if placed.contains(id) {
+            put.push(letter.to_owned());
         }
         found.named.push(id.clone());
         found.told.push((id.clone(), signature));
@@ -925,6 +935,10 @@ fn names(
     }
     if !theirs.is_empty() {
         found.lines.push(format!("theirs: {}", theirs.join(",")));
+    }
+    // Where these are is theirs; what is on them is still yours.
+    if !put.is_empty() {
+        found.lines.push(format!("put: {}", put.join(",")));
     }
     found
 }
@@ -985,7 +999,13 @@ pub(crate) fn map(board: &Board<'_>) -> Mapped {
         letter_of.insert(id, letter);
     }
     let used: Vec<usize> = used.into_iter().collect();
-    let named = names(&sorted, &used, &body.arrows, &letter_of, board.letters);
+    let named = names(
+        &sorted,
+        &used,
+        &body.arrows,
+        &letter_of,
+        (board.letters, board.placed),
+    );
     let ids: BTreeSet<&str> = named.named.iter().map(String::as_str).collect();
     let complete = used
         .iter()

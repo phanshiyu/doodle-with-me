@@ -64,8 +64,9 @@ A television or other people talking nearby will still get through, because they
 - `move`, `erase`, `recolour`, `reword` and `tidy` work on what is still the agent's. For the person's shapes they need `they_asked: true`, which says the person asked for exactly that; without it the answer says to ask them. Erasing a thing also takes the agent's arrows on it, and says so.
 - When something can't be drawn as asked, the sentence is still said, and `notes` say what went wrong and what to do.
 - New things don't land on old ones. When the pen works out of sight, the view moves and zooms so it can be seen, clear of the call bar and captions, unless the person is touching the board.
-- A `stop` in the middle takes back what the pen hadn't finished: a half-drawn thing goes, a half-done move goes back (with any of the person's arrows it had dragged, unless they have taken hold of them), and a thing being erased stays. The agent is told what was taken back, as `not_drawn`, so it doesn't redraw what the person interrupted.
-- Everything the agent draws is an ordinary shape. Once the person changes it, it is theirs, and the pen leaves it alone. That goes for a thing it is about to erase too.
+- Talking stops the voice, not the drawing. What a stopped sentence was going to draw waits until the person has finished the remark. If the remark is no objection ("no", "wait", "undo", "not that", "instead" and the like, near its start), the drawing is finished without a word, in order, and more talking does not stop or restart it. If it is an objection, the pen takes back what it hadn't finished: a half-drawn thing goes, a half-done move goes back (or goes on to its end when going back would put it on something), and a thing being erased stays. The same goes for the drawing of a `say` that was cut in. `not_drawn` names only what is really not coming, and `still_drawing` names what is on its way, so the agent doesn't ask for it again.
+- Everything the agent draws is an ordinary shape. If the person changes the words in it, it is theirs, and the pen leaves it alone. If they only drag or resize it, where it is is theirs: the app never moves it, and the agent moves or erases it only with `they_asked`. What is written on it is still the agent's: lines are added, struck and reworded, and the colour changes, where the person put it. The map names such things after `put:`. That goes for a thing it is about to erase too.
+- When the person has put three or more things on each other and is quiet for three seconds, a waiting `listen` ends with `they_rearranged`, naming them, once for each rearranging.
 
 ## Seeing
 
@@ -106,7 +107,7 @@ The first call was on a phone, so the board has to work there: the call bar and 
 
 These add to [the first build's](slice-1.md#app-and-board-page). Both sides test against the [example messages](../board/src/protocol/examples.json).
 
-A **mark** is one thing of the agent's: `{ shape, kind, x, y, width, height, label, colour }`, and where it has them `points` (the way an arrow, line or path goes, from `x` and `y`), `from` and `to` (what an arrow or line is tied to) and `titled` (the words sit at the top, because things are inside). Kinds are `box`, `circle`, `diamond`, `text`, `arrow`, `line`, `ring` and `path`. A new kind adds to this list and changes nothing else. `label` is the words, and for `text` the text itself.
+A **mark** is one thing of the agent's: `{ shape, kind, x, y, width, height, label, colour }`, and where it has them `points` (the way an arrow, line or path goes, from `x` and `y`), `from` and `to` (what an arrow or line is tied to), `titled` (the words sit at the top, because things are inside) and `placed` (the person put it where it is, so the page keeps it there and goes on drawing what is written on it). Kinds are `box`, `circle`, `diamond`, `text`, `arrow`, `line`, `ring` and `path`. A new kind adds to this list and changes nothing else. `label` is the words, and for `text` the text itself.
 
 A **stroke** is one thing the pen does, with `start_ms` and `end_ms`, in place of the first build's box stroke:
 
@@ -122,6 +123,7 @@ App to page, new or changed:
 - `board { shapes }`: the person's shapes as Excalidraw elements, and the agent's things as marks.
 - `look { id, parts? }`: make a picture of each group of shapes in `parts`, or without it one of the whole board.
 - `image { id, data }`: a pasted image's file as a data URL, sent before the `board` that shows it.
+- `say { …, kept? }` and `stop { sentence, kept? }`: a `say` with `kept` is a drawing finished without a word. Talking neither pauses nor stops it, and an ordinary `stop` leaves it alone. Only a `stop` with `kept` takes kept drawings back, and then only them. The page answers it with `stopped`, naming what it had finished.
 
 Page to app, new:
 

@@ -86,6 +86,7 @@ const markAt = (value: unknown, deep: number): Mark => {
     ...(f["head"] === undefined ? {} : { head: head(f["head"]) }),
     ...(f["font"] === undefined ? {} : { font: size(f["font"]) }),
     ...(f["count"] === undefined ? {} : { count: text(f["count"]) }),
+    ...(f["placed"] === undefined ? {} : { placed: flag(f["placed"]) }),
     ...(f["with"] === undefined
       ? {}
       : { with: deep > 0 ? fail("nested") : list((item) => markAt(item, deep + 1))(f["with"]) }),
@@ -186,12 +187,14 @@ const toPage: Read<ToPage> = (value) => {
         words: list(word)(f["words"]),
         length_ms: size(f["length_ms"]),
         strokes: list(stroke)(f["strokes"]),
+        ...(f["kept"] === undefined ? {} : { kept: flag(f["kept"]) }),
       };
     case "say_done":
     case "duck":
     case "resume":
-    case "stop":
       return { type, sentence: count(f["sentence"]) };
+    case "stop":
+      return { type, sentence: count(f["sentence"]), ...(f["kept"] === undefined ? {} : { kept: flag(f["kept"]) }) };
     case "caption":
       return { type, who: oneOf("you", "agent")(f["who"]), text: text(f["text"]) };
     case "doing":

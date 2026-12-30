@@ -190,7 +190,7 @@ impl Random {
     fn node(&mut self, text: &mut String, i: usize) {
         let label = self.words(3);
         let shape = self.pick(&[
-            "service", "service", "database", "queue", "cache", "storage", "cloud", "person",
+            "service", "service", "database", "queue", "cache", "storage", "cloud", "service",
             "phone", "browser", "decision", "circle", "stadium",
         ]);
         line(

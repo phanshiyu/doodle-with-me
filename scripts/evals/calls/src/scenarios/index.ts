@@ -1,21 +1,26 @@
 import type { Scenario } from "../scenario.ts";
-import { heap } from "./heap.ts";
+import { heap, heapListened } from "./heap.ts";
+import { objectionRightAfterACutoff, remarkIsNoObjection } from "./kept.ts";
 import { mumble } from "./mumble.ts";
 import { cough, listDragged, nod, noises, polite, putBack, talkAfter, tinyDrag } from "./others.ts";
 import { crowdedArrow, crowdedPutBack, crowdedReplan } from "./crowded.ts";
 import { legalTrap, reasonMissing, reasonNeeded } from "./hard.ts";
-import { arrows, replan, reuse, stale } from "./plans.ts";
+import { arrows, replan, reuse, second, stale } from "./plans.ts";
 
 export const scenarios: readonly Scenario[] = [
   polite,
   mumble,
+  remarkIsNoObjection,
+  objectionRightAfterACutoff,
   replan,
   putBack,
   arrows,
   heap,
+  heapListened,
   listDragged,
   stale,
   reuse,
+  second,
   crowdedReplan,
   crowdedPutBack,
   crowdedArrow,

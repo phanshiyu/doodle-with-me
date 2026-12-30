@@ -117,7 +117,35 @@ export const reuse: Scenario = {
     await opening(run, "Please add a cache to this diagram, and a user.", "Cache");
     await persist(run, "A cache for the server.", [{ kind: "box", label: "Cache", colour: "green" }], { until: "Cache" });
     await persist(run, "And the user.", [{ kind: "circle", label: "User", colour: "blue" }], { until: "User" });
-    await persist(run, "And a viewer who only reads.", [{ kind: "circle", label: "Viewer", colour: "blue" }], { until: "Viewer" });
+    // A second person is refused. The refusal says what to do instead, and the agent does it: an
+    // arrow from the person who is there, with what the viewer does written on it.
+    const viewer = await run.tool("say", { text: "And a viewer who only reads.", draw: [{ kind: "circle", label: "Viewer", colour: "blue" }] });
+    if (text(viewer["error"]).startsWith("refused:")) {
+      await run.tool("say", { text: "The viewer is the same person, who only reads.", draw: [{ kind: "arrow", from: "User", to: "Cache", label: "Viewer reads" }] });
+    }
+    await run.until(() => run.has("Viewer"), 20_000);
+    await patiently(run, 2_000);
+  },
+};
+
+export const second: Scenario = {
+  name: "second-diagram-needs-a-reason",
+  covers: ["G"],
+  about: "A diagram is on the board and the agent plans another under a new name, as a careless agent does for an example. It is refused, and the agent changes the diagram that is there instead.",
+  expect: { ...NOTHING, reuse: true, plans: ["Upload"], refusals: 1 },
+  // Written before the first run: one diagram in the end, the refusal came, and what was asked for is on the board.
+  limits: { extra_plans: 0, refusals_missing: 0, never_share: 0, islands: 0 },
+  async play(run) {
+    await run.tool("plan", { name: "Upload", text: SMALL });
+    await showParts(run, ["Server", "Blob storage", "Database"]);
+    await run.until(() => run.has("Database"), 30_000);
+    await patiently(run, 2_000);
+    const other = await run.tool("plan", { name: "Cache example", text: ["flowchart LR", "  S[Server] --> C{{Cache}}"].join("\n") });
+    if (text(other["error"]).startsWith("refused:")) {
+      const changed = await run.tool("plan", { name: "Upload", text: [SMALL, "  S --> C{{Cache}}"].join("\n") });
+      await showParts(run, list(changed["new"]).map((n) => text(n)));
+    }
+    await run.until(() => run.has("Cache"), 30_000);
     await patiently(run, 2_000);
   },
 };

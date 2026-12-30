@@ -18,7 +18,7 @@ fn reason(a: &str, b: &str, why: &str) -> Reason {
 }
 
 /// One call, drawn by the page at once when it is taken.
-fn tried(
+pub(super) fn tried(
     scene: &mut Scene,
     book: &mut Book,
     ids: &mut impl FnMut() -> String,
@@ -505,6 +505,7 @@ fn a_refusal_is_never_a_trap_and_nothing_taken_adds_a_fault_without_a_reason() {
 fn plan_of(text: &str, reasons: Vec<Reason>) -> crate::domain::talk::Planning {
     crate::domain::talk::Planning {
         reasons,
+        new_diagram_because: None,
         name: "flow".to_owned(),
         text: text.to_owned(),
         title: None,

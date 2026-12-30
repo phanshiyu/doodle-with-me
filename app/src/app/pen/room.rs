@@ -45,6 +45,12 @@ const fn moved(rect: Rect, (dx, dy): (f64, f64)) -> Rect {
 }
 
 impl<N: FnMut() -> String> Plan<'_, N> {
+    /// Whether the app may move it by itself: it is the agent's, and the person did not put it
+    /// where it is.
+    fn movable(&self, thing: &Thing) -> bool {
+        thing.mine && !self.scene.is_placed(&thing.id)
+    }
+
     /// Moves the agent's own things to the right of, or under, the place a new one should have,
     /// when that opens it. Nothing of the person's moves, and nothing of a diagram.
     pub(super) fn make_way(
@@ -67,7 +73,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         let things = self.scene.things();
         let planned = self.planned();
         let goes = |t: &Thing| {
-            t.mine
+            self.movable(t)
                 && !t.kind.joins()
                 && takes_room(t.kind)
                 && t.id != anchor.id
@@ -157,7 +163,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
         let planned = self.planned();
         let theirs_on = |t: &Thing| {
             things.iter().any(|o| {
-                !o.mine
+                !self.movable(o)
                     && if o.kind.joins() {
                         o.ends.iter().flatten().any(|end| *end == t.id)
                     } else {
@@ -172,7 +178,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             .filter(|t| t.id != thing.id && takes_room(t.kind) && level(t))
             .filter(|t| held_by.is_none_or(|h| h.id != t.id) && !t.rect.contains(was))
             // What already lies on it, theirs or a sketch of the agent's, was put there.
-            .filter(|t| (t.mine && t.kind != ThingKind::Path) || was.shared(t.rect) <= 0.0)
+            .filter(|t| (self.movable(t) && t.kind != ThingKind::Path) || was.shared(t.rect) <= 0.0)
             .collect();
         let rooms: Vec<Rect> = self
             .book
@@ -201,7 +207,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                     continue;
                 }
                 let stuck = || other.name.clone();
-                if !other.mine || planned.contains(&other.id) || theirs_on(other) {
+                if !self.movable(other) || planned.contains(&other.id) || theirs_on(other) {
                     return Err(stuck());
                 }
                 // Along the way that keeps it on the side it was.
@@ -270,7 +276,7 @@ impl<N: FnMut() -> String> Plan<'_, N> {
                 && runs_into(outer.rect, grown, t.rect)
         });
         let further = holder(things, outer).is_some_and(|h| !h.rect.contains(grown));
-        if !outer.mine || self.planned().contains(&outer.id) || in_the_way || further {
+        if !self.movable(outer) || self.planned().contains(&outer.id) || in_the_way || further {
             return Err(stuck());
         }
         Ok(Some((outer.id.clone(), grown)))
@@ -315,6 +321,43 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             .unwrap_or_else(|| spots::below_all(size, &taken))
     }
 
+    /// What to do when a thing that has grown has no room where it is: where they put it, it
+    /// grows over what is in the way; else it goes where there is room. Says which.
+    fn no_room(
+        &self,
+        things: &[Thing],
+        thing: &Thing,
+        (name, now): (&str, Rect),
+        new: &mut Mark,
+    ) -> (Room, String) {
+        let none = || Room {
+            pushed: BTreeMap::new(),
+            holder: None,
+        };
+        // Where they put it is theirs: it grows there, over what is in the way.
+        if self.scene.is_placed(&thing.id) {
+            let said = format!(
+                "\"{}\" grew where they put it, and \"{name}\" is in the way",
+                thing.name
+            );
+            return (none(), said);
+        }
+        let spot = self.elsewhere(things, thing, (now.width, now.height));
+        new.x = pixel(spot.x);
+        new.y = pixel(spot.y);
+        let cell = cells_of(spot);
+        let to = if cell == cells_of(thing.rect) {
+            "over".to_owned()
+        } else {
+            format!("to {}", cell.name())
+        };
+        let said = format!(
+            "moved \"{}\" {to}, since it grew and \"{name}\" is in the way",
+            thing.name
+        );
+        (none(), said)
+    }
+
     /// Puts changed lines on a list. A list that grows gets its room in the same change: the
     /// agent's things in the way move over; failing that it only grows downwards; failing that it
     /// goes where there is room.
@@ -357,23 +400,9 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             }
         }
         let room = room.unwrap_or_else(|name| {
-            let spot = self.elsewhere(&things, thing, (now.width, now.height));
-            new.x = pixel(spot.x);
-            new.y = pixel(spot.y);
-            let cell = cells_of(spot);
-            let to = if cell == cells_of(was) {
-                "over".to_owned()
-            } else {
-                format!("to {}", cell.name())
-            };
-            blocked = Some(format!(
-                "moved \"{}\" {to}, since it grew and \"{name}\" is in the way",
-                thing.name
-            ));
-            Room {
-                pushed: BTreeMap::new(),
-                holder: None,
-            }
+            let (room, said) = self.no_room(&things, thing, (&name, now), &mut new);
+            blocked = Some(said);
+            room
         });
         let left_its_box = Rect::of(&new).x.total_cmp(&was.x).is_ne()
             || Rect::of(&new).y.total_cmp(&was.y).is_ne();

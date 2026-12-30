@@ -10,6 +10,7 @@ use crate::domain::page::Mark;
 use crate::domain::talk::{Place, Planning, Side, Stock};
 use crate::scene::{
     CELL, Cells, Item, Plans, Rect, SPARE, Scene, cells_of, check, crossings, path_of, pixel,
+    sentence,
 };
 
 pub(crate) use geometry::{list_size, unwrap_row, wrap_row};
@@ -77,6 +78,9 @@ pub(crate) struct Diagram {
     joined: BTreeSet<String>,
     /// Reasons the agent gave for parts that lie on each other.
     excused: Vec<clear::Kept>,
+    /// The parts the agent has spoken about, by key: one that was cut off may be shown again
+    /// without a word.
+    spoken: BTreeSet<String>,
 }
 
 /// What has become of a piece.
@@ -95,6 +99,16 @@ pub(crate) enum Status {
 impl Diagram {
     pub(crate) fn piece(&self, key: &str) -> Option<&Piece> {
         self.pieces.iter().find(|p| p.key == key)
+    }
+
+    /// Whether the agent has spoken about this part, so that showing it again needs no sentence.
+    pub(crate) fn has_spoken_of(&self, key: &str) -> bool {
+        self.spoken.contains(key)
+    }
+
+    /// The agent is speaking about this part as it shows it.
+    pub(crate) fn speaks_of(&mut self, key: &str) {
+        self.spoken.insert(key.to_owned());
     }
 
     /// Loose shapes that have become part of it.
@@ -154,6 +168,10 @@ impl Diagram {
             return Status::Hidden;
         }
         if let Some(item) = scene.item(shape) {
+            // Where the person put it is theirs, and the plan leaves it there.
+            if scene.is_placed(shape) {
+                return Status::Shown;
+            }
             // An area with nothing shown in it stays as it was drawn.
             let stale = !self.waits(key, scene, &[])
                 && self
@@ -597,6 +615,29 @@ impl Book {
         })
     }
 
+    /// The name of the diagram, the one being talked about first, that has something of the
+    /// agent's on the board.
+    fn drawn(&self, scene: &Scene) -> Option<String> {
+        self.order(None)
+            .into_iter()
+            .filter_map(|at| self.diagrams.get(at))
+            .find(|diagram| {
+                diagram
+                    .shown
+                    .values()
+                    .any(|shape| scene.item(shape).is_some())
+            })
+            .map(|diagram| diagram.name.clone())
+    }
+
+    /// The diagram that is on the board, and the room it takes, for new things with no place to
+    /// go beside.
+    pub(crate) fn drawn_room(&self, scene: &Scene) -> Option<(usize, Rect)> {
+        let name = self.drawn(scene)?;
+        let at = self.get(&name)?;
+        Some((at, self.diagrams.get(at)?.room()?))
+    }
+
     /// What the map of the board needs to know of the diagrams.
     pub(crate) fn plans(&self, scene: &Scene) -> Plans {
         let mut plans = Plans::default();
@@ -670,6 +711,26 @@ impl Book {
             .or_else(|| by(&|_, p| p.aliases.iter().any(|a| same(a))))
     }
 
+    /// One diagram at a time: a new name needs a reason while one of the agent's is on the board.
+    fn another_diagram(&self, scene: &Scene, planning: &Planning) -> Result<(), String> {
+        let Some(there) = self.drawn(scene) else {
+            return Ok(());
+        };
+        if planning
+            .new_diagram_because
+            .as_deref()
+            .is_some_and(sentence)
+        {
+            return Ok(());
+        }
+        Err(format!(
+            "refused: there is a diagram on the board already, \"{there}\": plan that name \
+             again to change it, and show, move or erase what differs. Only if this really is \
+             another diagram, plan again with new_diagram_because, a sentence saying why. \
+             Nothing was planned"
+        ))
+    }
+
     /// Takes a plan in: lays it out, keeping what is there where it is, and says what it found.
     /// Nothing is drawn.
     pub(crate) fn plan(&mut self, scene: &Scene, planning: &Planning) -> Result<Stock, String> {
@@ -680,6 +741,9 @@ impl Book {
         let existing = self.get(name);
         if existing.is_none() && self.diagrams.len() >= MOST_DIAGRAMS {
             return Err("there are too many diagrams; change one of them".to_owned());
+        }
+        if existing.is_none() {
+            self.another_diagram(scene, planning)?;
         }
         let (mut doc, skipped) = read::read(&planning.text);
         if planning.title.is_some() {
@@ -732,6 +796,7 @@ impl Book {
             relaid,
             joined: old.map_or_else(BTreeSet::new, |d| d.joined.clone()),
             excused,
+            spoken: old.map_or_else(BTreeSet::new, |d| d.spoken.clone()),
         };
         let mut stock = changes(old, &next, scene);
         problems.extend(told);

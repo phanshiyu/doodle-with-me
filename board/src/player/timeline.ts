@@ -27,6 +27,8 @@ interface Sentence {
   readonly rate: number;
   /** It has no sound: the pen works alone. */
   readonly silent: boolean;
+  /** A drawing finished without a word: talking neither pauses nor stops it. */
+  readonly kept: boolean;
   readonly strokes: readonly Stroke[];
   readonly finished: Set<string>;
   /** Sound that arrived while an earlier sentence was still playing. */
@@ -101,6 +103,7 @@ export class Timeline {
       text: message.text,
       rate: message.rate,
       silent: message.length_ms === 0,
+      kept: message.kept === true,
       strokes: message.strokes,
       finished: new Set(),
       waiting: [],
@@ -150,42 +153,49 @@ export class Timeline {
     return out;
   }
 
-  /** Stops `number` and everything before it. Nothing of those plays or draws again. */
-  stop(number: number, clock: Clock): Effect[] {
-    this.#stoppedThrough = Math.max(this.#stoppedThrough, number);
-    this.#ducked = false;
-    const out: Effect[] = [{ type: "level", level: 1 }];
+  /**
+   * Stops `number` and everything before it. Nothing of those plays or draws again. Kept drawings
+   * are left alone, unless `kept`: then only they are stopped.
+   */
+  stop(number: number, clock: Clock, kept = false): Effect[] {
+    if (!kept) this.#stoppedThrough = Math.max(this.#stoppedThrough, number);
+    if (!kept) this.#ducked = false;
+    const out: Effect[] = kept ? [] : [{ type: "level", level: 1 }];
+    const stopped = (sentence: Sentence): boolean => sentence.number <= number && sentence.kept === kept;
     let answer: Past = this.#past.find((past) => past.number === number) ?? {
       number,
       played: 0,
       finished: new Set(),
     };
+    // What the kept drawings it stops had finished: the app says what is left of them.
+    const finishedOfKept = new Set<string>();
     const current = this.#current;
     // The newest first: each takes back what the one before it left.
     for (const sentence of [...(current === undefined ? [] : [current]), ...this.#trailing.toReversed()]) {
-      if (sentence.number > number) continue;
+      if (!stopped(sentence)) continue;
       const report = {
         number: sentence.number,
         played: soundPlayed(sentence, clock.heard),
         finished: sentence.finished,
       };
-      if (sentence.number === number) answer = report;
+      if (kept) for (const id of sentence.finished) finishedOfKept.add(id);
+      else if (sentence.number === number) answer = report;
       // An earlier sentence cut short gets one last, exact progress report.
       else out.push(this.#progress(report));
       this.#cut(sentence, out);
     }
-    this.#trailing = this.#trailing.filter((sentence) => sentence.number > number);
-    this.#queue = this.#queue.filter((sentence) => sentence.number > number);
+    this.#trailing = this.#trailing.filter((sentence) => !stopped(sentence));
+    this.#queue = this.#queue.filter((sentence) => !stopped(sentence));
     out.push({
       type: "send",
       message: {
         type: "stopped",
         sentence: number,
-        played_ms: answer.played,
-        finished: [...answer.finished],
+        played_ms: kept ? 0 : answer.played,
+        finished: kept ? [...finishedOfKept] : [...answer.finished],
       },
     });
-    if (current !== undefined && current.number <= number) {
+    if (current !== undefined && stopped(current)) {
       this.#current = undefined;
       this.#tail = clock.now;
       out.push({ type: "speaking", on: false });
@@ -223,7 +233,7 @@ export class Timeline {
     if (current === undefined) return out;
     this.#draw(current, step, clock, out);
 
-    if (soundOver(current, clock.heard) && (this.#ducked || drawn(current))) {
+    if (soundOver(current, clock.heard) && ((this.#ducked && !current.kept) || drawn(current))) {
       out.push({ type: "send", message: { type: "played", sentence: current.number } });
       out.push({ type: "speaking", on: false });
       this.#remember(current, clock);
@@ -286,7 +296,7 @@ export class Timeline {
   }
 
   #draw(sentence: Sentence, step: number, clock: Clock, out: Effect[]): void {
-    if (this.#ducked) return;
+    if (this.#ducked && !sentence.kept) return;
     const pen = Math.max(sentence.pen, Math.min(penTarget(sentence, clock.heard), sentence.pen + step));
     const moved = pen !== sentence.pen;
     sentence.pen = pen;

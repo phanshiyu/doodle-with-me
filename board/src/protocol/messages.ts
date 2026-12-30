@@ -68,6 +68,8 @@ export interface Mark {
   count?: string;
   /** Marks drawn and moved with it, each named `shape~number`. */
   with?: Mark[];
+  /** The person put it where it is: its place is theirs, what is written on it is still the agent's. */
+  placed?: boolean;
 }
 
 interface Timed {
@@ -125,11 +127,11 @@ export type ToPage =
   // `skipped` counts shapes that could not be read. It is not part of what the app sends.
   | { type: "board"; shapes: (WireElement | Mark)[]; skipped?: number }
   | { type: "call"; state: CallState }
-  | { type: "say"; sentence: number; text: string; rate: number; words: Word[]; length_ms: number; strokes: Stroke[] }
+  | { type: "say"; sentence: number; text: string; rate: number; words: Word[]; length_ms: number; strokes: Stroke[]; kept?: boolean }
   | { type: "say_done"; sentence: number }
   | { type: "duck"; sentence: number }
   | { type: "resume"; sentence: number }
-  | { type: "stop"; sentence: number }
+  | { type: "stop"; sentence: number; kept?: boolean }
   | { type: "caption"; who: Who; text: string }
   | { type: "doing"; what: Activity }
   | { type: "look"; id: number; parts?: string[][] }

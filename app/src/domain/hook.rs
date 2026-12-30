@@ -52,6 +52,9 @@ pub(crate) struct Answer {
     /// What a stop took back before it was drawn.
     #[serde(default)]
     pub(crate) not_drawn: Vec<String>,
+    /// What their talking held up and is being drawn anyway.
+    #[serde(default)]
+    pub(crate) still_drawing: Vec<String>,
     /// Nothing was said, but the person is waiting: say something before this tool runs.
     #[serde(default)]
     pub(crate) say_first: bool,
