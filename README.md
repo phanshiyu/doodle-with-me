@@ -11,9 +11,9 @@
 
 You talk. Your coding agent talks back. You both scribble on the same whiteboard until the bad idea turns into a slightly better one.
 
-https://github.com/user-attachments/assets/18ad3a91-9ef0-4d5e-8322-472a50767a2c
+https://github.com/user-attachments/assets/ddb27bb0-1488-47c2-a27b-f444605e75d0
 
-<p align="center"><sub>Claude drew this in a real call. We trimmed the pauses, tidied one label and dropped two calls that bounced. The person is also a robot. Long story.</sub></p>
+<p align="center"><sub>Claude drew this in a real call. We sped up the pauses and stopped at the best joke. The person is also a robot. Long story.</sub></p>
 
 > **Status:** beta. It talks, it listens and it draws proper diagrams, with arrows that go somewhere. It still mishears you, and the notes and the plan at the end aren't built yet. We have our priorities.
 
