@@ -105,3 +105,43 @@ fn somebody_talking_right_now_still_holds_the_sentence_back() {
     let out = say_call(&mut sim, 1, "Here is the storage.");
     assert!(!queued(&out), "{out:?}");
 }
+
+/// The agent is speaking, and a word speech reads the same way twice, unsure, stops it.
+fn stopped_by(words: &str) -> (Sim, Vec<Output>) {
+    let mut sim = Sim::default();
+    say_call(&mut sim, 1, "Here is the storage.");
+    sim.talk();
+    sim.pass(200);
+    sim.read(words, false);
+    sim.pass(200);
+    let out = sim.read(words, false);
+    assert!(
+        out.iter().any(|o| matches!(o, Output::Stop { .. })),
+        "{out:?}"
+    );
+    let mut out = sim.settle(words, false);
+    out.extend(sim.pass(2_000));
+    (sim, out)
+}
+
+fn again(out: &[Output]) -> bool {
+    out.iter().any(|o| matches!(o, Output::Again { .. }))
+}
+
+#[test]
+fn what_a_scrap_stopped_is_said_again_and_the_scrap_is_still_told() {
+    let (mut sim, out) = stopped_by("Hem");
+    assert!(again(&out), "{out:?}");
+    let told = listened(&sim.give(listen(2)));
+    assert!(
+        told.is_some_and(|t| t.said.as_deref() == Some("Hem") && t.unsure && t.not_said.is_empty())
+    );
+}
+
+#[test]
+fn what_an_objection_or_a_longer_remark_stopped_is_not_said_again() {
+    for words in ["No wait", "the other cache for the photos near it"] {
+        let (_, out) = stopped_by(words);
+        assert!(!again(&out), "{words}: {out:?}");
+    }
+}

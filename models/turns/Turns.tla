@@ -61,7 +61,7 @@ VARIABLES
   heard,      \* the texts the app knows were played to their end
   unsaid,     \* the app: texts real words threw away, not yet named to the agent
   named,      \* the texts the agent has been told it was never heard saying
-  real,       \* the app: somebody said real words since the stop
+  real,       \* the app: somebody said real words since the stop, more than a scrap
   badDrop,    \* history: sentences were thrown away although there were no words
   making,     \* sentences whose sound is still being made
   dead,       \* the app: every sentence up to here was stopped
@@ -197,16 +197,19 @@ StopTalking ==
   /\ IF floor = "ducked"
      THEN floor' = "free" /\ Post([kind |-> "resume", n |-> sentence])
      ELSE UNCHANGED <<floor, chan>>
-  /\ \E final \in {words, "none"} : \E question \in BOOLEAN : \E obj \in BOOLEAN :
+  /\ \E final \in {words, "none"} : \E question \in BOOLEAN : \E obj \in BOOLEAN : \E few \in BOOLEAN :
        LET answers == question /\ final = "nod" /\ Cardinality(LiveNumbers) = 1
            kept == final # "none" /\ (~Live \/ answers)
            (* The words the app kept, if they are real, may object. *)
-           objects == obj /\ kept /\ final \in Spoken IN
+           objects == obj /\ kept /\ final \in Spoken
+           (* A few words speech is unsure of, and no objection.              *)
+           scrap == few /\ kept /\ final \in Doubt /\ ~objects IN
        /\ objected' = (objected \/ objects)
        /\ ink' = IF objects THEN Scrapped(ink) ELSE ink
        /\ UNCHANGED <<toldNot, lateInk, wrongDrop>>
        /\ words' = final
-       /\ real' = (real \/ final \in Spoken)
+       (* A scrap throws nothing away: what it stopped is said again.        *)
+       /\ real' = (real \/ (final \in Spoken /\ ~scrap))
        /\ open' = IF kept THEN open \cup {remark} ELSE open
        /\ sound' = IF open' = {} THEN {} ELSE sound
        /\ wordy' = IF final = "none" THEN wordy ELSE wordy \cup {remark}
@@ -214,7 +217,7 @@ StopTalking ==
        /\ early' = IF answers THEN early \cup {remark} ELSE early
        /\ unkept' = (unkept \/ (answers /\ remark \notin open'))
        (* Words speech is unsure of that do not object may be left waiting.   *)
-       /\ doubted' = IF kept /\ final \in Doubt /\ ~objects THEN doubted \cup {remark} ELSE doubted
+       /\ doubted' = IF scrap THEN doubted \cup {remark} ELSE doubted
   /\ UNCHANGED <<mumble, quietly, text, held, heard, unsaid, named, badDrop, ticks, remark, waiting, telling, sentence, making, dead, pageDead, playing, soft, line, over, told, late,
                  badStops, missed, talkedOver, tooSoon, sent, pastSure>>
 
@@ -364,8 +367,8 @@ SayFirst ==
 (* What became of the sentences a stop stopped, once nobody is talking and   *)
 (* the page has said what it played. Real words throw their voice away, and  *)
 (* it is named with the words. Their drawings are kept, unless somebody      *)
-(* objected, and then they are dropped and named too. Without words the      *)
-(* sentences are said again, in order.                                       *)
+(* objected, and then they are dropped and named too. Without words, or with  *)
+(* only a scrap, the sentences are said again, in order.                      *)
 Again == SelectSeq([i \in 1..MaxSentences |-> i], LAMBDA t : t \in held /\ t \notin heard)
 Verdict ==
   /\ held # {} /\ (person = "quiet" \/ Noise) /\ open = {} /\ chan = <<>> /\ told = over

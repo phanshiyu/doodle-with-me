@@ -1224,8 +1224,15 @@ impl Turns {
             self.no_words(out);
             return;
         }
-        self.settle_held(true, out);
         let doubtful = self.remark.doubtful();
+        // A few words speech wasn't sure of are no reason either: what they stopped is said
+        // again, and they wait for the next `listen`.
+        if doubtful && self.voiced_held() && self.nothing_sure_waits() && !objects(&text) {
+            self.cut = false;
+            self.say_again(out);
+        } else {
+            self.settle_held(true, out);
+        }
         self.remark = Remark::default();
         self.take_sound(self.resolved_ms, out);
         if self.waiting.len() >= MOST_WAITING {
