@@ -285,6 +285,18 @@ impl<N: FnMut() -> String> Plan<'_, N> {
             self.refuse("tidy", &why);
             return;
         }
+        // Where they put a thing is theirs: tidying moves it, so they have to have asked.
+        if let Some(put) = found.iter().find(|t| self.scene.is_placed(&t.id))
+            && !self.asked
+        {
+            let why = format!(
+                "they put \"{}\" where it is. Ask them, or, if they just asked you to tidy it, \
+                 set they_asked",
+                put.name
+            );
+            self.refuse("tidy", &why);
+            return;
+        }
         let units = self.units(found);
         if units.len() < 2 {
             self.refuse("tidy", "name two things or more, or a ring round them");

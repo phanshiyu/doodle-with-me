@@ -261,3 +261,15 @@ fn a_list_in_a_heap_still_takes_a_line_where_it_lies() {
     assert_eq!((now.x, now.y), (pixel(list.x), pixel(list.y)));
     assert!(now.rows.iter().any(|row| row.contains("scalable")));
 }
+
+#[test]
+fn tidying_what_they_put_needs_them_to_have_asked() {
+    let (mut scene, mut book, mut ids) = dragged_list();
+    let at = Rect::of(&mark_of(&scene, "Needs"));
+    let tidy = want(Wanted::Tidy {
+        targets: vec!["Needs".to_owned(), "Server".to_owned()],
+    });
+    let notes = say_on(&mut scene, &mut book, &mut ids, &[tidy]);
+    assert!(notes.iter().any(|n| n.contains("they put")), "{notes:?}");
+    assert_eq!(Rect::of(&mark_of(&scene, "Needs")), at);
+}
