@@ -8,6 +8,8 @@ Interruptions are easy to get wrong, so we wrote the rules down in `turns/Turns.
 - a tool call is held to ask your agent to speak first at most once for what you said, and never instead of your words
 - a short sound nobody could make out is never mentioned ahead of words your agent has not had
 - your agent is never left waiting in `listen` for words it was already given along with another call
+- a `say` written before your agent could read the words that just went out (it reaches the app less than 800 ms after them) answers nothing: the words stay owed
+- a few words speech wasn't sure of, that don't object, don't keep your agent's next sentence back: it is queued and the words wait for the next `listen`; sure words and words that object always come first
 - a stopped sentence never comes back
 - "mm-hm" never stops your agent, and neither does sound with no words in it
 - words speech isn't sure of don't stop it until two readings in a row agree
@@ -32,13 +34,13 @@ java -cp tla2tools.jar tlc2.TLC -workers auto -config Ink.cfg -lncheck final Tur
 cd ../.. && python3 models/mutate.py java tla2tools.jar
 ```
 
-The last one breaks the rules on purpose, one at a time, and complains if TLC doesn't notice.
+The last one breaks the rules on purpose, one at a time (35 of them, all noticed on 31 December 2026), and complains if TLC doesn't notice.
 
 | Config | What it checks | Sentences, remarks, messages on the way, ticks to noise, hooks that die, `say`s cut in with a drawing | Situations |
 | --- | --- | --- | --- |
-| `Turns.cfg` | that nothing bad happens | 2, 2, 5, 3, 1, 1 | 4,328,260, no problems in 35 seconds (31 December 2026) |
-| `Live.cfg` | that everything that should happen does | 1, 2, 4, 2, 1, 0 | 262,435, no problems in 8 minutes (31 December 2026) |
-| `Ink.cfg` | that every drawing ends, drawn or named as not drawn | 1, 2, 2, 1, 0, 1 | 102,862, no problems in 1 minute 19 seconds (31 December 2026) |
+| `Turns.cfg` | that nothing bad happens | 2, 2, 5, 3, 1, 1 | 12,859,178, no problems in 1 minute 43 seconds (31 December 2026) |
+| `Live.cfg` | that everything that should happen does | 1, 2, 4, 2, 1, 0 | 609,282, no problems in 22 minutes 43 seconds (31 December 2026) |
+| `Ink.cfg` | that every drawing ends, drawn or named as not drawn | 1, 2, 2, 1, 0, 1 | 211,105, no problems in 3 minutes 32 seconds (31 December 2026) |
 
 So what should happen in the end is checked on smaller sizes only. At the size of `Turns.cfg` the old check of the end took more than 50 minutes on 30 December and was stopped.
 
