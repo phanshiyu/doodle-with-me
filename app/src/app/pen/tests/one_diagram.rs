@@ -75,6 +75,53 @@ fn a_real_reason_lets_another_diagram_in_and_a_scrap_of_one_does_not() {
     assert_eq!(book.diagrams.len(), 2);
 }
 
+const WHY: &str = "The phone app is a different system from the upload flow";
+
+#[test]
+fn a_new_name_over_parts_that_are_on_the_board_is_refused_whatever_the_reason() {
+    let (scene, mut book, _) = shown();
+    // The old diagram's parts are in it again: it is the same diagram under another name.
+    let grown =
+        "flowchart LR\n  U[User] --> S[Server]\n  S -->|stores| D[(Database)]\n  S --> C[Cache]\n";
+    for why in [
+        None,
+        Some(WHY),
+        Some("It replaces the two-part sketch, keeping its server and database in the full site"),
+    ] {
+        let refused = book.plan(&scene, &planning("Video site", grown, why));
+        let Err(why) = refused else {
+            assert!(refused.is_err(), "a copy of the diagram was taken");
+            return;
+        };
+        assert!(
+            why.contains("\"Upload\"") && why.contains("plan that name again"),
+            "{why}"
+        );
+        assert!(why.contains("Server") && why.contains("Database"), "{why}");
+    }
+    assert_eq!(book.diagrams.len(), 1, "the book is as it was");
+}
+
+#[test]
+fn one_part_in_common_with_a_small_diagram_is_half_of_it() {
+    // One of two labels is half of the old diagram.
+    let (scene, mut book, _) = shown();
+    let text = "flowchart LR\n  S[Server] --> Q[Queue]\n  Q --> W[Worker]\n  W --> M[Mailer]\n";
+    assert!(
+        book.plan(&scene, &planning("Mail", text, Some(WHY)))
+            .is_err()
+    );
+}
+
+#[test]
+fn a_different_diagram_with_nothing_in_common_still_goes_in_with_a_reason() {
+    let (scene, mut book, _) = shown();
+    assert!(
+        book.plan(&scene, &planning("Phone app", OTHER, Some(WHY)))
+            .is_ok()
+    );
+}
+
 #[test]
 fn the_same_name_changes_the_diagram_and_a_first_one_needs_no_reason() {
     let (scene, mut book, _) = shown();

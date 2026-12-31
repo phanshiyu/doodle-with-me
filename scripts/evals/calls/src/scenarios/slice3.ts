@@ -171,3 +171,32 @@ export const several: Scenario = {
     await patiently(run, 2_000);
   },
 };
+
+const SMALL = ["flowchart LR", '  S[Server] -->|stores| D[(Database)]'].join("\n");
+const GROWN = ["flowchart LR", "  U@{ shape: person, label: \"User\" } --> S[Server]", "  S -->|stores| D[(Database)]", "  S --> C{{Cache}}"].join("\n");
+
+export const copy: Scenario = {
+  name: "same-diagram-under-a-new-name-is-refused",
+  covers: ["live-10"],
+  about:
+    "A small diagram is planned and shown. The agent plans the grown diagram under a new name with a long reason, as if it replaced the old one: refused whatever the reason says, and told to plan the old name again. Then it does.",
+  expect: { once: [], reuse: true, plans: ["Upload"], gone: [] },
+  // Written before the first run: only one diagram, a refusal for the copy, nothing twice.
+  limits: { extra_plans: 0, refusals_missing: 0, twice: 0, islands: 0, never_share: 0 },
+  async play(run) {
+    await run.tool("plan", { name: "Upload", text: SMALL });
+    await showParts(run, ["Server", "Database", "Server -> Database"]);
+    await run.until(() => run.has("Database"), 30_000);
+    await patiently(run, 2_000);
+    const reason = "It replaces the two-part sketch, keeping its server and database in the full video site, so it is the same diagram grown.";
+    const copied = await run.tool("plan", { name: "Video site", text: GROWN, new_diagram_because: reason });
+    const error = typeof copied["error"] === "string" ? copied["error"] : "";
+    if (!error.includes("plan that name again")) throw new Error(`the copy was not refused as a copy: ${JSON.stringify(copied)}`);
+    const grown = await run.tool("plan", { name: "Upload", text: GROWN });
+    for (const part of Array.isArray(grown["new"]) ? grown["new"] : []) {
+      if (typeof part === "string") await run.tool("say", { text: `And ${part}.`, draw: [{ kind: "show", target: part }] });
+    }
+    await run.until(() => run.has("Cache"), 30_000);
+    await patiently(run, 2_000);
+  },
+};

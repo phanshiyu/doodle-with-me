@@ -711,8 +711,56 @@ impl Book {
             .or_else(|| by(&|_, p| p.aliases.iter().any(|a| same(a))))
     }
 
+    /// The diagram of the agent's whose parts a plan with a new name holds again, and which
+    /// parts: two or more labels that are on the board in it, or half of its parts. That is the
+    /// same diagram under another name, and no reason makes it another.
+    fn copy_of(&self, scene: &Scene, planning: &Planning) -> Option<(String, Vec<String>)> {
+        let (doc, _) = read::read(&planning.text);
+        let (Body::Flow(graph) | Body::State(graph) | Body::Tables(graph)) = &doc.body else {
+            return None;
+        };
+        let wanted: BTreeSet<String> = graph
+            .nodes
+            .iter()
+            .map(|n| {
+                n.label
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_lowercase()
+            })
+            .collect();
+        self.diagrams.iter().find_map(|d| {
+            let there: Vec<&Piece> = d
+                .pieces
+                .iter()
+                .filter(|p| p.ends.is_none() && !p.framing)
+                .filter(|p| d.shown.get(&p.key).is_some_and(|s| scene.item(s).is_some()))
+                .collect();
+            let same: Vec<String> = there
+                .iter()
+                .filter(|p| wanted.contains(&p.name.trim().to_lowercase()))
+                .map(|p| p.name.clone())
+                .collect();
+            let copy = same.len() >= 2
+                || (!same.is_empty() && same.len().saturating_mul(2) >= there.len());
+            copy.then(|| (d.name.clone(), same))
+        })
+    }
+
     /// One diagram at a time: a new name needs a reason while one of the agent's is on the board.
     fn another_diagram(&self, scene: &Scene, planning: &Planning) -> Result<(), String> {
+        if let Some((there, same)) = self.copy_of(scene, planning) {
+            let same: Vec<String> = same.iter().map(|name| format!("\"{name}\"")).collect();
+            return Err(format!(
+                "refused: {} {} on the board already, in \"{there}\": plan that name again \
+                 to add to it or change it. No reason lets it in as another diagram under a new \
+                 name. Nothing was planned",
+                same.join(", "),
+                if same.len() == 1 { "is" } else { "are" },
+            ));
+        }
         let Some(there) = self.drawn(scene) else {
             return Ok(());
         };

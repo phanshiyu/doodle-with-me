@@ -25,6 +25,8 @@ const MOST_TEXT: usize = 600;
 const MOST_DRAWN: usize = 3;
 const MOST_LABEL: usize = 40;
 const MOST_WRITTEN: usize = 80;
+/// A reason is a sentence of the agent's own, and one sentence may need this much.
+const MOST_WHY: usize = 200;
 const MOST_AROUND: usize = 8;
 /// The most reasons one call carries.
 const MOST_REASONS: usize = 6;
@@ -247,7 +249,7 @@ fn on_purpose_schema() -> Value {
                     "minItems": 2,
                     "maxItems": 2,
                 },
-                "why": { "type": "string", "maxLength": MOST_WRITTEN },
+                "why": { "type": "string", "maxLength": MOST_WHY },
             },
             "required": ["things", "why"],
             "additionalProperties": false,
@@ -288,10 +290,11 @@ fn plan_tool() -> Value {
                 "on_purpose": on_purpose_schema(),
                 "new_diagram_because": {
                     "type": "string",
-                    "maxLength": MOST_WRITTEN,
+                    "maxLength": MOST_WHY,
                     "description": "A new name is refused while a diagram of yours is on the \
                         board: change that one, by its name. Only if this is truly another \
-                        diagram, say why in a sentence.",
+                        diagram, say why in a sentence. Parts that are on the board already \
+                        go in their own diagram's name, whatever the reason.",
                 },
             },
             "required": ["name", "text"],
@@ -421,8 +424,8 @@ fn reasons(written: Vec<Because>) -> Result<Vec<Reason>, Misuse> {
         .map(|because| {
             let [a, b] = <[String; 2]>::try_from(because.things)
                 .map_err(|_| Misuse::Needs("on_purpose with both things, as things: [a, b]"))?;
-            if because.why.chars().count() > MOST_WRITTEN {
-                return Err(Misuse::Long(MOST_WRITTEN));
+            if because.why.chars().count() > MOST_WHY {
+                return Err(Misuse::Long(MOST_WHY));
             }
             Ok(Reason {
                 things: [a.trim().to_owned(), b.trim().to_owned()],
@@ -862,7 +865,7 @@ pub(super) fn parse(name: &str, arguments: &Value) -> Result<Asked, Misuse> {
                 title: words(plan.title, MOST_WRITTEN)?,
                 place: beside.or(under).or(cell),
                 reasons: reasons(plan.on_purpose)?,
-                new_diagram_because: words(plan.new_diagram_because, MOST_WRITTEN)?,
+                new_diagram_because: words(plan.new_diagram_because, MOST_WHY)?,
             }))
         }
         "look" => {
@@ -1313,6 +1316,34 @@ mod tests {
             assert!(!answer.to_string().contains("\"first\\\""), "{answer}");
             assert!(!answer.to_string().contains(FIRST), "{answer}");
         }
+    }
+
+    /// A reason is a sentence, and a sentence of the agent's may need more than 80 characters.
+    #[test]
+    fn a_reason_may_be_a_sentence_of_two_hundred_characters() {
+        let long = "x".repeat(199) + ".";
+        let plan = parse(
+            "plan",
+            &json!({ "name": "Video site", "text": "flowchart LR\n a --> b", "new_diagram_because": long }),
+        );
+        assert!(matches!(&plan, Ok(Asked::Plan(_))), "{plan:?}");
+        let said = parse(
+            "say",
+            &json!({
+                "text": "Here.",
+                "draw": [{ "kind": "box", "label": "a" }],
+                "on_purpose": [{ "things": ["a", "b"], "why": long }],
+            }),
+        );
+        assert!(said.is_ok(), "{said:?}");
+        let too_long = "x".repeat(201);
+        let refused = parse(
+            "plan",
+            &json!({ "name": "Video site", "text": "flowchart LR\n a --> b", "new_diagram_because": too_long }),
+        );
+        assert!(refused.is_err());
+        let schema = list().to_string();
+        assert!(schema.contains("\"maxLength\":200"), "{schema}");
     }
 
     #[test]
