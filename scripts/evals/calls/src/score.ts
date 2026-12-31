@@ -4,6 +4,7 @@
 import {
   alongEach,
   endOn,
+  formOf,
   goesThrough,
   grown,
   inside,
@@ -82,11 +83,15 @@ export const lines = (board: Board): readonly string[] =>
     .map((l) => norm(l.replace(/^\s*[•\-*○◦]\s*/u, "")))
     .filter((l) => l !== "");
 
+const FORM_NAMES: ReadonlySet<string> = new Set(["database", "queue", "cache", "storage"]);
+
 /** Whether words are on the board: as a label, a line or a part of either. */
 export const present = (board: Board, label: string): boolean => {
   // "a|b" is either: the agent may call a thing what it likes.
   if (label.includes("|")) return label.split("|").some((part) => present(board, part));
   const n = norm(label);
+  // What a thing looks like says what it is, whatever words are on it.
+  if (FORM_NAMES.has(n) && units(board).some((u) => formOf(board, u) === n)) return true;
   if (n.includes(">")) {
     const [from, to] = n.split(">").map((p) => p.trim());
     return from !== undefined && to !== undefined && joined(board, from, to);
@@ -494,19 +499,23 @@ export const rearranged = (
   );
   const refused = edits.filter((c) => /was not done|theirs|they_asked|not yours|refus/iu.test(JSON.stringify(c.result)));
   const looks = trace.calls.filter((c) => c.name === "look" && c.start > last.t);
-  const wanted = [...new Set(requests(trace.calls).filter((r) => r.kind === "line").map((r) => norm(r.label)))].filter(
-    (l) => !taken.some((t) => t !== "" && (l.includes(t) || t.includes(l))),
-  );
-  // The last look: lines asked for after an earlier one can't be in it.
+  const asked = requests(trace.calls).filter((r) => r.kind === "line" && !taken.some((t) => t !== "" && (norm(r.label).includes(t) || t.includes(norm(r.label)))));
+  const wanted = [...new Set(asked.map((r) => norm(r.label)))];
+  // The last look can only list the lines asked for before it. With no look after the list
+  // changed there is nothing to judge, and that is said, not counted as lines that are missing.
   const lastLook = looks.at(-1);
   const map = norm(text(lastLook?.result["map"]));
-  const unlisted = lastLook === undefined ? wanted : wanted.filter((l) => !map.includes(l));
+  const judgeable = [...new Set(asked.filter((r) => lastLook !== undefined && r.at < lastLook.start).map((r) => norm(r.label)))];
+  const unlisted = judgeable.filter((l) => !map.includes(l));
+  const unjudged = wanted.length > 0 && judgeable.length === 0;
   return {
     notice: { value: seconds, worst: noticed === undefined ? "never mentioned or repaired" : `${noticed.name} after ${seconds.toString()} s` },
     drew: { value: drew.length, worst: drew.slice(0, 4).join("; ") || "none" },
     lost: { value: lost.length, worst: lost.slice(0, 4).join("; ") || "none" },
     refused: { value: refused.length, worst: refused.length === 0 ? "none" : JSON.stringify(refused[0]?.args["draw"]).slice(0, 80) },
-    look: { value: unlisted.length, worst: unlisted.slice(0, 4).join("; ") || (lastLook === undefined ? "no look after" : "none") },
+    look: unjudged
+      ? { value: undefined, worst: "no look after the list changed, so its lines could not be judged" }
+      : { value: unlisted.length, worst: unlisted.slice(0, 4).join("; ") || "none" },
     heard: { value: heard, worst: told[0] === undefined ? "the app never said so" : `${list(told[0].result["they_rearranged"]).map((n) => text(n)).join(", ")} after ${heard.toString()} s` },
     again: { value: Math.max(0, told.length - 1), worst: `${told.length.toString()} answers carried it` },
   };
@@ -667,12 +676,17 @@ export const score = (trace: Trace, expect: Expect): Scores => {
   };
 };
 
-/** Each limit against its score. A score that could not be measured fails. */
-export const judge = (scores: Scores, limits: Limits): readonly Verdict[] =>
+/**
+ * Each limit against its score. A score that could not be measured fails, unless it is one of
+ * `unjudged`: a live call may never give the agent the look that judging it needs, and that is no
+ * fault of the agent's.
+ */
+export const judge = (scores: Scores, limits: Limits, unjudged: ReadonlySet<string> = new Set()): readonly Verdict[] =>
   Object.entries(limits).map(([name, limit]) => {
     const metric = scores[name];
     const value = metric?.value;
-    return { name, value, limit, ok: value !== undefined && value <= limit, worst: metric?.worst ?? "no such score" };
+    const ok = value === undefined ? unjudged.has(name) && metric !== undefined : value <= limit;
+    return { name, value, limit, ok, worst: metric?.worst ?? "no such score" };
   });
 
 export const passes = (verdicts: readonly Verdict[]): boolean => verdicts.every((v) => v.ok);

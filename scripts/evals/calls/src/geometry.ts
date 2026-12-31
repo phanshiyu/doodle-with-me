@@ -99,6 +99,32 @@ export const units = (board: Board): readonly Unit[] => {
   return [...alone.map((s) => make(s.id, [s])), ...[...byGroup.entries()].map(([g, m]) => make(m[0]?.id ?? g, m))];
 };
 
+export type FormName = "database" | "queue" | "cache" | "storage";
+
+/**
+ * What the page built a unit out of plain shapes to look like: a database, a queue, a cache or a
+ * storage. Its words may say something else ("Photo details"), but its shape says what it is.
+ */
+export const formOf = (board: Board, unit: Unit): FormName | undefined => {
+  const base = unit.members.find((m) => m.type === "rectangle" && !m.id.includes("~"));
+  if (base === undefined) return undefined;
+  const parts = board.filter((i) => i.id.startsWith(`${base.id}~a`));
+  const rects = parts.filter((p) => p.type === "rectangle");
+  if (parts.length === 2 && rects.length === 2) return "cache";
+  const oval = parts.find((p) => p.type === "ellipse");
+  const lines = parts.filter((p) => p.type === "line");
+  if (oval === undefined) return undefined;
+  // A queue has two bars and a round end as wide as a finger; a cylinder's lid is as wide as it.
+  if (lines.length >= 3 && oval.width < 40 && oval.height > base.height * 0.8) return "queue";
+  const body = lines[0];
+  if (lines.length === 1 && body !== undefined && oval.height <= 24 && oval.width >= base.width * 0.9) {
+    // The bottom of a storage is a little narrower than its lid; a database's is as wide.
+    const inset = (body.points[1]?.[0] ?? 0) / Math.max(1, base.width);
+    return inset > 0.05 ? "storage" : "database";
+  }
+  return undefined;
+};
+
 /** Whether `item` is part of this unit, as a member or as a label in one. */
 export const partOf = (unit: Unit, item: Item): boolean =>
   unit.members.some((m) => m.id === item.id || item.containerId === m.id);

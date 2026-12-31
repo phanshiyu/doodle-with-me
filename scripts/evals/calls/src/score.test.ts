@@ -4,8 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { act, arrow, at, box, call, label, trace, words } from "./boards.ts";
-import { NOTHING, judge, passes, score, type Expect, type Limits, type Scores } from "./score.ts";
+import { act, arrow, at, box, call, form, label, trace, words } from "./boards.ts";
+import { NOTHING, judge, passes, present, score, type Expect, type Limits, type Scores } from "./score.ts";
 import type { Trace } from "./trace.ts";
 
 const two = [...box("a", "Server", 100, 100), ...box("b", "Storage", 400, 100)];
@@ -531,4 +531,57 @@ void test("a scorer that always passes is caught by the bad cases", () => {
     assert.equal(stub, true, `${c.name}: the stub should pass everything`);
     assert.equal(real, false, `${c.name}: the real score let a bad case through`);
   }
+});
+
+void test("a thing's shape counts as its name, whatever words are on it", () => {
+  for (const [kind, name] of [
+    ["database", "Database"],
+    ["storage", "Storage"],
+    ["queue", "Queue"],
+    ["cache", "Cache"],
+  ] as const) {
+    const board = form("s1", kind, "Photo details", 100, 100);
+    assert.equal(present(board, name), true, `${kind} is a ${name}`);
+    assert.equal(present(board, `Blob|Postgres|${name}|SQL`), true, `${kind} among others`);
+    // It is not every other kind of thing.
+    for (const other of ["database", "storage", "queue", "cache"].filter((k) => k !== kind)) {
+      assert.equal(present(board, other), false, `${kind} is no ${other}`);
+    }
+  }
+  assert.equal(present(box("a", "Photo details", 100, 100), "Database"), false, "a plain box is only its words");
+  assert.equal(present(box("a", "Postgres", 100, 100), "Postgres"), true);
+});
+
+/** A list asked for, and a look at some time. */
+const listAndLook = (lookAt: number): Trace =>
+  trace({
+    acts: [act({ t: 1_000, kind: "drag", what: "dragged the list" })],
+    calls: [
+      call("say", { text: "More.", draw: [{ kind: "add", target: "Needs", text: "scalable" }] }, 5_000, { queued: true }),
+      call("look", {}, lookAt, { map: "Needs: fast, scalable" }),
+    ],
+  });
+
+void test("lines asked for after the last look can't be judged, and it says so", () => {
+  const scores = score(listAndLook(2_000), NOTHING);
+  assert.equal(value(scores, "look_missing_lines"), undefined);
+  assert.match(scores["look_missing_lines"]?.worst ?? "", /no look after the list changed/u);
+  // A replay still fails for it, as for every score that could not be measured; a live call does not.
+  const limits = { look_missing_lines: 0 };
+  assert.equal(passes(judge(scores, limits)), false);
+  assert.equal(passes(judge(scores, limits, new Set(["look_missing_lines"]))), true);
+});
+
+void test("lines asked for before the last look are judged against it", () => {
+  assert.equal(value(score(listAndLook(9_000), NOTHING), "look_missing_lines"), 0);
+  const missing = trace({
+    acts: [act({ t: 1_000, kind: "drag", what: "dragged the list" })],
+    calls: [
+      call("say", { text: "More.", draw: [{ kind: "add", target: "Needs", text: "scalable" }] }, 5_000, { queued: true }),
+      call("look", {}, 9_000, { map: "Needs: fast" }),
+    ],
+  });
+  assert.equal(value(score(missing, NOTHING), "look_missing_lines"), 1);
+  // Not even a live call may leave a missing line unnoticed.
+  assert.equal(passes(judge(score(missing, NOTHING), { look_missing_lines: 0 }, new Set(["look_missing_lines"]))), false);
 });

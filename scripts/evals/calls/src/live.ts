@@ -14,6 +14,9 @@ import { type Obj, field, isObj, list, num, parse, text } from "./json.ts";
 import { launch, Person } from "./page.ts";
 import { Run, sleep } from "./run.ts";
 import { judge, passes, score, type Verdict } from "./score.ts";
+
+/** Scores a live call may leave unjudged: they need a look the agent may never make. */
+const UNJUDGED: ReadonlySet<string> = new Set(["look_missing_lines"]);
 import { live, type LiveScript } from "./live-scripts/index.ts";
 
 /** What a minute of a call cost in the first runs of Opus at low effort: 25 to 56 cents for calls of 1.4 to 3 minutes. */
@@ -160,7 +163,7 @@ const oneRun = async (script: LiveScript, n: number): Promise<Outcome> => {
     writeFileSync(raw, `${lines.join("\n")}\n`);
     const trace = run.trace();
     const scores = score(trace, script.expect);
-    const verdicts = judge(scores, script.limits);
+    const verdicts = judge(scores, script.limits, UNJUDGED);
     writeFileSync(join(dir, "trace.json"), JSON.stringify(trace));
     const summary = { ok: passes(verdicts), cost, turns, seconds: Math.round((Date.now() - t0) / 1_000), verdicts };
     // JSON has no infinity: a thing that never came is written as "never".
