@@ -13,6 +13,10 @@ const LEAST_WORDS: usize = 2;
 
 /// Two arrows this close and nearly parallel for this long lie along each other.
 const ALONG: f64 = 24.0;
+/// Two arrows that leave one thing, or reach one, may share this much before they part.
+const STUB: f64 = 40.0;
+/// How much longer a stretch along each other has to be, than it was, to be a fault again.
+const WORSE_BY: u32 = 8;
 const APART: f64 = 6.0;
 /// Arrows that cross at less than this many degrees lie along each other, as far as the eye goes.
 const CLEAR_ANGLE: f64 = 30.0;
@@ -32,11 +36,20 @@ pub(crate) struct Own {
     pub(crate) names: Vec<String>,
     /// What it is, as a sentence that says "would", for the refusal.
     pub(crate) what: String,
+    /// For arrows that lie along each other: how many pixels of it.
+    pub(crate) along: u32,
 }
 
 impl Own {
     pub(crate) fn key(&self) -> (&'static str, &[String]) {
         (self.rule, &self.ids)
+    }
+
+    /// Whether this fault is new against what there was: not there before, or the same pair
+    /// lying along each other for much longer than it did.
+    pub(crate) fn is_new_in(&self, had: &[Self]) -> bool {
+        !had.iter()
+            .any(|old| old.key() == self.key() && self.along <= old.along.saturating_add(WORSE_BY))
     }
 
     /// Whether a reason about a pair of things can let it through. An arrow with an end on
@@ -58,6 +71,7 @@ fn pair(a: &Thing, b: &Thing, rule: &'static str, what: String) -> Own {
         ids: vec![first, second],
         names: vec![first_name, second_name],
         what,
+        along: 0,
     }
 }
 
@@ -143,9 +157,20 @@ fn arrows(things: &[Thing]) -> Vec<Own> {
                 .iter()
                 .flatten()
                 .any(|end| b.ends.iter().flatten().any(|other| other == end));
-            if along_each(&a.path, &b.path) >= ALONG {
+            // Two arrows that share an end may share a short stub, and then part.
+            let along = along_each(&a.path, &b.path);
+            if if shared { along > STUB } else { along >= ALONG } {
                 let what = format!("{} would lie along {}", quoted(&a.name), quoted(&b.name));
-                found.push(pair(a, b, "along", what));
+                let mut fault = pair(a, b, "along", what);
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "a length in pixels, rounded and never negative"
+                )]
+                {
+                    fault.along = along.round().max(0.0) as u32;
+                }
+                found.push(fault);
                 continue;
             }
             if shared {
@@ -255,6 +280,7 @@ pub(crate) fn own(things: &[Thing]) -> Vec<Own> {
                 ids,
                 names,
                 what,
+                along: 0,
             });
         }
     }

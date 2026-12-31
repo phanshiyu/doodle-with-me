@@ -1882,6 +1882,7 @@ mod map;
 mod room;
 
 mod placed;
+mod stub;
 
 mod one_diagram;
 

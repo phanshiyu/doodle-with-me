@@ -63,6 +63,16 @@ const cases: readonly Case[] = [
     limits: { stacked_arrows: 0 },
   },
   {
+    name: "two arrows from one thing share a short stub",
+    good: trace({
+      moments: [at(1_000, [...two, { ...arrow("x", [260, 140], [400, 140]), startId: "a" }, { ...arrow("y", [260, 140], [400, 80]), startId: "a", points: [[0, 0], [36, 0], [140, -60]] }])],
+    }),
+    bad: trace({
+      moments: [at(1_000, [...two, { ...arrow("x", [260, 140], [400, 140]), startId: "a" }, { ...arrow("y", [260, 140], [400, 80]), startId: "a", points: [[0, 0], [90, 0], [140, -60]] }])],
+    }),
+    limits: { stacked_arrows: 0 },
+  },
+  {
     name: "arrows on each other because the person moved a box",
     good: trace({
       moments: [at(1_000, two), at(2_000, [...joinedOk, arrow("y", [262, 141], [400, 141])], "shapes", ["a"])],

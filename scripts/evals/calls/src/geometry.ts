@@ -15,6 +15,8 @@ export const TOUCH = 14;
 const EDGE = 4;
 /** Two arrows lying along each other for at least this long are on top of each other. */
 const ALONG = 24;
+/** Two arrows that leave one thing, or reach one, may share this much before they part. */
+const STUB = 40;
 
 export const SHAPES = new Set(["rectangle", "ellipse", "diamond"]);
 
@@ -149,7 +151,12 @@ export const alongEach = (a: Item, b: Item): number => {
   return total;
 };
 
-export const onTopOfEachOther = (a: Item, b: Item): boolean => alongEach(a, b) >= ALONG;
+export const onTopOfEachOther = (a: Item, b: Item): boolean => {
+  const ends = [a.startId, a.endId].filter((id) => id !== undefined);
+  const shared = [b.startId, b.endId].some((id) => id !== undefined && ends.includes(id));
+  const along = alongEach(a, b);
+  return shared ? along > STUB : along >= ALONG;
+};
 
 /** Whether a straight line goes through the inside of a box (Liang and Barsky). */
 export const goesThrough = (a: readonly [number, number], b: readonly [number, number], box: Rect): boolean => {

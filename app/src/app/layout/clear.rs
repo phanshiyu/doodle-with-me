@@ -50,7 +50,7 @@ pub(super) fn faults(pieces: &[Piece], others: &[Thing], graph: bool) -> Vec<Own
 /// The faults of `now` that `before` didn't have.
 pub(super) fn added(now: Vec<Own>, before: &[Own]) -> Vec<Own> {
     now.into_iter()
-        .filter(|fault| !before.iter().any(|old| old.key() == fault.key()))
+        .filter(|fault| fault.is_new_in(before))
         .collect()
 }
 

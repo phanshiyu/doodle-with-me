@@ -22,7 +22,7 @@ pub(crate) fn recheck(scene: &mut Scene, sentence: u64) -> Vec<String> {
     let now = scene.things();
     let faults: Vec<_> = own(&now)
         .into_iter()
-        .filter(|fault| !had.iter().any(|old| old.key() == fault.key()))
+        .filter(|fault| fault.is_new_in(&had))
         .filter(|fault| fault.ids.iter().any(|id| ours.contains(id)))
         .filter(|fault| {
             !(fault.excusable()

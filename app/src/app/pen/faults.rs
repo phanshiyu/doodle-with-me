@@ -95,7 +95,7 @@ fn judge(
         }
     }
     for fault in now {
-        if had.iter().any(|old| old.key() == fault.key()) {
+        if !fault.is_new_in(&had) {
             continue;
         }
         // Only what the call touched is its own.
@@ -260,7 +260,7 @@ fn reroute(scene: &mut Scene, touched: &BTreeSet<String>, before: &[Thing]) {
         let things = scene.things();
         let bad: Vec<String> = own(&things)
             .into_iter()
-            .filter(|f| !had.iter().any(|old| old.key() == f.key()))
+            .filter(|f| f.is_new_in(&had))
             .filter(|f| f.excusable() && f.ids.iter().any(|id| touched.contains(id)))
             .flat_map(|f| f.ids)
             .filter(|id| touched.contains(id))
@@ -312,7 +312,7 @@ fn try_ways(scene: &mut Scene, arrow: &str, had: &[Own]) -> bool {
         own(&scene.things())
             .into_iter()
             .filter(|f| f.ids.iter().any(|id| id == arrow))
-            .filter(|f| !had.iter().any(|old| old.key() == f.key()))
+            .filter(|f| f.is_new_in(had))
             .count()
     };
     let now = count(scene);

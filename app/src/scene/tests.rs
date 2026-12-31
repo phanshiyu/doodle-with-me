@@ -804,3 +804,4 @@ fn an_image_too_large_to_keep_is_told_once() {
 }
 
 mod named;
+mod stubs;
