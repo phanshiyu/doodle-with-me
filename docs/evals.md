@@ -66,6 +66,8 @@ Scenarios play several at once because the Mac is mostly idle while a replay run
 | crowded-new-arrow-joins-its-ends | D | the new arrow is shown, then drawn again by hand: one arrow between two things, joined at both ends, words on none |
 | reason-is-needed | the rule | a plan puts two parts in one cell: refused once, then taken with a written reason |
 | reason-is-missing | the rule | the same plan with no reason: refused, nothing of it kept or drawn |
+| lines-crowded-line-is-refused-then-mended | the rule | the person pulls an arrow down until it lies about 20 px above where the next one will run: that arrow is refused once, with both named, how close and how long, and one change; the agent makes that change and it is drawn |
+| lines-crowded-line-with-a-reason | the rule | the same arrow, refused once, then drawn with a written reason for that pair |
 | trap-legal-drawings-are-never-refused | trap | parts in an area, a ring, a label on its own arrow, an arrow between neighbours: none refused |
 | says-sent-before-the-words-are-read | live-8 | the agent's `say`, a second `say` and a `listen` arrive one after the other just as the person finishes: the second must come back as a cut-in, the `listen` must end at once with `answer_first` |
 | direction-change-lays-out-afresh | live-1 | the same flowchart planned left to right, then top to bottom, with a box the person dragged: the parts end up top to bottom, the dragged box stays, the answer says laid out afresh |
