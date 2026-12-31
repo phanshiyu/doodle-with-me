@@ -418,6 +418,38 @@ const cases: readonly Case[] = [
     limits: { repeats: 0 },
   },
   {
+    name: "a say written before the words could be read is queued",
+    good: trace({
+      calls: [
+        call("say", { text: "Not yet." }, 5_000, { cut_in: true, said: "Where is the queue?" }),
+        call("say", { text: "What next?" }, 5_050, { cut_in: true }),
+      ],
+    }),
+    bad: trace({
+      calls: [
+        call("say", { text: "Not yet." }, 5_000, { cut_in: true, said: "Where is the queue?" }),
+        call("say", { text: "What next?" }, 5_050, { queued: true }),
+      ],
+    }),
+    limits: { answered_unread: 0 },
+  },
+  {
+    name: "a say written after the words could be read is queued",
+    good: trace({
+      calls: [
+        call("say", { text: "Not yet." }, 5_000, { cut_in: true, said: "Where is the queue?" }),
+        call("say", { text: "It is on the right." }, 6_500, { queued: true }),
+      ],
+    }),
+    bad: trace({
+      calls: [
+        call("say", { text: "Not yet." }, 5_000, { cut_in: true, said: "Where is the queue?" }),
+        call("say", { text: "It is on the right." }, 5_500, { queued: true }),
+      ],
+    }),
+    limits: { answered_unread: 0 },
+  },
+  {
     name: "a slow first sound",
     good: trace({
       acts: [act({ t: 5_000, kind: "talk", what: "hello", answer: true })],

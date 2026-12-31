@@ -11,6 +11,7 @@ use crate::domain::talk::{MOST_SAYS, Told};
 
 mod keeping;
 mod objection;
+mod unread;
 mod withdraw;
 mod words;
 
@@ -430,6 +431,9 @@ pub(crate) struct Turns {
     waiting: VecDeque<Waiting>,
     given: VecDeque<Given>,
     owed: Option<Owed>,
+    /// When words last went out with a `say` or a `look`: a `say` that came before they could
+    /// be read is no answer to them.
+    handed_ms: Option<u64>,
     waits: Waits,
     mumble: Mumble,
     listening: Option<Listening>,
@@ -1261,6 +1265,9 @@ impl Turns {
             let Some(say) = self.says.pop_front() else {
                 return;
             };
+            // Written before the agent could read the words that just went out: it answers
+            // nothing, and it is not spoken.
+            let cut_in = cut_in || (say.draws != Draws::Own && self.unread(say.since_ms));
             if cut_in {
                 let said = self.hand_over(call, out);
                 let told = self.told(call, said);
@@ -1284,6 +1291,7 @@ impl Turns {
                     }
                 }
                 if let Some(words) = words {
+                    self.handed_at(clock.now_ms);
                     self.owe(words, out);
                 }
             } else {
@@ -1351,6 +1359,7 @@ impl Turns {
         out.push(Output::Listened { call, told });
         if let Some(words) = words {
             if for_look {
+                self.handed_at(clock.now_ms);
                 self.owe(words, out);
             } else {
                 self.owed = None;

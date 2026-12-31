@@ -82,6 +82,8 @@ VARIABLES
   early,      \* the app: stretches that were a "yes" over its question, still playing
   unkept,     \* history: such a "yes" was not kept
   tooSoon,    \* history: it was handed over before the question had ended
+  sent,       \* the words just went out with a `say`, and a `say` written before the
+              \* agent could read them may still arrive (under 800 ms)
   ink,        \* what became of each drawing: "unasked" (a cut-in `say` that hasn't come),
               \* "none" (it goes with its voice), "kept" (it will be finished without a
               \* word), "drawn", "dropped"
@@ -92,7 +94,7 @@ VARIABLES
 
 dropped == <<text, held, heard, unsaid, named, real, badDrop>>
 quietly == <<unsaid_reply, asked, badHold>>
-asides == <<early, unkept, tooSoon>>
+asides == <<early, unkept, tooSoon, sent>>
 inked == <<ink, objected, toldNot, lateInk, wrongDrop>>
 \* `mumble` is named by itself in the actions that leave it alone.
 vars == <<inked, asides, mumble, quietly, dropped, person, ticks, words, remark, open, sound, waiting, given, agent, aside, hook, deaths, sentence, making, dead, floor,
@@ -110,7 +112,7 @@ Init ==
   /\ pageDead = 0 /\ playing = 0 /\ soft = FALSE /\ over = 0
   /\ line = <<>> /\ told = 0 /\ lost = FALSE
   /\ late = FALSE /\ badStops = {} /\ missed = FALSE /\ wordy = {} /\ talkedOver = FALSE
-  /\ early = {} /\ unkept = FALSE /\ tooSoon = FALSE
+  /\ early = {} /\ unkept = FALSE /\ tooSoon = FALSE /\ sent = FALSE
   /\ ink = [d \in Drawings |-> IF d \in Cuts THEN "unasked" ELSE "none"]
   /\ objected = FALSE /\ toldNot = {} /\ lateInk = FALSE /\ wrongDrop = FALSE
 
@@ -209,7 +211,7 @@ StopTalking ==
        /\ early' = IF answers THEN early \cup {remark} ELSE early
        /\ unkept' = (unkept \/ (answers /\ remark \notin open'))
   /\ UNCHANGED <<mumble, quietly, text, held, heard, unsaid, named, badDrop, ticks, remark, waiting, telling, sentence, making, dead, pageDead, playing, soft, line, over, told, late,
-                 badStops, missed, talkedOver, tooSoon>>
+                 badStops, missed, talkedOver, tooSoon, sent>>
 
 (* Quiet for long enough, or only noise: the remark is finished, and the app  *)
 (* takes its sound. What is being said by then stays.                         *)
@@ -253,7 +255,7 @@ ListenEnds ==
 ListenReturns ==
   /\ agent = "listening" /\ (person = "quiet" \/ Noise) /\ open = {} /\ hook = {} /\ held = {} /\ Ready # {}
   /\ ~Early(Ready)
-  /\ tooSoon' = (tooSoon \/ Early(Ready))
+  /\ tooSoon' = (tooSoon \/ Early(Ready)) /\ sent' = FALSE
   /\ UNCHANGED <<ink, objected, lateInk, wrongDrop>>
   /\ HandOver(Ready) /\ agent' = "away" /\ aside' = "none"
   /\ unsaid_reply' = "owes" /\ asked' = FALSE /\ UNCHANGED badHold
@@ -264,6 +266,7 @@ ListenReturns ==
 (* knows everything that was said. Otherwise it returns what was said. The   *)
 (* agent may call it while its listen waits: calls overlap.                  *)
 SayQueues ==
+  /\ ~sent  \* one written before the words could be read is not an answer to them
   /\ hook = {} /\ held = {} /\ Cardinality(Accepted) < MaxSentences
   /\ waiting = {} /\ open = {} /\ (person = "quiet" \/ floor = "ducked" \/ Noise)
   /\ sentence' = sentence + 1
@@ -308,13 +311,23 @@ SayReturnsWords ==
   /\ HandOver(Ready) /\ Aside
   /\ unsaid_reply' = "owes" /\ asked' = FALSE /\ UNCHANGED badHold
   /\ UNCHANGED <<mumble, text, held, heard, real, badDrop, person, ticks, words, remark, open, sound, hook, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
-  /\ UNCHANGED tooSoon
+  /\ UNCHANGED tooSoon /\ sent' = TRUE
+
+(* A `say` the agent wrote before it could read the words that just went out  *)
+(* (they came less than 800 ms ago) is not an answer to them. It is not       *)
+(* queued and not spoken, and it clears nothing: the words stay owed. It      *)
+(* changes nothing else, so it is the same as the 800 ms passing.             *)
+EarlySay ==
+  /\ sent /\ sent' = FALSE
+  /\ UNCHANGED <<early, unkept, tooSoon>>
+  /\ UNCHANGED <<mumble, quietly, dropped, speech, telling, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
+  /\ UNCHANGED inked
 
 (* The hook is shown the words, prints them, and only then acknowledges.     *)
 HookAsks ==
   /\ agent = "away" /\ hook = {} /\ held = {} /\ Ready # {} /\ hook' = Ready
   /\ ~Early(Ready)
-  /\ tooSoon' = (tooSoon \/ Early(Ready)) /\ UNCHANGED <<early, unkept>>
+  /\ tooSoon' = (tooSoon \/ Early(Ready)) /\ UNCHANGED <<early, unkept, sent>>
   /\ UNCHANGED inked
   /\ UNCHANGED <<mumble, quietly, dropped, speech, given, agent, aside, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
 HookAcks ==
@@ -322,7 +335,7 @@ HookAcks ==
   /\ HandOver(hook) /\ hook' = {} /\ Aside
   /\ unsaid_reply' = "asked" /\ asked' = FALSE /\ UNCHANGED badHold
   /\ UNCHANGED <<mumble, text, held, heard, real, badDrop, person, ticks, words, remark, open, sound, deaths, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
-  /\ UNCHANGED tooSoon
+  /\ UNCHANGED <<tooSoon, sent>>
 HookDies ==
   /\ hook # {} /\ deaths < MaxHookDeaths /\ deaths' = deaths + 1 /\ hook' = {}
   /\ UNCHANGED <<mumble, quietly, dropped, speech, given, agent, aside, sentence, making, dead, floor, chan, page, badStops, missed, wordy, talkedOver>>
@@ -427,11 +440,11 @@ AppLearns ==
 
 Next == StartTalking \/ KeepTalking \/ StopTalking \/ Finish \/ Listen \/ ListenEnds \/ ListenReturns \/ SayQueues \/ SoundReady
         \/ SayReturnsWords \/ HookAsks \/ HookAcks \/ HookDies \/ PageReads \/ SentenceStarts \/ SentenceEnds
-        \/ AppLearns \/ Verdict \/ SayFirst \/ Mumbled \/ ListenMumble \/ KeptDraws
+        \/ AppLearns \/ Verdict \/ SayFirst \/ Mumbled \/ ListenMumble \/ KeptDraws \/ EarlySay
 
 Fairness ==
   /\ SF_vars(StopTalking) /\ SF_vars(Finish) /\ WF_vars(PageReads) /\ WF_vars(SentenceStarts) /\ SF_vars(SoundReady) /\ WF_vars(AppLearns) /\ WF_vars(SentenceEnds) /\ WF_vars(HookAcks)
-  /\ SF_vars(Listen) /\ SF_vars(ListenReturns) /\ SF_vars(Verdict) /\ WF_vars(KeptDraws) /\ WF_vars(ListenEnds)
+  /\ SF_vars(Listen) /\ SF_vars(ListenReturns) /\ SF_vars(Verdict) /\ WF_vars(KeptDraws) /\ WF_vars(ListenEnds) /\ WF_vars(EarlySay)
 Spec == Init /\ [][Next]_vars /\ Fairness
 
 (* ---- the rules --------------------------------------------------------- *)
@@ -441,6 +454,10 @@ NothingToldTwice == \A r \in DOMAIN given : given[r] <= 1
 (* have had no answer. It is ended once for them; after that the agent may   *)
 (* choose to say nothing and listen on.                                      *)
 NeverBothWait == ~(agent = "listening" /\ aside = "owed")
+(* Words that just went out with a `say` are answered by nothing the agent    *)
+(* wrote before it could read them: they stay owed, or a listen was ended to  *)
+(* say so, until the 800 ms are over or other words arrive.                   *)
+EarlySayAnswersNothing == sent => aside # "none"
 (* A sentence that was accepted is played to its end, or thrown away by     *)
 (* real words and named to the agent. On the way there it is never nowhere. *)
 Accounted == \A t \in Accepted :

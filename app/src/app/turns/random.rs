@@ -88,6 +88,9 @@ struct World {
     seed: u64,
     /// Which calls came with a drawing.
     draws: BTreeMap<u64, bool>,
+    /// When each `say` arrived, and when words last went out with one.
+    arrived: BTreeMap<u64, u64>,
+    handed: Option<u64>,
     /// The sentence each drawing began as, by its number now.
     root: BTreeMap<u64, u64>,
     /// What became of each drawing: `drawn` with its voice, `kept`, `dropped`.
@@ -220,6 +223,13 @@ impl World {
                     "seed {seed}: queued over the person"
                 );
                 assert!(self.turns.waiting.is_empty(), "seed {seed}: unheard words");
+                // `EarlySayAnswersNothing` in the model: written before the words could be read.
+                let at = self.arrived.get(call).copied();
+                assert!(
+                    self.handed
+                        .is_none_or(|h| at.is_none_or(|at| at >= h.saturating_add(800))),
+                    "seed {seed}: a say written before the words could be read was queued"
+                );
                 self.to_page.push_back(output.clone());
             }
             Output::CutIn {
@@ -236,6 +246,9 @@ impl World {
                     self.root.insert(*drawing, *drawing);
                 }
                 self.record(*call, told.said.as_ref());
+                if told.said.is_some() {
+                    self.handed = Some(self.clock.now_ms);
+                }
             }
             Output::Listened { call, told } => {
                 if self.listening == Some(*call) {
@@ -529,6 +542,7 @@ impl World {
                 // Not rolled, so that the other rolls fall as they always did.
                 let draws = call.is_multiple_of(2);
                 self.draws.insert(call, draws);
+                self.arrived.insert(call, self.clock.now_ms);
                 self.give(Input::Say {
                     call,
                     text: "one two".to_owned(),

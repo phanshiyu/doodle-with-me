@@ -2,6 +2,7 @@
 
 import { type Obj, flag, list, text } from "./json.ts";
 import type { Run } from "./run.ts";
+import { sleep } from "./run.ts";
 
 export type Draw = Readonly<Record<string, unknown>>;
 
@@ -34,6 +35,9 @@ export const persist = async (run: Run, sentence: string, draw: readonly Draw[],
     const result = await run.tool("say", { text: sentence, draw });
     if (!cutIn(result) && (await run.until(() => run.has(how.until), wait))) return tries;
     if (cutIn(result)) how.onWords?.(saidIn(result));
+    // Reading words and writing the next call takes a model longer than this; the app counts a
+    // `say` that comes sooner as written before the words.
+    if (saidIn(result) !== "") await sleep(1_300);
     // Whoever spoke is dealt with: listen takes their words, then it goes on.
     const heard = await listenFor(run, 2_500);
     if (heard !== undefined) how.onWords?.(saidIn(heard));

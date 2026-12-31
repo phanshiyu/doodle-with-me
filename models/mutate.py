@@ -25,6 +25,7 @@ CASES = [
     ("a stop throws away what it stopped", "/\\ held' = held \\cup {text[n] : n \\in LiveNumbers}", "/\\ held' = held", "Accounted"),
     ("sentences are thrown away without words", "/\\ IF real\n     THEN", "/\\ IF TRUE\n     THEN", "OnlyWordsThrowAway"),
     ("what is thrown away is not named", "/\\ named' = named \\cup unsaid /\\ unsaid' = {}", "/\\ unsaid' = {} /\\ UNCHANGED named", "Accounted"),
+    ("a say written before the words could be read answers them", "SayQueues ==\n  /\\ ~sent  \\* one written before the words could be read is not an answer to them\n", "SayQueues ==\n", "EarlySayAnswersNothing"),
     ("say talks over the person", '/\\ (person = "quiet" \\/ floor = "ducked" \\/ Noise)', "", "NeverTalksOverThem"),
     ("a nod stops the agent", '/\\ (w = "sure" \\/', '/\\ (w \\in {"sure", "nod"} \\/', "NodNeverStops"),
     ("sound without words stops the agent", '/\\ (w = "sure" \\/', "/\\ (w = \"sure\" \\/ (w = \"none\" /\\ ticks' = Patience) \\/", "SoundNeverStops"),

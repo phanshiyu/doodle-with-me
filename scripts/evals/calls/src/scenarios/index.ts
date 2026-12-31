@@ -1,4 +1,5 @@
 import type { Scenario } from "../scenario.ts";
+import { sentTogether } from "./batch.ts";
 import { heap, heapListened } from "./heap.ts";
 import { objectionRightAfterACutoff, remarkIsNoObjection } from "./kept.ts";
 import { mumble } from "./mumble.ts";
@@ -10,6 +11,7 @@ import { arrows, replan, reuse, second, stale } from "./plans.ts";
 export const scenarios: readonly Scenario[] = [
   polite,
   mumble,
+  sentTogether,
   remarkIsNoObjection,
   objectionRightAfterACutoff,
   replan,
