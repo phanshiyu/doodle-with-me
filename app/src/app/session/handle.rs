@@ -1,7 +1,11 @@
 //! The way in to the session, shared by the agent, the page, the hook's door and speech.
 
+use std::sync::Arc;
+
 use tokio::sync::{mpsc, oneshot};
 
+use crate::app::layout;
+use crate::domain::arrange::Arranger;
 use crate::domain::page::FromPage;
 use crate::domain::ports::{Later, SpeechEvent, SpeechSink};
 
@@ -13,14 +17,21 @@ use super::{About, Held, Listened, Looked, Msg, PageOut, Sayed, Started, Took};
 pub(crate) struct Handle {
     inbox: mpsc::Sender<Msg>,
     stop: mpsc::Sender<oneshot::Sender<()>>,
+    /// Sets out new diagrams, if there is one.
+    arranger: Option<Arc<dyn Arranger>>,
 }
 
 impl Handle {
-    pub(super) const fn new(
+    pub(super) fn new(
         inbox: mpsc::Sender<Msg>,
         stop: mpsc::Sender<oneshot::Sender<()>>,
+        arranger: Option<Arc<dyn Arranger>>,
     ) -> Self {
-        Self { inbox, stop }
+        Self {
+            inbox,
+            stop,
+            arranger,
+        }
     }
 
     /// A message to a session that has gone is dropped; its askers then hear the call ended.
@@ -63,8 +74,18 @@ impl Handle {
     }
 
     pub(crate) async fn plan(&self, planning: Planning) -> oneshot::Receiver<Took> {
+        // Asked here and not in the session, which has the voice to keep going meanwhile.
+        let set_out = match (&self.arranger, layout::question(&planning.text)) {
+            (Some(arranger), Some(question)) => arranger.arrange(question).await,
+            _ => None,
+        };
         let (reply, answer) = oneshot::channel();
-        self.send(Msg::Plan { planning, reply }).await;
+        self.send(Msg::Plan {
+            planning,
+            set_out,
+            reply,
+        })
+        .await;
         answer
     }
 

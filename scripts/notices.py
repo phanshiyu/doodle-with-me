@@ -66,6 +66,10 @@ def main():
         print(f"\n{'=' * 78}\n{name}: {licence}\n")
         for file in files:
             print((ROOT / "npm/notices" / file).read_text().strip(), "\n")
+    elk = ROOT / "app/vendor/elkjs"
+    print(f"\n{'=' * 78}\nELK (sets out new diagrams): EPL-2.0\n")
+    print((elk / "README.md").read_text().strip(), "\n")
+    print((elk / "LICENSE.md").read_text().strip(), "\n")
     for name, version, licence, found in [*crates(), *page()]:
         print(f"\n{'=' * 78}\n{name} {version}: {licence or 'see below'}\n")
         print("\n\n".join(found) if found else "(The package carries no licence text of its own.)")

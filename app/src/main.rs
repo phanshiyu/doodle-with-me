@@ -22,6 +22,7 @@ mod app {
 }
 mod scene;
 mod infra {
+    pub(crate) mod elk;
     pub(crate) mod files;
     pub(crate) mod speech;
 }
@@ -39,10 +40,11 @@ use tokio::sync::mpsc;
 
 use crate::alone::{bridge, hook, setup};
 use crate::app::session::{self, Call, Handle, Outside};
+use crate::domain::arrange::Arranger;
 use crate::domain::hook::Greeting;
 use crate::domain::ports::{Later, Running};
 use crate::edge::{agent, cut_in, page};
-use crate::infra::{files, speech};
+use crate::infra::{elk, files, speech};
 
 /// The longest line the agent may send.
 const MOST_LINE: u64 = 1 << 20;
@@ -191,6 +193,10 @@ struct World {
 }
 
 impl Outside for World {
+    fn arranger(&self) -> Option<Arc<dyn Arranger>> {
+        Some(Arc::new(elk::Elk::default()))
+    }
+
     fn open(&mut self, session: Handle) -> Result<Call, String> {
         let Some(models) = self.options.models.clone() else {
             return Err(

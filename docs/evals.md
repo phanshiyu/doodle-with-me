@@ -129,6 +129,8 @@ Beta 11 against beta 12, on 31 December 2026 (release build):
 
 The other two diagrams of the set (Home screen and like, Town cat and pie) had none before and have none now. 300 random graphs of 4 to 35 parts: 246 had two arrows under 24 px for 40 px or more in beta 11, 1 has now, none have parts on each other, none are refused.
 
+**Crossed arrows.** With ELK setting out what is new, on 1 January 2027: the 12 diagrams together went from 25 crossed pairs to 19, and the 300 random graphs from 2,176 to 386, in the same room. The tests allow 25 and 500. The largest plan takes 0.4 s (0.06 s before).
+
 **What it doesn't show.** The count is of lines in the layout. It doesn't say the picture is good: the airline diagram still has long arrows that cross areas on the way round, and a part with many arrows is now taller. A call that draws lines too close by hand is not refused yet.
 
 ## The voice

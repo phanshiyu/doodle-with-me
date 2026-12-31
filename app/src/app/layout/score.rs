@@ -36,11 +36,30 @@ fn zoom_of(all: Rect) -> f64 {
 /// How much larger a folded layout has to be shown to count.
 const FOLD_GAIN: f64 = 1.15;
 
+/// How much smaller a clearer layout may be shown, and one with at most half the tangles.
+const LEAST_ZOOM: f64 = 0.7;
+const LEAST_ZOOM_HALVED: f64 = 0.6;
+
 impl Score {
     /// Whether a folded layout with its parts in this much room could count as better than
     /// this one. Its arrows only take more.
     pub(super) fn could_gain(&self, parts: Rect) -> bool {
         zoom_of(parts) >= self.zoom * FOLD_GAIN
+    }
+
+    /// Whether this layout is easier to follow than `other`: no more words that can't be read,
+    /// fewer tangles, or as few with shorter arrows, and not shown much smaller.
+    pub(super) fn clearer_than(&self, other: &Self) -> bool {
+        let halved = self.tangles.saturating_mul(2) <= other.tangles && other.tangles > 2;
+        let least = if halved {
+            LEAST_ZOOM_HALVED
+        } else {
+            LEAST_ZOOM
+        };
+        self.buried <= other.buried
+            && self.zoom >= other.zoom * least
+            && (self.tangles < other.tangles
+                || (self.tangles == other.tangles && self.arrows < other.arrows))
     }
 
     /// Whether all of it can be shown on the screen with its words large enough to read.

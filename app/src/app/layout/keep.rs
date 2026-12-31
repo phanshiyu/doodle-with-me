@@ -136,6 +136,7 @@ impl Board<'_> {
             width: spot.width,
             height: spot.height,
             area: Some(area),
+            still: false,
             counted: false,
         });
         let with = Input {

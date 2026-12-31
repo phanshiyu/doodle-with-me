@@ -11,12 +11,14 @@ mod seeing;
 #[cfg(test)]
 mod tests;
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tokio::sync::{mpsc, oneshot};
 
 use crate::app::layout::Book;
 use crate::app::turns::{Clock, Turns};
+use crate::domain::arrange::{Answer, Arranger};
 use crate::domain::page::{Activity, FromPage, ToPage};
 use crate::domain::ports::{Journal, Running, Speech, SpeechEvent};
 use crate::domain::talk::{Look, Looking, News, Planning, Reason, Stock, Told, Want};
@@ -50,6 +52,11 @@ pub(crate) trait Outside: Send + 'static {
     ///
     /// A sentence for the agent, when the call cannot be opened.
     fn open(&mut self, session: Handle) -> Result<Call, String>;
+
+    /// Who sets out new diagrams. Without one we do it ourselves.
+    fn arranger(&self) -> Option<Arc<dyn Arranger>> {
+        None
+    }
 }
 
 /// What goes to the page's socket.
@@ -156,6 +163,7 @@ pub(crate) enum Msg {
     },
     Plan {
         planning: Planning,
+        set_out: Option<Answer>,
         reply: oneshot::Sender<Took>,
     },
     Look {
@@ -221,7 +229,7 @@ struct Session<O> {
 pub(crate) fn run<O: Outside>(outside: O) -> (Handle, tokio::task::JoinHandle<()>) {
     let (sender, mut inbox) = mpsc::channel(MOST_WAITING);
     let (stop, mut stopping) = mpsc::channel::<oneshot::Sender<()>>(1);
-    let handle = Handle::new(sender, stop);
+    let handle = Handle::new(sender, stop, outside.arranger());
     let mut session = Session {
         outside,
         handle: handle.clone(),

@@ -2,11 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::domain::arrange::{Answer, Question};
 use crate::domain::page::{Colour, Head, Kind};
 use crate::scene::{CELL, Cell, Cells, Point, Rect, ThingKind, path_of, pixel};
 
 use super::areas::{self, Variant};
 use super::doc::{Body, Doc, Edge, Graph, Node, NodeShape};
+use super::elk;
 use super::fold;
 use super::geometry::{FONT, count, letters, room, step, wrap};
 use super::graph::{self, End, Frame, Input, Link, Part, Placed};
@@ -38,6 +40,17 @@ pub(crate) struct Was {
     pub(crate) pins: BTreeMap<String, Rect>,
     /// The row of each part of a graph folded into rows, by key.
     pub(crate) rows: BTreeMap<String, usize>,
+    /// The arrows whose ends are where the plan had them, by key.
+    pub(crate) ways: BTreeMap<String, Way>,
+    /// How ELK would set all of it out from nothing, if it was asked.
+    pub(crate) set_out: Option<Answer>,
+}
+
+/// An arrow as it was: its points, and its words in lines.
+#[derive(Debug, Clone)]
+pub(crate) struct Way {
+    pub(crate) path: Vec<Point>,
+    pub(crate) label: String,
 }
 
 /// The places a plan itself fixes, by key.
@@ -105,6 +118,10 @@ fn size(node: &Node) -> (f64, f64) {
 /// The size of each node. Those that stand side by side as copies of one another, in the same
 /// area with the same shape and the same things before and after, are all as large as the
 /// largest. A node outside any area has its own size.
+const fn keeps_its_size(shape: NodeShape) -> bool {
+    matches!(shape, NodeShape::Start | NodeShape::End | NodeShape::Text)
+}
+
 fn sizes(graph: &Graph, was: &Was) -> Vec<(f64, f64)> {
     let across = graph.direction.across();
     let mut sizes = alike_sizes(graph);
@@ -114,10 +131,7 @@ fn sizes(graph: &Graph, was: &Was) -> Vec<(f64, f64)> {
             continue;
         }
         // Dots and words stay as they are.
-        if matches!(
-            node.shape,
-            NodeShape::Start | NodeShape::End | NodeShape::Text
-        ) {
+        if keeps_its_size(node.shape) {
             continue;
         }
         let leaving = graph
@@ -258,6 +272,7 @@ fn input(graph: &Graph, most: usize, countable: bool, was: &Was) -> Input {
                 width,
                 height,
                 area: node.area,
+                still: keeps_its_size(node.shape),
                 counted: node.count.is_some(),
             })
             .collect(),
@@ -290,6 +305,62 @@ fn input(graph: &Graph, most: usize, countable: bool, was: &Was) -> Input {
                 })
             })
             .collect(),
+    }
+}
+
+/// What ELK is asked about a diagram, if it is of a kind with parts and arrows and none of its
+/// parts has a cell of its own.
+pub(super) fn question(doc: &Doc) -> Option<Question> {
+    let (graph, countable) = match &doc.body {
+        Body::Flow(graph) => (graph, true),
+        Body::State(graph) | Body::Tables(graph) => (graph, false),
+        _ => return None,
+    };
+    if graph.edges.is_empty() || !fixed(doc).is_empty() {
+        return None;
+    }
+    let input = input(graph, ARROW_WORDS, countable, &Was::default());
+    Some(elk::question(&input))
+}
+
+/// The diagram as ELK set it out, if it did.
+fn set_out(graph: &Graph, origin: Point, was: &Was, countable: bool) -> Option<Built> {
+    let input = input(graph, ARROW_WORDS, countable, was);
+    let (placed, mut laid) = elk::read(&input, was.set_out.as_ref()?, |i, at| {
+        let link = input.links.get(i);
+        let before = input.links.iter().take(i);
+        round(
+            at,
+            before
+                .filter(|l| link.is_some_and(|link| l.from == link.from && l.to == link.to))
+                .count(),
+        )
+    })?;
+    // To the cell nearest the origin, the arrows with their parts.
+    let first = placed.parts.first().copied()?;
+    let placed = at_origin(placed, origin);
+    let now = placed.parts.first().copied()?;
+    for arrow in &mut laid {
+        for point in &mut arrow.path {
+            *point = (point.0 + now.x - first.x, point.1 + now.y - first.y);
+        }
+    }
+    Some(built(graph, &input, &placed, was, Some(&laid)))
+}
+
+/// Of our own layout and ELK's, the one to take: no faults first, then fewer tangles, as long as
+/// it isn't shown much smaller.
+fn better(ours: Built, theirs: Built, countable: bool) -> Built {
+    let faults = |made: &Built| weight(&breaks(made, countable));
+    let (our_faults, their_faults) = (faults(&ours), faults(&theirs));
+    let (our_score, their_score) = (score_of(&ours), score_of(&theirs));
+    if their_faults > our_faults {
+        return ours;
+    }
+    if their_faults < our_faults || their_score.clearer_than(&our_score) {
+        theirs
+    } else {
+        ours
     }
 }
 
@@ -659,11 +730,7 @@ fn arrow_piece(
     mark.tail = Some(edge.tail);
     mark.head = Some(edge.head);
     let arrow = format!("{} -> {}", one.name, other.name);
-    let mut drawn = Piece::new(
-        format!("edge:{}>{}#{}", edge.from, edge.to, nth),
-        names.take(&arrow),
-        mark,
-    );
+    let mut drawn = Piece::new(edge_key(edge, nth), names.take(&arrow), mark);
     if !edge.label.is_empty() && letters(&edge.label) > 1 {
         drawn.aliases.push(edge.label.clone());
     }
@@ -1144,6 +1211,15 @@ pub(super) fn pieces(graph: &Graph, origin: Point, was: &Was, countable: bool) -
     if graph.areas.is_empty() && !kept(graph, was).any() && was.pins.is_empty() {
         chosen = fitted(graph, origin, was, countable, chosen);
     }
+    if !kept(graph, was).any()
+        && was.pins.is_empty()
+        && let Some(theirs) = set_out(graph, origin, was, countable)
+    {
+        let theirs = mended_well(graph, was, countable, tidied(theirs, was, countable));
+        chosen = better(chosen, theirs, countable);
+    } else if let Some(theirs) = grown(graph, was, countable, &chosen) {
+        chosen = better(chosen, theirs, countable);
+    }
     told(chosen.nodes, chosen.edges, chosen.keys)
 }
 
@@ -1351,6 +1427,147 @@ fn mended(
     breaks(&again, countable).is_empty().then_some(again)
 }
 
+/// What arrows on tracks keep off.
+fn solid(graph: &Graph, was: &Was, countable: bool, placed: &Placed) -> Solid {
+    Solid {
+        numbers: graph
+            .nodes
+            .iter()
+            .zip(&placed.parts)
+            .map(|(node, at)| (countable || node.count.is_some()).then(|| count_at(*at)))
+            .collect(),
+        stacked: graph
+            .nodes
+            .iter()
+            .map(|n| countable || n.count.is_some())
+            .collect(),
+        rounded: graph
+            .nodes
+            .iter()
+            .map(|n| {
+                matches!(
+                    n.shape,
+                    NodeShape::Cloud
+                        | NodeShape::Circle
+                        | NodeShape::Decision
+                        | NodeShape::Person
+                        | NodeShape::Start
+                        | NodeShape::End
+                )
+            })
+            .collect(),
+        names: graph.areas.iter().map(|a| a.title.clone()).collect(),
+        theirs: was.theirs.clone(),
+    }
+}
+
+/// The arrows to lay, and the room their words take.
+fn wanted(graph: &Graph, placed: &Placed) -> Vec<Wanted> {
+    joined(graph, placed)
+        .into_iter()
+        .map(|(edge, from, to)| {
+            let words = |most| {
+                let (width, height) = room(&wrap(&edge.label, most), FONT);
+                (AIR.mul_add(2.0, width), AIR.mul_add(2.0, height))
+            };
+            Wanted {
+                from,
+                to,
+                words: (!edge.label.is_empty()).then(|| [words(ARROW_WORDS), words(NARROW_WORDS)]),
+            }
+        })
+        .collect()
+}
+
+/// The key of each arrow whose two ends are there.
+fn edge_keys(graph: &Graph, placed: &Placed) -> Vec<String> {
+    let mut seen: BTreeMap<(End, End), u32> = BTreeMap::new();
+    joined(graph, placed)
+        .into_iter()
+        .map(|(edge, from, to)| {
+            let nth = seen.entry((from.min(to), from.max(to))).or_insert(0);
+            *nth = nth.saturating_add(1);
+            edge_key(edge, *nth)
+        })
+        .collect()
+}
+
+fn edge_key(edge: &Edge, nth: u32) -> String {
+    format!("edge:{}>{}#{nth}", edge.from, edge.to)
+}
+
+/// A grown diagram with every arrow left as it was whose two ends are where they were, and only
+/// the others laid, round those.
+fn grown(graph: &Graph, was: &Was, countable: bool, made: &Built) -> Option<Built> {
+    let placed = &made.placed;
+    let there = |key: &str| {
+        let now = made.nodes.get(key).map(Piece::rect);
+        now.is_some() && now == was.rects.get(key).copied()
+    };
+    let stay: Vec<Option<tracks::Kept>> = edge_keys(graph, placed)
+        .iter()
+        .zip(joined(graph, placed))
+        .map(|(key, (edge, from, to))| {
+            let way = was.ways.get(key)?;
+            let end = |end: End| match end {
+                End::Node(n) => graph.nodes.get(n).map(|n| node_key(&n.id)),
+                End::Area(a) => graph.areas.get(a).map(|a| area_key(&a.id)),
+            };
+            let same = [ARROW_WORDS, NARROW_WORDS]
+                .iter()
+                .any(|&most| wrap(&edge.label, most) == way.label);
+            (same && there(&end(from)?) && there(&end(to)?)).then(|| tracks::Kept {
+                path: way.path.clone(),
+                words: (!way.label.is_empty()).then(|| words_at(&way.path, &way.label)),
+            })
+        })
+        .collect();
+    if !stay.iter().any(Option::is_some) {
+        return None;
+    }
+    let input = input(graph, ARROW_WORDS, countable, was);
+    let laid = if stay.iter().all(Option::is_some) {
+        stay.iter()
+            .flatten()
+            .map(|kept| Laid {
+                path: kept.path.clone(),
+                narrow: false,
+            })
+            .collect()
+    } else {
+        let (solid, wanted) = (solid(graph, was, countable, placed), wanted(graph, placed));
+        tracks::lay_round(&input, placed, &solid, &wanted, &stay)?
+    };
+    let laid: Vec<Laid> = edge_keys(graph, placed)
+        .iter()
+        .zip(laid)
+        .zip(&stay)
+        .map(|((key, laid), kept)| {
+            let label = kept.as_ref().and_then(|_| Some(&was.ways.get(key)?.label));
+            let narrow = label.map_or(laid.narrow, |l| {
+                l.lines().all(|line| letters(line) <= NARROW_WORDS)
+            });
+            Laid { narrow, ..laid }
+        })
+        .collect();
+    let again = built(graph, &input, placed, was, Some(&laid));
+    // One that stayed may be in the way of what is new, and is then laid again.
+    Some(mended_well(graph, was, countable, again))
+}
+
+/// Only the arrows at fault laid again, where that helps.
+fn mended_well(graph: &Graph, was: &Was, countable: bool, made: Built) -> Built {
+    if breaks(&made, countable).is_empty() {
+        return made;
+    }
+    let input = input(graph, ARROW_WORDS, countable, was);
+    let (solid, wanted) = (
+        solid(graph, was, countable, &made.placed),
+        wanted(graph, &made.placed),
+    );
+    mended(graph, &input, was, countable, &made, &solid, &wanted).unwrap_or(made)
+}
+
 /// The layout as it is if it keeps every promise. Else first with a little more room, which
 /// keeps its shape, and then with its arrows laid on tracks, given all the room that takes.
 /// Parts that are where they were stay there.
@@ -1379,50 +1596,8 @@ fn kept_promises(graph: &Graph, was: &Was, countable: bool, made: Built) -> Buil
             }
         }
     }
-    let solid = Solid {
-        numbers: graph
-            .nodes
-            .iter()
-            .zip(&made.placed.parts)
-            .map(|(node, at)| (countable || node.count.is_some()).then(|| count_at(*at)))
-            .collect(),
-        stacked: graph
-            .nodes
-            .iter()
-            .map(|n| countable || n.count.is_some())
-            .collect(),
-        rounded: graph
-            .nodes
-            .iter()
-            .map(|n| {
-                matches!(
-                    n.shape,
-                    NodeShape::Cloud
-                        | NodeShape::Circle
-                        | NodeShape::Decision
-                        | NodeShape::Person
-                        | NodeShape::Start
-                        | NodeShape::End
-                )
-            })
-            .collect(),
-        names: graph.areas.iter().map(|a| a.title.clone()).collect(),
-        theirs: was.theirs.clone(),
-    };
-    let wanted: Vec<Wanted> = joined(graph, &made.placed)
-        .into_iter()
-        .map(|(edge, from, to)| {
-            let words = |most| {
-                let (width, height) = room(&wrap(&edge.label, most), FONT);
-                (AIR.mul_add(2.0, width), AIR.mul_add(2.0, height))
-            };
-            Wanted {
-                from,
-                to,
-                words: (!edge.label.is_empty()).then(|| [words(ARROW_WORDS), words(NARROW_WORDS)]),
-            }
-        })
-        .collect();
+    let solid = solid(graph, was, countable, &made.placed);
+    let wanted = wanted(graph, &made.placed);
     // Then only the arrows at fault go on tracks, round those that are well as they are.
     if let Some(again) = mended(graph, &input, was, countable, &made, &solid, &wanted) {
         return again;

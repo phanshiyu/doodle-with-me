@@ -8,7 +8,7 @@ use std::time::Instant;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::app::layout::Book;
+use crate::app::layout::{self, Book};
 use crate::domain::page::{Stroke, ToPage, Word};
 use crate::domain::talk::{Planning, Want, Wanted};
 use crate::scene::{fake_page, path_of};
@@ -77,7 +77,9 @@ impl Call {
             title: None,
             place: None,
         };
-        let stock = self.book.plan(&self.scene, &planning);
+        // As in a call.
+        let set_out = layout::question(text).and_then(layout::tests::elk_now);
+        let stock = self.book.take_in(&self.scene, &planning, set_out);
         assert!(stock.is_ok(), "{name}: {stock:?}");
         let stock = stock.unwrap_or_default();
         let unread: Vec<&String> = stock

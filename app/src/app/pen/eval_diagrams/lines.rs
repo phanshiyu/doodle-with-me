@@ -9,12 +9,13 @@
 //! - no arrow through an area it has no part in where a way round is at most half as long again;
 //! - no words within 8 px of another arrow or a thing;
 //! - words stand on their own arrow;
+//! - at most 25 pairs of arrows cross in all of them together, with ELK setting out what is new;
 //! - the area of a diagram grows by at most 15% on the middle of the diagrams, 30% at worst,
 //!   against what beta 11 laid out (`BEFORE_AREA`);
 //! - a plan of 40 parts and 40 arrows is laid out in 150 ms at most in a release build.
 
 use super::*;
-use crate::scene::{Close, Crowded, Measure, Thing, crowded_with, measure};
+use crate::scene::{Close, Crowded, Measure, Thing, crossings, crowded_with, measure};
 
 const WISHED: f64 = 32.0;
 
@@ -125,6 +126,8 @@ const BEFORE_AREA: &[(&str, f64)] = &[
 struct Row {
     name: String,
     measure: Measure,
+    /// Pairs of arrows that cross.
+    crossings: usize,
     parts: usize,
     area: f64,
     millis: f64,
@@ -144,6 +147,7 @@ fn row(name: &str, call: &Call, millis: f64) -> Row {
     Row {
         name: name.to_owned(),
         measure: measure(&things),
+        crossings: crossings(&things, &[]).len(),
         parts: things.iter().filter(|t| t.kind.solid()).count(),
         area: diagram_area(&call.scene),
         millis,
@@ -213,16 +217,17 @@ fn rows() -> Details {
 
 fn table(rows: &[Row]) -> String {
     let mut lines = vec![
-        "diagram                        parts arrows  close_pairs  close_px  under_32  beside  through  avoidable  words_near  words_off  area_kpx2  plan_ms"
+        "diagram                        parts arrows  crossings  close_pairs  close_px  under_32  beside  through  avoidable  words_near  words_off  area_kpx2  plan_ms"
             .to_owned(),
     ];
     for r in rows {
         let m = r.measure;
         lines.push(format!(
-            "{:<30} {:>5} {:>6} {:>12} {:>9.0} {:>9} {:>7} {:>8} {:>10} {:>11} {:>10} {:>10.0} {:>8.0}",
+            "{:<30} {:>5} {:>6} {:>10} {:>12} {:>9.0} {:>9} {:>7} {:>8} {:>10} {:>11} {:>10} {:>10.0} {:>8.0}",
             r.name,
             r.parts,
             m.arrows,
+            r.crossings,
             m.close_pairs,
             m.close_px,
             m.wish_pairs,
@@ -326,6 +331,8 @@ fn eval_diagrams_lines() {
         "the diagrams grew by {middle:.2} in the middle and {worst:.2} at worst"
     );
     assert!(faults.is_empty(), "{}", faults.join("\n"));
+    let crossed: usize = rows.iter().map(|r| r.crossings).sum();
+    assert!(crossed <= 25, "{crossed} pairs of arrows cross");
 }
 
 /// The counts of boards saved as `board.json`, listed one to a line in `target/boards.txt`: for

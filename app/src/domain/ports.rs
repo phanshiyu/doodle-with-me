@@ -6,7 +6,9 @@ use std::pin::Pin;
 use super::page::{Shape, Who, Word};
 
 /// A future behind a trait object.
-pub(crate) type Later<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+pub(crate) type Later<'a> = Soon<'a, ()>;
+/// The same, with something to give back.
+pub(crate) type Soon<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Why speech is gone for good. A fixed code and a sentence for the agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

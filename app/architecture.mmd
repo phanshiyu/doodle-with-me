@@ -28,6 +28,7 @@ flowchart TB
   end
   subgraph infra["5 Outside world"]
     speech["speech: starts the speech process, talks to it and restarts it"]
+    elk["elk: has a new diagram set out by ELK in the JavaScript runner of macOS; sizes in, places out"]
     files["files: keeps the session in .doodle-with-me as it happens"]
   end
   subgraph core["6 Core"]
@@ -42,6 +43,7 @@ flowchart TB
   main --> setup
   main --> session
   main --> speech
+  main --> elk
   main --> files
   main --> domain
   agent --> session
@@ -68,6 +70,7 @@ flowchart TB
   notes -.-> domain
   scene --> domain
   speech --> domain
+  elk --> domain
   files --> domain
 
   %% order: entry > edge > app > state > infra > core
@@ -87,6 +90,7 @@ flowchart TB
   %% map layout: src/app/layout/
   %% map scene: src/scene/
   %% map speech: src/infra/speech/
+  %% map elk: src/infra/elk/
   %% map files: src/infra/files/
   %% map domain: src/domain/
   %% packages main: tokio, tracing, tracing_subscriber, thiserror
@@ -103,5 +107,6 @@ flowchart TB
   %% packages notes:
   %% packages scene:
   %% packages speech: tokio, doodle_speech_protocol, tracing
+  %% packages elk: tokio, serde_json, getrandom, thiserror, tracing
   %% packages files: serde, serde_json, tracing
   %% packages domain: serde

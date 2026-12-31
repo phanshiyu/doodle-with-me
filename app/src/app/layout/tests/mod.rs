@@ -10,8 +10,10 @@ use super::promises;
 use super::*;
 use crate::domain::page::Colour;
 use crate::domain::talk::Planning;
+pub(crate) use crate::infra::elk::now as elk_now;
 use crate::scene::{Point, path_of};
 
+mod elk;
 mod fold;
 pub(crate) mod random;
 mod rules;
@@ -994,21 +996,26 @@ fn a_diagram_stands_an_empty_cell_from_the_next() {
 }
 
 /// 300 graphs of 4 to 35 parts: under 3% may have two arrows closer than 24 px for 40 px or more,
-/// or parts lying on each other, and none may be refused.
+/// or parts lying on each other, and none may be refused. ELK sets them out as in a call, and at
+/// most 500 pairs of arrows may cross: ours alone has over 2,000.
 #[test]
 fn few_random_graphs_have_crowded_arrows() {
     let (mut crowded, mut lying, mut refused) = (0_usize, 0_usize, 0_usize);
+    let mut crossed = 0_usize;
     let mut close: Vec<String> = Vec::new();
     for seed in 0..300_u64 {
         let parts = usize::try_from(seed % 32).unwrap_or(0).saturating_add(4);
         let text = Random::new(seed).flowchart_of(parts);
         let mut book = Book::default();
-        if let Err(why) = book.plan(&Scene::default(), &planning("d", &text)) {
+        let set_out = question(&text).and_then(elk_now);
+        if let Err(why) = book.take_in(&Scene::default(), &planning("d", &text), set_out) {
             refused = refused.saturating_add(1);
             close.push(format!("seed {seed} refused: {why}"));
             continue;
         }
-        let found = crate::scene::measure(&sketch(pieces(&book)).things());
+        let things = sketch(pieces(&book)).things();
+        let found = crate::scene::measure(&things);
+        crossed = crossed.saturating_add(crossings(&things, &[]).len());
         if found.close_pairs > 0 {
             crowded = crowded.saturating_add(1);
             let which: Vec<String> =
@@ -1031,12 +1038,13 @@ fn few_random_graphs_have_crowded_arrows() {
     assert!(
         writeln!(
             std::io::stdout(),
-            "300 random graphs: {crowded} with crowded arrows, {lying} with parts on each other, {refused} refused\n{}",
+            "300 random graphs: {crowded} with crowded arrows, {lying} with parts on each other, {refused} refused, {crossed} crossings\n{}",
             close.join("\n")
         )
         .is_ok()
     );
     assert_eq!(refused, 0, "plans refused");
+    assert!(crossed <= 500, "{crossed} pairs of arrows cross");
     assert!(
         crowded.saturating_add(lying).saturating_mul(100) <= 3 * 300,
         "{crowded} graphs with crowded arrows and {lying} with parts on each other, of 300"

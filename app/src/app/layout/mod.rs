@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::domain::arrange::{Answer, Question};
 use crate::domain::page::Mark;
 use crate::domain::talk::{Place, Planning, Side, Stock};
 use crate::scene::{
@@ -22,6 +23,7 @@ mod areas;
 mod charts;
 mod clear;
 mod doc;
+mod elk;
 mod fold;
 mod gate;
 mod geometry;
@@ -517,6 +519,11 @@ pub(crate) fn sketch(pieces: &[Piece]) -> Scene {
     scene
 }
 
+/// What to ask about a plan before it is taken in, if anything.
+pub(crate) fn question(text: &str) -> Option<Question> {
+    nodes::question(&read::read(text).0)
+}
+
 fn arranged(doc: &Doc, origin: (f64, f64), was: &Was) -> Vec<Piece> {
     let mut pieces = match &doc.body {
         Body::Flow(g) => nodes::pieces(g, origin, was, true),
@@ -779,9 +786,20 @@ impl Book {
         ))
     }
 
+    /// A plan that nobody was asked to set out.
+    #[cfg(test)]
+    pub(crate) fn plan(&mut self, scene: &Scene, planning: &Planning) -> Result<Stock, String> {
+        self.take_in(scene, planning, None)
+    }
+
     /// Takes a plan in: lays it out, keeping what is there where it is, and says what it found.
     /// Nothing is drawn.
-    pub(crate) fn plan(&mut self, scene: &Scene, planning: &Planning) -> Result<Stock, String> {
+    pub(crate) fn take_in(
+        &mut self,
+        scene: &Scene,
+        planning: &Planning,
+        set_out: Option<Answer>,
+    ) -> Result<Stock, String> {
         let name = planning.name.trim();
         if name.is_empty() {
             return Err("a diagram needs a name".to_owned());
@@ -810,6 +828,7 @@ impl Book {
             was.rects.insert(key.clone(), *rect);
         }
         was.pins.clone_from(&pins);
+        was.set_out = set_out;
         let mut pieces = old.map_or_else(
             || self.fresh(scene, &doc, planning.place.as_ref(), &was),
             |old| again(old, &doc, &was),
@@ -1141,11 +1160,33 @@ fn was(diagram: &Diagram, scene: &Scene) -> Was {
         .iter()
         .filter_map(|p| Some((p.key.clone(), p.row?)))
         .collect();
+    let in_place = |key: &String| {
+        let planned = diagram.piece(key).map(Piece::rect);
+        planned.is_some() && planned == diagram.place(key, scene)
+    };
+    let ways = diagram
+        .pieces
+        .iter()
+        .filter(|p| {
+            p.ends
+                .as_ref()
+                .is_some_and(|ends| ends.iter().all(in_place))
+        })
+        .map(|p| {
+            let way = nodes::Way {
+                path: path_of(&p.mark),
+                label: p.mark.label.clone(),
+            };
+            (p.key.clone(), way)
+        })
+        .collect();
     Was {
         rects,
         theirs,
         pins: BTreeMap::new(),
         rows,
+        ways,
+        set_out: None,
     }
 }
 

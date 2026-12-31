@@ -29,7 +29,9 @@ This build of Chatterbox puts no watermark in the sound, so nothing marks what i
 
 ## Inside the programs
 
-The package for your computer carries `THIRD-PARTY-NOTICES.txt` with every licence text: the Rust crates (MIT, Apache-2.0, ISC and BSD), the packages in the board page, Excalidraw among them (MIT), ONNX Runtime (MIT) and the Silero model. `scripts/notices.py` makes it from what was built.
+The package for your computer carries `THIRD-PARTY-NOTICES.txt` with every licence text: the Rust crates (MIT, Apache-2.0, ISC and BSD), the packages in the board page, Excalidraw among them (MIT), ONNX Runtime (MIT), the Silero model and ELK. `scripts/notices.py` makes it from what was built.
+
+ELK sets out new diagrams. It is the unchanged file from [elkjs](https://github.com/kieler/elkjs) 0.12.2, under the Eclipse Public License 2.0. The file, its licence and where to get the source are in [`app/vendor/elkjs`](../app/vendor/elkjs/README.md).
 
 ## Fonts in the board
 

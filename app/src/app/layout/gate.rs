@@ -48,6 +48,8 @@ pub(super) fn held(old: &Diagram, scene: &Scene, was: &Was, doc: Option<&Doc>) -
             |doc| nodes::fixed(doc).into_iter().collect(),
         ),
         rows: BTreeMap::new(),
+        ways: BTreeMap::new(),
+        set_out: was.set_out.clone(),
     };
     held.pins.extend(
         was.rects

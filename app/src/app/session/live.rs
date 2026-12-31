@@ -7,6 +7,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::app::pen::{self, Planned};
 use crate::app::turns::{Draws, Input, Output};
+use crate::domain::arrange::Answer;
 use crate::domain::page::{Activity, CallState, FromPage, ToPage, Who, Word};
 use crate::domain::ports::{SpeechEvent, SpeechLost};
 
@@ -185,8 +186,12 @@ impl<O: Outside> Session<O> {
                 reply,
             } => self.say(call, text, (boxes, reasons), reply),
             Msg::Look { call, asked, reply } => self.look(call, asked, reply),
-            Msg::Plan { planning, reply } => {
-                reply.send(self.plan(&planning)).ok();
+            Msg::Plan {
+                planning,
+                set_out,
+                reply,
+            } => {
+                reply.send(self.plan(&planning, set_out)).ok();
             }
             Msg::End { done } => {
                 self.end().await;
@@ -404,7 +409,7 @@ impl<O: Outside> Session<O> {
     }
 
     /// Lays a diagram out. Nothing is drawn: the pen does that, a part at a time.
-    fn plan(&mut self, planning: &Planning) -> Took {
+    fn plan(&mut self, planning: &Planning, set_out: Option<Answer>) -> Took {
         if self.live.is_none() {
             return if self.ended {
                 Took::Ended
@@ -412,7 +417,7 @@ impl<O: Outside> Session<O> {
                 Took::Refused("no call is open; call start first".to_owned())
             };
         }
-        match self.book.plan(&self.scene, planning) {
+        match self.book.take_in(&self.scene, planning, set_out) {
             Ok(mut stock) => {
                 for (rule, times) in &stock.broke {
                     tracing::warn!(rule, times, "a layout could not keep a promise");
