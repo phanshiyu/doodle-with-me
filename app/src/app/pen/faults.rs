@@ -106,6 +106,15 @@ fn judge(
         if fault.rule == "overlap" && fault.ids.iter().any(|id| scene.is_placed(id)) {
             continue;
         }
+        // The same for any fault that comes from where they put a thing: an edit of what is on it
+        // goes through. A new thing or arrow of the agent's laid on it is not that, so it is
+        // still refused.
+        let touched_here = || fault.ids.iter().filter(|id| touched.contains(*id));
+        if fault.ids.iter().any(|id| scene.is_placed(id))
+            && touched_here().all(|id| scene.is_placed(id))
+        {
+            continue;
+        }
         let excused = if fault.rule == "loose_end" {
             loose_excused(&fault, after, &given)
         } else {

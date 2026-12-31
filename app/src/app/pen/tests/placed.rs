@@ -3,7 +3,7 @@
 use super::super::check_call;
 use super::*;
 use crate::domain::talk::Edit;
-use crate::scene::{MOST_LISTED, Plans, own, pixel};
+use crate::scene::{MOST_LISTED, Plans, cells_of, own, pixel};
 
 /// What is wrong with the agent's own drawing, as sentences.
 fn lines_of(scene: &Scene) -> Vec<String> {
@@ -272,4 +272,91 @@ fn tidying_what_they_put_needs_them_to_have_asked() {
     let notes = say_on(&mut scene, &mut book, &mut ids, &[tidy]);
     assert!(notes.iter().any(|n| n.contains("they put")), "{notes:?}");
     assert_eq!(Rect::of(&mark_of(&scene, "Needs")), at);
+}
+
+/// A server and a cache joined by an arrow, and a list the person dragged to lie just above that
+/// arrow, so that a longer list would touch it.
+fn list_over_an_arrow() -> (Scene, Book, impl FnMut() -> String) {
+    let (mut scene, mut book, mut ids) = (Scene::default(), Book::default(), numbered());
+    say_on(
+        &mut scene,
+        &mut book,
+        &mut ids,
+        &[
+            thing("Server", Some((Side::At, "B3"))),
+            thing("Cache", Some((Side::At, "H3"))),
+            arrow("Server", "Cache", ""),
+            list_want(),
+        ],
+    );
+    let line = scene
+        .things()
+        .into_iter()
+        .find(|t| t.kind.joins())
+        .map(|t| t.rect);
+    assert!(line.is_some(), "no arrow drawn");
+    let line = line.unwrap_or_default();
+    let list = Rect::of(&mark_of(&scene, "Needs"));
+    // Its foot a hand's breadth above the arrow, in the middle of it.
+    let onto = (
+        pixel(line.x + line.width / 2.0 - list.x),
+        pixel(line.y - 8.0 - (list.y + list.height)),
+    );
+    let shape = mark_of(&scene, "Needs").shape;
+    scene.person(fake_page::dragged(&scene, &shape, onto), &[]);
+    (scene, book, ids)
+}
+
+#[test]
+fn a_list_they_put_by_an_arrow_can_still_grow() {
+    let (mut scene, mut book, mut ids) = list_over_an_arrow();
+    assert_eq!(
+        lines_of(&scene),
+        Vec::<String>::new(),
+        "set up wrongly: {:?}",
+        scene
+            .things()
+            .iter()
+            .map(|t| (t.name.clone(), t.rect))
+            .collect::<Vec<_>>()
+    );
+    let at = Rect::of(&mark_of(&scene, "Needs"));
+    for line in ["scalable", "private", "simple"] {
+        let add = edit("Needs", Edit::Add(line.to_owned()));
+        let checked = check_call(
+            &scene,
+            &book,
+            "One more.",
+            std::slice::from_ref(&add),
+            &[],
+            100,
+        );
+        assert!(checked.is_ok(), "{checked:?}");
+        say_on(&mut scene, &mut book, &mut ids, &[add]);
+    }
+    let now = mark_of(&scene, "Needs");
+    assert_eq!((now.x, now.y), (pixel(at.x), pixel(at.y)));
+    assert!(now.rows.iter().any(|row| row.contains("simple")));
+}
+
+#[test]
+fn a_new_thing_of_the_agents_across_the_arrow_is_still_refused() {
+    let (scene, book, _) = list_over_an_arrow();
+    let line = scene
+        .things()
+        .into_iter()
+        .find(|t| t.kind.joins())
+        .map(|t| t.rect)
+        .unwrap_or_default();
+    // New, and the agent's: it answers for the arrow it would sit on, with their list near or not.
+    let cell = cells_of(Rect::new(line.x + 40.0, line.y, 1.0, 1.0)).name();
+    let checked = check_call(
+        &scene,
+        &book,
+        "A gate on it.",
+        &[thing("Gate", Some((Side::At, cell.as_str())))],
+        &[],
+        100,
+    );
+    assert!(checked.is_err(), "{checked:?}");
 }

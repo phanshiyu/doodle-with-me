@@ -4,6 +4,7 @@ import type { Scenario } from "../scenario.ts";
 import { NOTHING } from "../score.ts";
 import { sleep } from "../run.ts";
 import { patiently, UPLOAD } from "./common.ts";
+import { isArrow } from "../geometry.ts";
 import { showParts } from "./plans.ts";
 
 const DOWN = UPLOAD.replace("flowchart LR", "flowchart TB");
@@ -46,6 +47,38 @@ export const flipped: Scenario = {
     if (theirs === undefined || now === undefined || Math.abs(theirs.x - now.x) > 3 || Math.abs(theirs.y - now.y) > 3) {
       throw new Error("the Database the person moved did not stay where they put it");
     }
+    await patiently(run, 2_000);
+  },
+};
+
+export const growing: Scenario = {
+  name: "list-dragged-by-an-arrow-grows",
+  covers: ["live-2"],
+  about:
+    "A list is drawn, and the person drags it so that its foot lies just above an arrow of the agent's. The agent adds four lines to it: each goes through, though the longer list would touch the arrow, because where the list lies is the person's.",
+  expect: NOTHING,
+  // Written before the first run: no call refused, and every line on the list.
+  limits: { refusals: 0, lost: 0, never_share: 0 },
+  async play(run) {
+    await run.tool("plan", { name: "Upload", text: UPLOAD });
+    await showParts(run, ["User", "Server", "Database", "Server -> Database"]);
+    await run.tool("say", { text: "What we need from it.", draw: [{ kind: "list", label: "Needs", lines: ["fast", "cheap"], below: "User" }] });
+    await run.until(() => run.has("cheap") && run.has("Server > Database"), 45_000);
+    await patiently(run, 2_000);
+    await run.person.fit();
+    const line = run.person.board().filter(isArrow).find((a) => a.endId !== undefined && a.startId !== undefined && Math.abs((a.from?.[0] ?? 0) - (a.to?.[0] ?? 0)) > 80);
+    const list = run.person.where("Needs");
+    if (line === undefined || list === undefined) throw new Error("no arrow or no list to put it by");
+    const middle = ((line.from?.[0] ?? 0) + (line.to?.[0] ?? 0)) / 2;
+    const top = Math.min(line.from?.[1] ?? 0, line.to?.[1] ?? 0);
+    await run.person.drag("Needs", middle - (list.x + list.width / 2), top - 10 - (list.y + list.height));
+    run.act({ kind: "drag", what: "dragged the list by the arrow", ids: run.person.idsOf("Needs") });
+    await sleep(1_000);
+    for (const text of ["scalable", "private", "simple", "small"]) {
+      await run.tool("say", { text: `And ${text}.`, draw: [{ kind: "add", target: "Needs", text }] });
+      await sleep(400);
+    }
+    await run.until(() => run.has("small"), 15_000);
     await patiently(run, 2_000);
   },
 };
