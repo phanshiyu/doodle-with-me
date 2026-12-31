@@ -26,6 +26,7 @@ CASES = [
     ("sentences are thrown away without words", "/\\ IF real\n     THEN", "/\\ IF TRUE\n     THEN", "OnlyWordsThrowAway"),
     ("what is thrown away is not named", "/\\ named' = named \\cup unsaid /\\ unsaid' = {}", "/\\ unsaid' = {} /\\ UNCHANGED named", "Accounted"),
     ("a say written before the words could be read answers them", "SayQueues ==\n  /\\ ~sent  \\* one written before the words could be read is not an answer to them\n", "SayQueues ==\n", "EarlySayAnswersNothing"),
+    ("a say is queued past words speech was sure of", "/\\ waiting \\ doubted = {} /\\ open = {}", "/\\ open = {}", "NoSayPastSureWords"),
     ("say talks over the person", '/\\ (person = "quiet" \\/ floor = "ducked" \\/ Noise)', "", "NeverTalksOverThem"),
     ("a nod stops the agent", '/\\ (w = "sure" \\/', '/\\ (w \\in {"sure", "nod"} \\/', "NodNeverStops"),
     ("sound without words stops the agent", '/\\ (w = "sure" \\/', "/\\ (w = \"sure\" \\/ (w = \"none\" /\\ ticks' = Patience) \\/", "SoundNeverStops"),

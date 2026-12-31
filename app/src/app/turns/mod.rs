@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use crate::domain::page::Word;
 use crate::domain::talk::{MOST_SAYS, Told};
 
+mod doubt;
 mod keeping;
 mod objection;
 mod unread;
@@ -1241,7 +1242,7 @@ impl Turns {
             // The app's own strokes are not the person's to cut in on: they are queued at once.
             let cut_in = if say.draws == Draws::Own {
                 false
-            } else if !self.waiting.is_empty() || self.cut {
+            } else if (!self.waiting.is_empty() && !self.only_doubt_waits()) || self.cut {
                 if !speaking && self.remark.open() && !long {
                     return;
                 }

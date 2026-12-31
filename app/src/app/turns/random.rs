@@ -171,6 +171,35 @@ impl World {
         self.last_given = Some((call, tokens, nods));
     }
 
+    /// A sentence was queued: it is no one's turn but the agent's, and nothing it was told
+    /// of is left unanswered.
+    fn queued(&mut self, output: &Output, call: u64, sentence: u64) {
+        let seed = self.seed;
+        assert!(!self.turns.is_dead(sentence), "seed {seed}");
+        if self.draws.get(&call).copied().unwrap_or(false) {
+            self.root.insert(sentence, sentence);
+        }
+        let real = self.turns.stretch.as_ref().map(|s| s.reading.words);
+        assert!(
+            !self.turns.talking_now()
+                || (self.turns.floor == Floor::Ducked && real != Some(Words::Real)),
+            "seed {seed}: queued over the person"
+        );
+        // `NoSayPastSureWords` in the model: only unsure words may wait while a sentence is queued.
+        assert!(
+            self.turns.waiting.iter().all(|w| w.doubtful),
+            "seed {seed}: unheard words"
+        );
+        // `EarlySayAnswersNothing` in the model: written before the words could be read.
+        let at = self.arrived.get(&call).copied();
+        assert!(
+            self.handed
+                .is_none_or(|h| at.is_none_or(|at| at >= h.saturating_add(800))),
+            "seed {seed}: a say written before the words could be read was queued"
+        );
+        self.to_page.push_back(output.clone());
+    }
+
     fn check(&mut self, output: &Output, lost: bool) {
         let seed = self.seed;
         match output {
@@ -211,27 +240,7 @@ impl World {
                     sentence: *sentence,
                 });
             }
-            Output::Queued { call, sentence } => {
-                assert!(!self.turns.is_dead(*sentence), "seed {seed}");
-                if self.draws.get(call).copied().unwrap_or(false) {
-                    self.root.insert(*sentence, *sentence);
-                }
-                let real = self.turns.stretch.as_ref().map(|s| s.reading.words);
-                assert!(
-                    !self.turns.talking_now()
-                        || (self.turns.floor == Floor::Ducked && real != Some(Words::Real)),
-                    "seed {seed}: queued over the person"
-                );
-                assert!(self.turns.waiting.is_empty(), "seed {seed}: unheard words");
-                // `EarlySayAnswersNothing` in the model: written before the words could be read.
-                let at = self.arrived.get(call).copied();
-                assert!(
-                    self.handed
-                        .is_none_or(|h| at.is_none_or(|at| at >= h.saturating_add(800))),
-                    "seed {seed}: a say written before the words could be read was queued"
-                );
-                self.to_page.push_back(output.clone());
-            }
+            Output::Queued { call, sentence } => self.queued(output, *call, *sentence),
             Output::CutIn {
                 call,
                 told,

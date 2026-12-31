@@ -18,7 +18,7 @@ import {
   units,
   type Unit,
 } from "./geometry.ts";
-import { answeredUnread } from "./answers.ts";
+import { answeredUnread, refusedForScraps } from "./answers.ts";
 import { field, flag, list, obj, text } from "./json.ts";
 import type { Act, Board, Call, Item, Trace } from "./trace.ts";
 
@@ -657,6 +657,7 @@ export const score = (trace: Trace, expect: Expect): Scores => {
     islands: doubles.islands,
     repeats: repeats(trace),
     answered_unread: answeredUnread(trace),
+    refused_for_scraps: refusedForScraps(trace),
     first_sound_mid_s: sound.mid,
     first_sound_worst_s: sound.worst,
     disturbed: disturbance(trace),

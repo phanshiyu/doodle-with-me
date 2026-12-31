@@ -450,6 +450,14 @@ const cases: readonly Case[] = [
     limits: { answered_unread: 0 },
   },
   {
+    name: "a sentence refused for a few unsure words",
+    good: trace({
+      calls: [call("say", { text: "Here it is." }, 5_000, { queued: true }), call("say", { text: "And more." }, 9_000, { cut_in: true, said: "Where is it?" })],
+    }),
+    bad: trace({ calls: [call("say", { text: "Here it is." }, 5_000, { cut_in: true, said: "Hem", unsure: true })] }),
+    limits: { refused_for_scraps: 0 },
+  },
+  {
     name: "a slow first sound",
     good: trace({
       acts: [act({ t: 5_000, kind: "talk", what: "hello", answer: true })],

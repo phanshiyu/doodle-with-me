@@ -23,3 +23,13 @@ export const answeredUnread = (trace: Trace): Metric => {
   }
   return { value: found.length, worst: found[0] ?? "none" };
 };
+
+/**
+ * `say` calls that came back as a cut-in for words speech was not sure of. A few such words are
+ * no reason to refuse a sentence: it is queued, and the words wait for the next `listen`.
+ */
+export const refusedForScraps = (trace: Trace): Metric => {
+  const found = trace.calls.filter((c) => c.name === "say" && flag(c.result["cut_in"]) && flag(c.result["unsure"]));
+  const first = found[0];
+  return { value: found.length, worst: first === undefined ? "none" : `"${text(first.result["said"])}" at ${(first.start / 1_000).toFixed(1)} s` };
+};

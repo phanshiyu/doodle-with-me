@@ -3,7 +3,8 @@
 import type { Scenario } from "../scenario.ts";
 import { NOTHING } from "../score.ts";
 import { sleep } from "../run.ts";
-import { patiently, UPLOAD } from "./common.ts";
+import { persist } from "../agent.ts";
+import { opening, patiently, UPLOAD } from "./common.ts";
 import { isArrow } from "../geometry.ts";
 import { showParts } from "./plans.ts";
 
@@ -102,5 +103,42 @@ export const crossing: Scenario = {
     await showParts(run, ["Alpha", "Delta", "Bravo", "Charlie", "Alpha -> Delta", "Bravo -> Charlie"]);
     await run.until(() => run.has("Alpha > Delta") && run.has("Bravo > Charlie"), 45_000);
     await patiently(run, 2_000);
+  },
+};
+
+const SCRAPS = ["Him", "Hem", "Ham", "Hmm", "Hum", "Hem"];
+
+export const scraps: Scenario = {
+  name: "unsure-scraps-do-not-refuse-the-sentence",
+  covers: ["live-3"],
+  about:
+    "The person says \"Yes, do that.\" and then mumbles six short words speech is not sure of, a second apart. The agent's sentence must go out at the first try, not come back as a cut-in each time.",
+  expect: NOTHING,
+  // Written before the first run: no sentence is refused for the scraps, the drawing comes within 9 s of the yes, and the agent
+  // never has to say it again. (Later mumbles may still stop its voice: two readings that agree earn a stop.)
+  limits: { refused_for_scraps: 0, latency_worst_s: 9, asked_again: 0, never_share: 0 },
+  async play(run) {
+    await opening(run, "Let's sketch an upload flow.");
+    await run.tool("say", { text: "Shall I add storage for the photos?" });
+    await patiently(run);
+    const person = (async () => {
+      await run.speak({ pieces: ["Yes, do that."], kind: "agree", wants: "Blob storage", answer: true, length: 1_400 });
+      for (const word of SCRAPS) {
+        await sleep(1_100);
+        await run.speak({ pieces: [word], sure: false, length: 500 });
+      }
+    })();
+    const agent = (async () => {
+      await run.listen(15_000);
+      // The agent takes a while over its sentence, as a model does, and the first mumble is in by then.
+      await sleep(2_200);
+      await persist(run, "Here is the blob storage for the photos.", [{ kind: "box", label: "Blob storage", colour: "yellow" }], {
+        until: "Blob storage",
+        tries: 6,
+      });
+    })();
+    await Promise.all([person, agent]);
+    await run.until(() => run.has("Blob storage"), 30_000);
+    await sleep(1_000);
   },
 };
