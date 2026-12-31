@@ -132,6 +132,16 @@ fn again(out: &[Output]) -> bool {
 fn what_a_scrap_stopped_is_said_again_and_the_scrap_is_still_told() {
     let (mut sim, out) = stopped_by("Hem");
     assert!(again(&out), "{out:?}");
+    // Its drawing goes first, by itself, and doesn't wait for the voice.
+    let order: Vec<&str> = out
+        .iter()
+        .filter_map(|o| match o {
+            Output::Kept { .. } => Some("kept"),
+            Output::Again { .. } => Some("again"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, ["kept", "again"]);
     let told = listened(&sim.give(listen(2)));
     assert!(
         told.is_some_and(|t| t.said.as_deref() == Some("Hem") && t.unsure && t.not_said.is_empty())

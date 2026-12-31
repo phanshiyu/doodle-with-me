@@ -384,7 +384,11 @@ Verdict ==
      ELSE /\ sentence' = sentence + Len(Again)
           /\ text' = text \o Again
           /\ making' = making \o [i \in 1..Len(Again) |-> sentence + i]
-          /\ UNCHANGED <<unsaid, badDrop, ink, wrongDrop>>
+          (* After a scrap the drawing doesn't wait for the voice: it is kept.  *)
+          /\ ink' = [t \in DOMAIN ink |->
+                       IF t \in held \ heard /\ ink[t] = "none" /\ remark \in doubted /\ ~objected
+                       THEN "kept" ELSE ink[t]]
+          /\ UNCHANGED <<unsaid, badDrop, wrongDrop>>
   /\ UNCHANGED <<mumble, quietly, speech, telling, dead, floor, chan, page, heard, named, real, badStops, missed, wordy, talkedOver>>
   /\ UNCHANGED asides /\ UNCHANGED <<objected, toldNot, lateInk>>
 
@@ -488,9 +492,9 @@ NothingDisappears == \A t \in 1..MaxSentences : (t \in Accepted) ~> (t \in heard
 NoInkAfterObjection == ~lateInk /\ (objected => \A d \in Drawings : ink[d] # "kept")
 (* A drawing is dropped only for an objection.                                *)
 OnlyObjectionDrops == ~wrongDrop
-(* Every drawing ends once. One that went with its voice to the end is not    *)
-(* kept or dropped as well; one that is dropped is not drawn after.           *)
-InkOnce == \A t \in 1..MaxSentences : t \in heard => ink[t] = "none"
+(* Every drawing ends once: what is drawn is not dropped after, and what is   *)
+(* dropped is not drawn after.                                                *)
+InkOnce == [][\A d \in Drawings : ink[d] \in {"drawn", "dropped"} => ink'[d] = ink[d]]_ink
 (* A kept drawing waits for nobody: if it may be made, the pen can make it,   *)
 (* whoever is talking.                                                        *)
 KeptNeverWaits == (~objected /\ \E d \in Drawings : ink[d] = "kept") => ENABLED KeptDraws
