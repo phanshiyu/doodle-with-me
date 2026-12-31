@@ -105,7 +105,60 @@ fn size(node: &Node) -> (f64, f64) {
 /// The size of each node. Those that stand side by side as copies of one another, in the same
 /// area with the same shape and the same things before and after, are all as large as the
 /// largest. A node outside any area has its own size.
-fn sizes(graph: &Graph) -> Vec<(f64, f64)> {
+fn sizes(graph: &Graph, was: &Was) -> Vec<(f64, f64)> {
+    let across = graph.direction.across();
+    let mut sizes = alike_sizes(graph);
+    for (node, size) in graph.nodes.iter().zip(&mut sizes) {
+        // A part that is on the board keeps its size: a new arrow does not make it grow.
+        if was.rects.contains_key(&node_key(&node.id)) {
+            continue;
+        }
+        // Dots and words stay as they are.
+        if matches!(
+            node.shape,
+            NodeShape::Start | NodeShape::End | NodeShape::Text
+        ) {
+            continue;
+        }
+        let leaving = graph
+            .edges
+            .iter()
+            .filter(|e| e.from == node.id && e.to != node.id)
+            .count();
+        let arriving = graph
+            .edges
+            .iter()
+            .filter(|e| e.to == node.id && e.from != node.id)
+            .count();
+        // The arrows on one side are 32 px apart where the side is long enough for that: those
+        // that leave on one side and those that arrive on the other.
+        let rounded = matches!(
+            node.shape,
+            NodeShape::Cloud | NodeShape::Circle | NodeShape::Decision | NodeShape::Person
+        );
+        // Up to four on a side stand 32 px apart. More than that go on two sides, 24 px apart.
+        let most = leaving.max(arriving);
+        let (ports, apart) = if most <= 4 {
+            (most.saturating_sub(1), PORT_APART)
+        } else {
+            (most.div_ceil(2).saturating_sub(1), PORT_LEAST)
+        };
+        let need = step(count(ports).mul_add(apart, 12.0) * if rounded { 1.5 } else { 1.0 });
+        if across {
+            size.1 = size.1.max(need);
+        } else {
+            size.0 = size.0.max(need);
+        }
+    }
+    sizes
+}
+
+/// How far apart the arrows on one side of a thing stand, where the side is long enough.
+const PORT_APART: f64 = 32.0;
+/// As little as they stand apart on a side that has to take many.
+const PORT_LEAST: f64 = 24.0;
+
+fn alike_sizes(graph: &Graph) -> Vec<(f64, f64)> {
     let alike = |node: &Node| {
         let mut before: Vec<&str> = Vec::new();
         let mut after: Vec<&str> = Vec::new();
@@ -175,7 +228,7 @@ fn edge_room(edge: &Edge, most: usize) -> (f64, f64) {
     (w + 16.0, h + 8.0)
 }
 
-fn input(graph: &Graph, most: usize, countable: bool) -> Input {
+fn input(graph: &Graph, most: usize, countable: bool, was: &Was) -> Input {
     let index = |id: &str| {
         graph
             .nodes
@@ -184,7 +237,7 @@ fn input(graph: &Graph, most: usize, countable: bool) -> Input {
             .map(End::Node)
             .or_else(|| graph.areas.iter().position(|a| a.id == id).map(End::Area))
     };
-    let sizes = sizes(graph);
+    let sizes = sizes(graph, was);
     let width = |end: Option<End>| match end {
         Some(End::Node(n)) => sizes.get(n).map_or(0.0, |s| s.0),
         _ => 0.0,
@@ -240,15 +293,17 @@ fn input(graph: &Graph, most: usize, countable: bool) -> Input {
     }
 }
 
-/// Where a way from a thing back to itself goes: out of its right side and in again.
-fn round(rect: Rect) -> Vec<Point> {
+/// Where a way from a thing back to itself goes: out of its right side and in again. The `nth`
+/// loop of one thing stands round the ones before it, 32 px outside them.
+fn round(rect: Rect, nth: usize) -> Vec<Point> {
     let (x, y) = (rect.right() + 6.0, rect.centre().1);
-    let out = x + 44.0;
+    let more = count(nth) * 32.0;
+    let out = x + 44.0 + more;
     vec![
-        (x, y - 14.0),
-        (out, y - 14.0),
-        (out, y + 18.0),
-        (x, y + 18.0),
+        (x, y - 14.0 - more),
+        (out, y - 14.0 - more),
+        (out, y + 18.0 + more),
+        (x, y + 18.0 + more),
     ]
 }
 
@@ -626,7 +681,7 @@ fn arrow_piece(
 /// names of areas. And what they had better keep off: where the stack of a part and its number
 /// would be, as a count may be given later.
 fn in_the_way(input: &Input, placed: &Placed) -> (Vec<Rect>, Vec<Rect>) {
-    let mut taken: Vec<Rect> = placed.parts.clone();
+    let mut taken: Vec<Rect> = placed.parts.iter().map(|r| r.grown(AIR)).collect();
     for (at, part) in placed.parts.iter().zip(&input.parts) {
         if part.counted {
             taken.push(count_at(*at));
@@ -651,7 +706,7 @@ fn in_the_way(input: &Input, placed: &Placed) -> (Vec<Rect>, Vec<Rect>) {
 fn strips(way: &[Point]) -> Vec<Rect> {
     way.windows(2)
         .filter_map(Rect::around)
-        .map(|r| r.grown(6.0))
+        .map(|r| r.grown(AIR))
         .collect()
 }
 
@@ -668,6 +723,18 @@ fn end_rect(placed: &Placed, end: End) -> Rect {
         End::Area(a) => placed.frames.get(a).copied(),
     }
     .unwrap_or_default()
+}
+
+/// How many arrows before the `i`th are loops on the same thing.
+fn loops_before(edges: &[(&Edge, End, End)], i: usize) -> usize {
+    let Some(&(_, from, to)) = edges.get(i) else {
+        return 0;
+    };
+    edges
+        .iter()
+        .take(i)
+        .filter(|&&(_, a, b)| a == from && b == to)
+        .count()
 }
 
 /// The ways of a graph without areas: straight where that is clear, round what is in the way.
@@ -689,11 +756,12 @@ fn straight_ways(
     let mut seen: BTreeSet<(End, End)> = BTreeSet::new();
     edges
         .iter()
-        .map(|&(_, from, to)| {
+        .enumerate()
+        .map(|(i, &(_, from, to))| {
             let (a, b) = (end_rect(placed, from), end_rect(placed, to));
             let twin = !seen.insert(if from <= to { (from, to) } else { (to, from) });
             let way = if from == to {
-                round(a)
+                round(a, loops_before(edges, i))
             } else {
                 let (solid, mut soft) = obstacles(input, placed, (from, to), &was.theirs);
                 // Where the number of a stack would be, as a count may be given later.
@@ -714,6 +782,7 @@ fn straight_ways(
                             solid: &solid,
                             soft: &soft,
                             used: &used,
+                            foreign: &[],
                         },
                         twin,
                     )
@@ -770,6 +839,7 @@ fn between_rows(
             solid: &all,
             soft,
             used,
+            foreign: &[],
         },
     )
 }
@@ -823,9 +893,10 @@ fn lane_ways(
         let (&(_, from, to), &(leaving, entering)) = (edges.get(i)?, sides.get(i)?);
         let (a, b) = (end_rect(placed, from), end_rect(placed, to));
         if from == to {
-            return Some(round(a));
+            return Some(round(a, loops_before(edges, i)));
         }
         let (mut solid, mut soft) = obstacles(input, placed, (from, to), &was.theirs);
+        let foreign = soft.clone();
         let open = solid.clone();
         solid.extend([a, b]);
         soft.extend(placed.frames.iter().flat_map(|f| borders(*f)));
@@ -837,6 +908,7 @@ fn lane_ways(
             solid: &solid,
             soft: &soft,
             used,
+            foreign: &foreign,
         };
         let square = route::lanes(
             (a, b),
@@ -854,6 +926,7 @@ fn lane_ways(
                 solid: &open,
                 soft: &soft,
                 used,
+                foreign: &foreign,
             };
             route::route_minding(end(a), end(b), minding, false)
         }))
@@ -1041,7 +1114,7 @@ pub(super) fn pieces(graph: &Graph, origin: Point, was: &Was, countable: bool) -
         } else {
             ARROW_WORDS
         };
-        let input = input(graph, most, countable);
+        let input = input(graph, most, countable, was);
         let placed = places(graph, &input, origin, was, variant);
         built(graph, &input, &placed, was, None)
     };
@@ -1101,7 +1174,7 @@ fn fitted(graph: &Graph, origin: Point, was: &Was, countable: bool, open: Built)
     if score.readable() {
         return open;
     }
-    let input = input(graph, ARROW_WORDS, countable);
+    let input = input(graph, ARROW_WORDS, countable, was);
     let tried: Vec<(Placed, Score)> = fold::ways(&input, &layered(&input))
         .into_iter()
         .filter(|placed| {
@@ -1193,6 +1266,15 @@ const FEW: usize = 8;
 /// How often a little more room is tried for the layout as it is, before it goes on tracks.
 const ROOMIER: usize = 3;
 
+/// How much a list of broken promises weighs: a line too close to something is a small matter
+/// beside an arrow through a part, which the agent answers for.
+fn weight(found: &[promises::Broken]) -> usize {
+    found
+        .iter()
+        .map(|b| if b.is_soft() { 1 } else { 100 })
+        .sum()
+}
+
 /// What a layout breaks.
 fn breaks(made: &Built, countable: bool) -> Vec<promises::Broken> {
     let pieces: Vec<Piece> = made.nodes.values().chain(&made.edges).cloned().collect();
@@ -1274,14 +1356,14 @@ fn mended(
 /// Parts that are where they were stay there.
 fn kept_promises(graph: &Graph, was: &Was, countable: bool, made: Built) -> Built {
     let found = breaks(&made, countable);
-    let broke = found.len();
-    if broke == 0 {
+    let broke = weight(&found);
+    if found.is_empty() {
         return made;
     }
-    let input = input(graph, ARROW_WORDS, countable);
+    let input = input(graph, ARROW_WORDS, countable, was);
     let may_grow = !kept(graph, was).any() && was.pins.is_empty();
     // A small fault is not worth another look altogether.
-    if may_grow && broke <= ROOMIER {
+    if may_grow && found.len() <= ROOMIER {
         let mut wider: Option<Placed> = None;
         let mut left = found;
         for round in 0..ROOMIER {
@@ -1351,7 +1433,7 @@ fn kept_promises(graph: &Graph, was: &Was, countable: bool, made: Built) -> Buil
         return made;
     };
     let again = built(graph, &input, &placed, was, Some(&laid));
-    if breaks(&again, countable).len() < broke {
+    if weight(&breaks(&again, countable)) < broke {
         again
     } else {
         made

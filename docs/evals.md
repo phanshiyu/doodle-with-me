@@ -87,6 +87,7 @@ Beta 11 on 31 December 2026: 5 of 18 calls met every limit. Nothing lay on anyth
 **Scores.** Each is worked out by code from the board over time and the tool calls, lower is better, and each names its worst case. The limits are written in each scenario file before it is run, and a score that could not be measured fails.
 
 - seconds that things of the agent's lie on each other or on words, when the person didn't cause it (a shape with a background that hides a smaller one counts)
+- arrows closer than 24 px side by side for 40 px or more (pairs, and how many px), arrows along a thing they don't join or the border of an area, arrows through an area that isn't theirs where a way round is at most half as long again, words within 8 px of another line or a thing, words that don't stand on their arrow
 - arrows with an end on nothing, arrows meant for two things that don't join them, arrows lying on each other, arrows through things they don't join, arrows' words on things, two arrows between the same two things, words on things
 - calls refused for a fault of the agent's own, refusals in a row for one drawing, reasons written, a reason that was needed and not written, a refusal that should have come and didn't, what a refused call was to draw that is on the board anyway
 - a move the agent asked for that a cut-off took back to where it lay on another thing
@@ -104,6 +105,29 @@ Beta 11 on 31 December 2026: 5 of 18 calls met every limit. Nothing lay on anyth
 `scripts/eval calls test` checks the scores with small boards made by hand, a good one and a bad one for each, and with a score that always passes, which the bad boards must catch.
 
 **What it can't see.** The voice is silence, the person is a script, and the recogniser's mistakes are the ones we wrote. The replay's agent is not a model. Overlaps are found from the boxes' rectangles, so a thin shape drawn through another is missed. Scores of real calls stay on the computer they happened on.
+
+## Room between lines
+
+`scripts/eval diagrams` and the test `eval_diagrams_lines` count crowded lines on every diagram of the set and on a made-up airline diagram of 39 parts, 6 areas and 37 arrows. The limits were written before the first run: no pair of arrows under 24 px, at most one pair in ten arrows under 32 px, nothing along a thing or through an area with a way round, no words near a line, and a diagram may grow by 15% in the middle and 30% at worst.
+
+Beta 11 against beta 12, on 31 December 2026 (release build):
+
+| Diagram | Arrows | Pairs under 24 px (before / after) | Pairs under 32 px | Along a thing | Through an area, way round | Area, thousand px² |
+|---|---|---|---|---|---|---|
+| Instagram, then 100 times | 26 | 12 / 0 | 12 / 1 | 8 / 0 | 5 / 0 | 4,086 / 4,045 |
+| TikTok upload and feed | 25 | 1 / 0 | 3 / 0 | 2 / 0 | 0 / 0 | 3,777 / 3,812 |
+| Tables | 7 | 0 / 0 | 1 / 0 | 0 / 0 | 0 / 0 | 461 / 527 |
+| Order states | 12 | 2 / 0 | 2 / 0 | 0 / 0 | 0 / 0 | 1,414 / 1,481 |
+| Copies and what splits | 10 | 1 / 0 | 3 / 0 | 0 / 0 | 0 / 0 | 2,451 / 2,451 |
+| large photos | 9 | 0 / 0 | 0 / 0 | 1 / 0 | 1 / 0 | 1,658 / 1,719 |
+| large photos, scaled up | 15 | 1 / 0 | 1 / 0 | 5 / 0 | 0 / 0 | 2,647 / 2,694 |
+| large videos | 15 | 0 / 0 | 3 / 0 | 0 / 0 | 0 / 0 | 2,574 / 2,486 |
+| large payments | 13 | 5 / 0 | 5 / 0 | 1 / 0 | 0 / 0 | 2,906 / 2,906 |
+| airline (made up) | 37 | 10 / 0 | 11 / 0 | 3 / 0 | 0 / 0 | 12,852 / 12,852 |
+
+The other two diagrams of the set (Home screen and like, Town cat and pie) had none before and have none now. 300 random graphs of 4 to 35 parts: 246 had two arrows under 24 px for 40 px or more in beta 11, 1 has now, none have parts on each other, none are refused.
+
+**What it doesn't show.** The count is of lines in the layout. It doesn't say the picture is good: the airline diagram still has long arrows that cross areas on the way round, and a part with many arrows is now taller. A call that draws lines too close by hand is not refused yet.
 
 ## The voice
 

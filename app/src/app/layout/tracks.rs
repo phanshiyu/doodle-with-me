@@ -12,7 +12,7 @@ use super::geometry::count;
 use super::graph::{End, Input, Placed};
 use super::keep;
 use super::promises::{
-    AIR, APART, CLEAR, HEAD_ROOM, LINE_HEAD, LOOP_WIDE, SHAPE_GAP, STACK, around, borders,
+    AIR, APART, CLEAR, EDGE, HEAD_ROOM, LINE_HEAD, LOOP_WIDE, SHAPE_GAP, STACK, around, borders,
     count_at, name_at, oval_reach, sides, turns_of,
 };
 
@@ -27,6 +27,8 @@ const MOST: usize = 700;
 /// How often the arrows near one that found no way are taken up and laid again, before more
 /// room is made.
 const RIP_UPS: usize = 12;
+/// The room kept round a thing where there is not the room that is wished for.
+const LEAST_CLEAR: f64 = 14.0;
 /// How often room is made before giving up.
 const ROUNDS: usize = 8;
 
@@ -40,6 +42,9 @@ const WORDLESS: u8 = 16;
 const NO_LEVEL: u8 = 32;
 const NO_UPRIGHT: u8 = 64;
 
+/// What a step through an area the arrow has no part in costs, in steps of a track: going round
+/// is worth up to half as much again.
+const FOREIGN: u32 = 4;
 /// The cost of a turn and of crossing another arrow, in steps of a track.
 const TURN: u32 = 6;
 /// How near a corner of an arrow that stays no other may pass.
@@ -122,6 +127,12 @@ struct Grid {
     closed: Vec<Rect>,
     /// The words laid so far.
     written: Vec<Rect>,
+    /// Areas the arrow being laid has no part in: it goes round them where that is not much
+    /// longer.
+    foreign: Vec<Rect>,
+    /// Whether the track beside a laid line is shut to lines that run the same way, so that two
+    /// stand 32 px apart.
+    spaced: bool,
 }
 
 /// The first whole number of tracks that is at least `tracks`, and no more than [`MOST`]. Asked
@@ -147,6 +158,8 @@ impl Grid {
             marks: vec![0; columns.saturating_mul(rows)],
             closed: Vec::new(),
             written: Vec::new(),
+            foreign: Vec::new(),
+            spaced: true,
         };
         for rect in &closed {
             grid.shut(*rect);
@@ -242,7 +255,7 @@ impl Grid {
     /// Keeps lines from running beside the edges of an area. They may still cross them.
     fn beside(&mut self, area: Rect) {
         for ((a, b), (from, to)) in sides(area).into_iter().map(|side| (side, side)) {
-            let near = APART - 0.5;
+            let near = EDGE - 0.5;
             let strip = Rect::new(a.0, a.1, b.0 - a.0, b.1 - a.1);
             let level_side = (to.1 - from.1).abs() < 1.0;
             let (strip, flag) = if level_side {
@@ -340,12 +353,13 @@ impl Grid {
         };
         let (gx, gy) = step(GAP);
         let edge = (edge.0 + gx, edge.1 + gy);
+        let clear = if self.spaced { CLEAR } else { LEAST_CLEAR };
         let reach = if inward {
-            CLEAR
+            clear
         } else if level(side) {
-            (past - (edge.0 - gx)).abs() + CLEAR
+            (past - (edge.0 - gx)).abs() + clear
         } else {
-            (past - (edge.1 - gy)).abs() + CLEAR
+            (past - (edge.1 - gy)).abs() + clear
         };
         // The first track at least that far out.
         let from = if level(out) {
@@ -617,8 +631,10 @@ impl Search<'_> {
                     continue;
                 }
                 let crossing = !self.grid.free(next);
+                let (nx, ny) = self.grid.at(next);
+                let through = self.grid.foreign.iter().any(|r| r.holds((nx, ny)));
                 let dear = cost
-                    .saturating_add(1)
+                    .saturating_add(if through { FOREIGN } else { 1 })
                     .saturating_add(if turn == way { 0 } else { TURN })
                     .saturating_add(if crossing { CROSS } else { 0 });
                 self.reach(state(next, turn, written), at, dear);
@@ -733,6 +749,15 @@ impl Grid {
             let other = if level(onward) { LEVEL } else { UPRIGHT };
             let corner = if onward == way { 0 } else { CORNER };
             trace.marks.push((node, flag | other | corner));
+            // The track beside a line is shut to lines that run the same way: 32 px apart.
+            let level_way = level(way);
+            let side = if level_way { [2, 3] } else { [0, 1] };
+            for by in side.into_iter().filter(|_| self.spaced) {
+                if let Some(next) = self.next(node, by) {
+                    let shut = if level_way { NO_LEVEL } else { NO_UPRIGHT };
+                    trace.marks.push((next, shut));
+                }
+            }
             if onward != way {
                 path.push(self.at(node));
             }
@@ -835,15 +860,15 @@ fn rect_of(placed: &Placed, end: End) -> Rect {
 }
 
 /// What no line and no words may be on, whatever arrow it is.
-fn shut_to_all(placed: &Placed, solid: &Solid) -> Vec<Rect> {
+fn shut_to_all(placed: &Placed, solid: &Solid, clear: f64) -> Vec<Rect> {
     let mut closed: Vec<Rect> = Vec::new();
     for (n, part) in placed.parts.iter().enumerate() {
-        closed.push(with_stack(solid, n, *part).grown(CLEAR));
+        closed.push(with_stack(solid, n, *part).grown(clear));
         if solid.numbers.get(n).is_some_and(Option::is_some) {
             closed.push(count_at(*part).grown(AIR));
         }
     }
-    closed.extend(solid.theirs.iter().map(|r| r.grown(CLEAR)));
+    closed.extend(solid.theirs.iter().map(|r| r.grown(clear)));
     for (frame, name) in placed.frames.iter().zip(&solid.names) {
         closed.push(name_at(*frame, name).grown(AIR));
     }
@@ -885,6 +910,18 @@ impl Grid {
             )
         };
         let (from, to) = (ports(arrow.from, arrow.to), ports(arrow.to, arrow.from));
+        let chains = [input.chain(arrow.from), input.chain(arrow.to)];
+        self.foreign = placed
+            .frames
+            .iter()
+            .enumerate()
+            .filter(|(area, _)| {
+                chains
+                    .iter()
+                    .all(|chain| !chain.contains(&End::Area(*area)))
+            })
+            .map(|(_, frame)| frame.grown(-3.0))
+            .collect();
         if arrow.from == arrow.to {
             self.lay_loop(&from, rect_of(placed, arrow.from), arrow.words, room)
         } else {
@@ -909,9 +946,9 @@ fn lay_all(
     solid: &Solid,
     wanted: &[Wanted],
     stay: &[Option<Kept>],
-    rip_ups: usize,
+    (rip_ups, spaced): (usize, bool),
 ) -> Result<Vec<Laid>, usize> {
-    let closed = shut_to_all(placed, solid);
+    let closed = shut_to_all(placed, solid, if spaced { CLEAR } else { LEAST_CLEAR });
     let all = placed
         .parts
         .iter()
@@ -935,6 +972,7 @@ fn lay_all(
     let Some(mut bare) = Grid::new(all, closed) else {
         return Err(0);
     };
+    bare.spaced = spaced;
     // Lines cross the edges of areas, but don't run beside them; words don't lie on them.
     for frame in &placed.frames {
         bare.beside(*frame);
@@ -1070,7 +1108,10 @@ pub(super) fn lay_round(
     wanted: &[Wanted],
     stay: &[Option<Kept>],
 ) -> Option<Vec<Laid>> {
-    lay_all(input, placed, solid, wanted, stay, RIP_UPS).ok()
+    // With the room that is wished for, else with the least.
+    [true, false]
+        .into_iter()
+        .find_map(|spaced| lay_all(input, placed, solid, wanted, stay, (RIP_UPS, spaced)).ok())
 }
 
 /// Lays every arrow on tracks, making room where there is too little: first between the ends of
@@ -1083,12 +1124,26 @@ pub(super) fn lay(
     wanted: &[Wanted],
     may_grow: bool,
 ) -> Option<Vec<Laid>> {
+    // With the room that is wished for, else with the least.
+    [true, false]
+        .into_iter()
+        .find_map(|spaced| lay_spaced(input, placed, solid, wanted, may_grow, spaced))
+}
+
+fn lay_spaced(
+    input: &Input,
+    placed: &mut Placed,
+    solid: &Solid,
+    wanted: &[Wanted],
+    may_grow: bool,
+    spaced: bool,
+) -> Option<Vec<Laid>> {
     let mut now = placed.clone();
     if may_grow {
         part_from_part(input, &mut now);
     }
     for round in 0..ROUNDS {
-        let result = lay_all(input, &now, solid, wanted, &[], RIP_UPS);
+        let result = lay_all(input, &now, solid, wanted, &[], (RIP_UPS, spaced));
         let lost = match result {
             Ok(found) => {
                 *placed = now;

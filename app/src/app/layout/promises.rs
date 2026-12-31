@@ -6,22 +6,26 @@ use std::collections::BTreeMap;
 use std::f64::consts::FRAC_1_SQRT_2;
 
 use crate::domain::page::{Form, Head, Kind};
-use crate::scene::{Point, Rect, length, path_of};
+use crate::scene::{Point, Rect, length, path_of, way_round};
 
 use super::geometry::{FONT, count, room};
 use super::nodes::words_at;
 use super::{Piece, TITLE_KEY, is_area};
 
-/// Two arrows never run side by side closer than this.
-pub(super) const APART: f64 = 14.0;
+/// Two arrows never run side by side closer than this for `ALONGSIDE` or more: 32 is the wish.
+pub(super) const APART: f64 = 24.0;
 /// Except for a stretch shorter than this, as where both arrive at one shape.
-pub(super) const ALONGSIDE: f64 = 20.0;
+pub(super) const ALONGSIDE: f64 = 40.0;
+/// The room wished for between two arrows that run side by side.
+pub(super) const WISH: f64 = 32.0;
+/// The least room between an arrow and the border of an area it runs along.
+pub(super) const EDGE: f64 = 16.0;
 /// The least room between two shapes.
 pub(crate) const SHAPE_GAP: f64 = 40.0;
 /// The least room between an arrow and a shape it doesn't join.
-pub(super) const CLEAR: f64 = 14.0;
+pub(super) const CLEAR: f64 = 24.0;
 /// The least room round the words of an arrow.
-pub(super) const AIR: f64 = 2.0;
+pub(super) const AIR: f64 = 8.0;
 /// The least of an arrow seen before its words, past any stack at its start.
 pub(super) const LINE_BEFORE: f64 = 14.0;
 /// The least of it seen after them, where the head is.
@@ -61,6 +65,13 @@ pub(super) fn name_at(area: Rect, label: &str) -> Rect {
         width,
         height,
     )
+}
+
+impl Broken {
+    /// A line too close to something is a small matter beside an arrow through a part.
+    pub(super) fn is_soft(&self) -> bool {
+        matches!(self.rule, "beside" | "edge" | "round")
+    }
 }
 
 /// A promise broken, and by what, in the diagram's own names.
@@ -380,7 +391,7 @@ impl<'a> Board<'a> {
                 if !self.asked(i) && !self.asked(j) {
                     continue;
                 }
-                let words = other.words.filter(|w| w.crossed(&way.path));
+                let words = other.words.filter(|w| w.grown(AIR).crossed(&way.path));
                 if other.piece.key != way.piece.key && words.is_some() {
                     through.push(format!("{name} through the words of {}", other.piece.name));
                 }
@@ -388,6 +399,28 @@ impl<'a> Board<'a> {
         }
         for what in through {
             self.broke("through", what);
+        }
+    }
+
+    /// Arrows through an area that neither end is in, where a way round is not much longer.
+    fn areas_round(&mut self) {
+        let mut through = Vec::new();
+        for (_, way) in self.ways.iter().enumerate().filter(|&(i, _)| self.asked(i)) {
+            for piece in self.all.values().filter(|p| is_area(&p.key)) {
+                if self.joins(way, &piece.key)
+                    || !piece.rect().grown(-3.0).crossed(&way.path)
+                    || !way_round(&way.path, piece.rect())
+                {
+                    continue;
+                }
+                through.push(format!(
+                    "{} through the area {}",
+                    way.piece.name, piece.name
+                ));
+            }
+        }
+        for what in through {
+            self.broke("round", what);
         }
     }
 
@@ -491,7 +524,7 @@ impl<'a> Board<'a> {
                         }
                     }
                 }
-                if beside > ALONGSIDE {
+                if beside >= ALONGSIDE - 0.5 {
                     let what = format!("{} and {}", a.piece.name, b.piece.name);
                     found.push(("beside", what));
                 }
@@ -515,9 +548,9 @@ impl<'a> Board<'a> {
             for (of, edges) in &areas {
                 let runs = edges.iter().any(|&edge| {
                     let along: f64 = parts_of(&way.turns)
-                        .map(|part| alongside(edge, part, APART).max(0.0))
+                        .map(|part| alongside(edge, part, EDGE).max(0.0))
                         .sum();
-                    along > ALONGSIDE
+                    along >= ALONGSIDE - 0.5
                 });
                 if runs {
                     found.push(format!("{} along the edge of {of}", way.piece.name));
@@ -680,6 +713,7 @@ fn straight_at(path: &[Point], at: Point) -> bool {
 impl Board<'_> {
     fn arrows(&mut self) {
         self.ways_clear();
+        self.areas_round();
         self.words_clear();
         self.lines_seen();
         self.pairs();
@@ -699,11 +733,50 @@ pub(super) fn broken(pieces: &[Piece], countable: bool) -> Vec<Broken> {
     board.found
 }
 
+/// How many pairs of arrows, one of them the arrow with this key, run closer than the wish of
+/// `WISH` for `ALONGSIDE` or more: not a broken promise, but worse than it could be.
+pub(super) fn tight_with(pieces: &[Piece], countable: bool, key: &str) -> usize {
+    let mut board = Board::new(pieces, countable);
+    board.only = board.ways.iter().position(|w| w.piece.key == key);
+    let mut tight = 0_usize;
+    for (i, a) in board.ways.iter().enumerate() {
+        for (j, b) in board.ways.iter().enumerate().skip(i.saturating_add(1)) {
+            if !board.asked(i) && !board.asked(j) {
+                continue;
+            }
+            let beside = parts_of(&a.turns)
+                .flat_map(|one| parts_of(&b.turns).map(move |other| alongside(one, other, WISH)))
+                .fold(0.0_f64, f64::max);
+            if beside >= ALONGSIDE - 0.5 {
+                tight = tight.saturating_add(1);
+            }
+        }
+    }
+    tight
+}
+
 /// How many promises are broken that the arrow with this key has a part in: what changing only
 /// that arrow can change.
-pub(super) fn broken_with(pieces: &[Piece], countable: bool, key: &str) -> usize {
+pub(super) fn broken_with(pieces: &[Piece], countable: bool, key: &str) -> Faults {
     let mut board = Board::new(pieces, countable);
     board.only = board.ways.iter().position(|w| w.piece.key == key);
     board.arrows();
-    board.found.len()
+    let soft = board.found.iter().filter(|b| b.is_soft()).count();
+    Faults {
+        hard: board.found.len().saturating_sub(soft),
+        soft,
+    }
+}
+
+/// What is broken: faults the agent answers for, then lines that are too close to something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Faults {
+    pub(super) hard: usize,
+    pub(super) soft: usize,
+}
+
+impl Faults {
+    pub(super) const fn count(self) -> usize {
+        self.hard.saturating_add(self.soft)
+    }
 }

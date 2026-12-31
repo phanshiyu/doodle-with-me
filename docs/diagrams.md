@@ -78,6 +78,19 @@ What your agent draws must not lie on anything: no box on another, no arrow thro
 
 The log notes each refusal and each reason as kinds and counts, never words.
 
+## Room between lines
+
+Arrows keep clear of each other and of things, so that two lines never read as one thick line.
+
+- Two arrows that run the same way for 40 px or more are at least 24 px apart, and 32 where there is room. A shorter stretch, as where two arrive at one side of a thing, may be closer.
+- An arrow keeps 24 px from the side of a thing it doesn't join, and 16 px from the border of an area.
+- An arrow goes round an area it has no part in, unless the way round is more than half as long again.
+- The words of an arrow keep 8 px from any other arrow and any thing.
+- A part with many arrows on one side grows, so that they stand apart. A part that is already on the board keeps its size.
+- Where the room is not there, the diagram is given more room first. If it still can't be had, the arrow takes the closest way that breaks nothing the agent answers for.
+
+The app checks this when it lays out a plan and when it tidies a move. Today it is a promise of the layout and a score. A call that draws lines closer than this is not refused yet.
+
 ## Room between things
 
 Things your agent draws outside a plan are spaced by the app too:

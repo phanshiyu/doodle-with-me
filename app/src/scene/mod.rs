@@ -13,6 +13,9 @@ mod allowed;
 mod cells;
 mod check;
 #[cfg(test)]
+mod crowd;
+mod detour;
+#[cfg(test)]
 pub(crate) mod fake_page;
 mod geometry;
 mod gesture;
@@ -27,6 +30,9 @@ mod things;
 
 pub(crate) use cells::{CELL, Cell, Cells, SPARE, cells_of};
 pub(crate) use check::{Fault, check, crossings};
+#[cfg(test)]
+pub(crate) use crowd::{Close, Crowded, Measure, crowded_with, measure};
+pub(crate) use detour::way_round;
 pub(crate) use geometry::{Point, Rect, cross, length, path_of, pixel};
 pub(crate) use look::Snapshot;
 pub(crate) use map::{MOST_LISTED, Mapped, Plans};

@@ -145,7 +145,7 @@ const PAYMENTS: &str = r#"flowchart LR
 "#;
 
 /// Each case is one plan, or a plan and what it is changed to.
-const LARGE: [(&str, &[&str]); 4] = [
+pub(super) const LARGE: [(&str, &[&str]); 4] = [
     ("photos", &[PHOTOS]),
     ("photos, scaled up", &[PHOTOS, PHOTOS_SCALED]),
     ("videos", &[VIDEOS]),
@@ -299,7 +299,7 @@ fn eval_diagrams_large() {
             found.crossings
         );
         assert!(
-            found.detour <= 1.35,
+            found.detour <= 1.5,
             "{name}: arrows {} of the least",
             found.detour
         );

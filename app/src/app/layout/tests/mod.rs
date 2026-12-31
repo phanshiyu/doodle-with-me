@@ -160,7 +160,9 @@ fn one_more_part_moves_few_others() {
                 .iter()
                 .find(|p| p.key == *key)
                 .map(Piece::rect);
-            if now.is_none_or(|now| (now.x - was.x).abs() + (now.y - was.y).abs() > 1.0) {
+            // A part that grew to take in another arrow keeps its middle, and has not moved.
+            let (was, now) = (was.centre(), now.map(Rect::centre));
+            if now.is_none_or(|now| (now.0 - was.0).abs() + (now.1 - was.1).abs() > 1.0) {
                 moved = moved.saturating_add(1);
             }
         }
@@ -176,8 +178,10 @@ fn one_more_part_moves_few_others() {
             .collect();
         assert!(lying.is_empty(), "seed {seed}: {lying:?}\n{more}");
     }
+    // Room of 24 to 32 px between arrows makes a diagram larger, so a few more of the open ones
+    // no longer fit a screen and are folded: 9 of 80 against up to 6 before.
     assert!(
-        relaid <= 6,
+        relaid <= 10,
         "{relaid} of 80 diagrams were laid out afresh: {moved} of {of} parts moved"
     );
 }
@@ -987,4 +991,54 @@ fn a_diagram_stands_an_empty_cell_from_the_next() {
             );
         }
     }
+}
+
+/// 300 graphs of 4 to 35 parts: under 3% may have two arrows closer than 24 px for 40 px or more,
+/// or parts lying on each other, and none may be refused.
+#[test]
+fn few_random_graphs_have_crowded_arrows() {
+    let (mut crowded, mut lying, mut refused) = (0_usize, 0_usize, 0_usize);
+    let mut close: Vec<String> = Vec::new();
+    for seed in 0..300_u64 {
+        let parts = usize::try_from(seed % 32).unwrap_or(0).saturating_add(4);
+        let text = Random::new(seed).flowchart_of(parts);
+        let mut book = Book::default();
+        if let Err(why) = book.plan(&Scene::default(), &planning("d", &text)) {
+            refused = refused.saturating_add(1);
+            close.push(format!("seed {seed} refused: {why}"));
+            continue;
+        }
+        let found = crate::scene::measure(&sketch(pieces(&book)).things());
+        if found.close_pairs > 0 {
+            crowded = crowded.saturating_add(1);
+            let which: Vec<String> =
+                crate::scene::crowded_with(&sketch(pieces(&book)).things(), 24.0)
+                    .iter()
+                    .map(|c| {
+                        format!(
+                            "{} / {} gap {:.0} run {:.0}",
+                            c.names[0], c.names[1], c.gap, c.run
+                        )
+                    })
+                    .collect();
+            close.push(format!("seed {seed}: {}", which.join("; ")));
+        }
+        let overlap = rules::graph(pieces(&book))
+            .iter()
+            .any(|(rule, _)| *rule == "overlap");
+        lying = lying.saturating_add(usize::from(overlap));
+    }
+    assert!(
+        writeln!(
+            std::io::stdout(),
+            "300 random graphs: {crowded} with crowded arrows, {lying} with parts on each other, {refused} refused\n{}",
+            close.join("\n")
+        )
+        .is_ok()
+    );
+    assert_eq!(refused, 0, "plans refused");
+    assert!(
+        crowded.saturating_add(lying).saturating_mul(100) <= 3 * 300,
+        "{crowded} graphs with crowded arrows and {lying} with parts on each other, of 300"
+    );
 }

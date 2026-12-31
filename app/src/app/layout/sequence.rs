@@ -294,7 +294,7 @@ impl Laying<'_> {
         }
         let mut mark = piece::boxed(
             Kind::Box,
-            Rect::new(x, self.y + 4.0, width, height),
+            Rect::new(x, self.y + 8.0, width, height),
             &text,
             Colour::Yellow,
         );
@@ -306,7 +306,7 @@ impl Laying<'_> {
         piece.needs = over.iter().map(|o| person_key(o)).collect();
         piece.holder = self.holder();
         self.pieces.push(piece);
-        self.y += height + ROW + 4.0;
+        self.y += height + ROW + 8.0;
     }
 
     fn close(&mut self) {

@@ -12,7 +12,7 @@ pub(super) const GAP: f64 = 6.0;
 /// How far a detour keeps from what it goes round.
 const ROOM: f64 = 36.0;
 /// Two arrows between the same two things run this far apart.
-const APART: f64 = 30.0;
+const APART: f64 = 32.0;
 
 /// One end: its room and what shape it is.
 #[derive(Debug, Clone, Copy)]
@@ -145,6 +145,8 @@ pub(crate) struct Minding<'a> {
     pub(crate) soft: &'a [Rect],
     /// The straight parts of arrows already there, which a new one should not run along.
     pub(crate) used: &'a [(Point, Point)],
+    /// Areas the arrow has no part in, a subset of `soft`: it goes round them when it can.
+    pub(crate) foreign: &'a [Rect],
 }
 
 /// The grid's lines: where a way can bend. Beside everything near the two ends.
@@ -276,8 +278,10 @@ fn price(
     }
     for r in soft {
         let (across, down) = ((r.x, r.right()), (r.y, r.bottom()));
-        level.each(across, down, add);
-        upright.each(down, across, add);
+        // Going round is worth up to half as much again: through costs four times the length.
+        let dear = |cost: &mut Option<i32>, shared: f64| add(cost, shared * 3.0);
+        level.each(across, down, dear);
+        upright.each(down, across, dear);
     }
     // Running along an arrow that is there makes the two hard to tell apart.
     for &(a, b) in used {
@@ -285,13 +289,13 @@ fn price(
         if (a.1 - b.1).abs() < 1.0 {
             level.each(
                 (a.0.min(b.0), a.0.max(b.0)),
-                (a.1 - 10.0, a.1 + 10.0),
+                (a.1 - 30.0, a.1 + 30.0),
                 twice,
             );
         } else if (a.0 - b.0).abs() < 1.0 {
             upright.each(
                 (a.1.min(b.1), a.1.max(b.1)),
-                (a.0 - 10.0, a.0 + 10.0),
+                (a.0 - 30.0, a.0 + 30.0),
                 twice,
             );
         }
@@ -424,7 +428,7 @@ fn along_used((a, b): (Point, Point), used: &[(Point, Point)]) -> f64 {
     used.iter()
         .map(|&(c, d)| {
             let (c, d) = (turned(c), turned(d));
-            if (c.1 - a.1).abs() < 10.0 && (d.1 - a.1).abs() < 10.0 {
+            if (c.1 - a.1).abs() < 30.0 && (d.1 - a.1).abs() < 30.0 {
                 (a.0.max(b.0).min(c.0.max(d.0)) - a.0.min(b.0).max(c.0.min(d.0))).max(0.0)
             } else {
                 0.0
@@ -466,6 +470,7 @@ pub(crate) fn route(a: End, b: End, solid: &[Rect], twin: bool) -> Vec<Point> {
         solid,
         soft: &[],
         used: &[],
+        foreign: &[],
     };
     route_minding(a, b, minding, twin)
 }
@@ -595,6 +600,42 @@ pub(crate) fn port(rect: Rect, face: Face, slot: usize, of: usize) -> Point {
     }
 }
 
+/// Lanes of a gap 32 px and 64 px either side of its middle: where arrows that share the gap go
+/// when the middle is taken.
+fn spread(first: f64, last: f64) -> impl Iterator<Item = f64> {
+    let (low, high) = (first.min(last), first.max(last));
+    [32.0, -32.0, 64.0, -64.0]
+        .into_iter()
+        .map(move |off| f64::midpoint(first, last) + off)
+        .filter(move |lane| *lane > low + 8.0 && *lane < high - 8.0)
+}
+
+/// What a way of level and upright parts costs: corners, going through what is better not gone
+/// through, running along arrows that are there, crossing them, and length.
+fn lane_cost(path: &[Point], minding: Minding<'_>) -> f64 {
+    let bends = f64::from(u32::try_from(path.len().saturating_sub(2)).unwrap_or(0));
+    let parts = || {
+        path.windows(2).filter_map(|w| match w {
+            [a, b] => Some((*a, *b)),
+            _ => None,
+        })
+    };
+    let soft: f64 = parts()
+        .filter(|(a, b)| minding.soft.iter().any(|r| r.crossed_by(*a, *b)))
+        .map(|(a, b)| (b.0 - a.0).abs() + (b.1 - a.1).abs())
+        .sum();
+    let shared: f64 = parts().map(|p| along_used(p, minding.used)).sum();
+    // Another way round is worth a good deal if it crosses fewer arrows.
+    let crossed: f64 = parts().map(|(a, b)| crosses(a, b, minding.used)).sum();
+    bends.mul_add(
+        60.0,
+        soft.mul_add(
+            6.0,
+            shared.mul_add(2.0, crossed.mul_add(90.0, length(path))),
+        ),
+    )
+}
+
 /// A way of level and upright parts from one port to another. `minding.solid` holds the ends
 /// themselves too, so that it goes round them.
 pub(crate) fn lanes(
@@ -618,14 +659,20 @@ pub(crate) fn lanes(
         let lanes = share
             .iter()
             .map(|s| (last.0 - first.0).mul_add(*s, first.0));
-        for x in lanes.chain([first.0, last.0]) {
+        for x in lanes
+            .chain(spread(first.0, last.0))
+            .chain([first.0, last.0])
+        {
             ways.push(vec![from, (x, from.1), (x, to.1), to]);
         }
     } else if !leaving.sideways() && !entering.sideways() {
         let lanes = share
             .iter()
             .map(|s| (last.1 - first.1).mul_add(*s, first.1));
-        for y in lanes.chain([first.1, last.1]) {
+        for y in lanes
+            .chain(spread(first.1, last.1))
+            .chain([first.1, last.1])
+        {
             ways.push(vec![from, (from.0, y), (to.0, y), to]);
         }
     } else if leaving.sideways() {
@@ -634,10 +681,11 @@ pub(crate) fn lanes(
         ways.push(vec![from, (from.0, to.1), to]);
     }
     // Not even along the edge of anything else: an arrow there looks like part of its outline.
-    let clear = |path: &[Point]| {
+    // 24 px from it where that can be had, else as near as 8.
+    let clear = |path: &[Point], room: f64| {
         !minding.solid.iter().any(|&r| {
             let own = r == a || r == b;
-            r.grown(if own { -1.0 } else { 8.0 }).crossed(path)
+            r.grown(if own { -1.0 } else { room }).crossed(path)
         })
     };
     // The first and last parts must go the way their side faces.
@@ -651,41 +699,46 @@ pub(crate) fn lanes(
         heads(path.first(), path.get(1), leaving)
             && heads(path.last(), path.iter().rev().nth(1), entering)
     };
-    let cost = |path: &[Point]| {
-        let bends = f64::from(u32::try_from(path.len().saturating_sub(2)).unwrap_or(0));
-        let parts = || {
-            path.windows(2).filter_map(|w| match w {
-                [a, b] => Some((*a, *b)),
-                _ => None,
-            })
-        };
-        let soft: f64 = parts()
-            .filter(|(a, b)| minding.soft.iter().any(|r| r.crossed_by(*a, *b)))
-            .map(|(a, b)| (b.0 - a.0).abs() + (b.1 - a.1).abs())
-            .sum();
-        let shared: f64 = parts().map(|p| along_used(p, minding.used)).sum();
-        // Another way round is worth a good deal if it crosses fewer arrows.
-        let crossed: f64 = parts().map(|(a, b)| crosses(a, b, minding.used)).sum();
-        bends.mul_add(
-            60.0,
-            soft.mul_add(
-                1.5,
-                shared.mul_add(2.0, crossed.mul_add(90.0, length(path))),
-            ),
-        )
+    let cost = |path: &[Point]| lane_cost(path, minding);
+    let pick = |room: f64| {
+        ways.iter()
+            .map(|way| straighten(way))
+            .filter(|way| clear(way, room) && faces_right(way))
+            .min_by(|x, y| cost(x).total_cmp(&cost(y)))
     };
-    let best = ways
-        .iter()
-        .map(|way| straighten(way))
-        .filter(|way| clear(way) && faces_right(way))
-        .min_by(|x, y| cost(x).total_cmp(&cost(y)));
-    if let Some(best) = best {
-        return Some(best);
+    let searched = |room: f64| {
+        let mut way = vec![from];
+        way.extend(search((a, b), first, last, minding)?);
+        way.push(to);
+        Some(straighten(&way)).filter(|way| clear(way, room))
+    };
+    // One that goes through an area it has no part in is not taken without a look for another.
+    for room in [KEEP_OFF, 8.0] {
+        match pick(room) {
+            Some(best) if !crosses_foreign(&best, minding.foreign) => return Some(best),
+            Some(best) => {
+                return Some(
+                    searched(room)
+                        .filter(|other| cost(other) < cost(&best))
+                        .unwrap_or(best),
+                );
+            }
+            None => {
+                if let Some(found) = searched(room) {
+                    return Some(found);
+                }
+            }
+        }
     }
-    let mut way = vec![from];
-    way.extend(search((a, b), first, last, minding)?);
-    way.push(to);
-    Some(straighten(&way)).filter(|way| clear(way))
+    None
+}
+
+/// The room an arrow keeps from a thing it doesn't join, where that can be had.
+const KEEP_OFF: f64 = 24.0;
+
+/// Whether a way goes through any of these areas.
+fn crosses_foreign(path: &[Point], foreign: &[Rect]) -> bool {
+    foreign.iter().any(|r| r.grown(-3.0).crossed(path))
 }
 
 /// How many of the level or upright arrows that are there the stretch from `a` to `b` crosses.
@@ -718,6 +771,7 @@ pub(crate) fn square(a: Rect, b: Rect, solid: &[Rect]) -> Option<Vec<Point>> {
         solid: &all,
         soft: &[],
         used: &[],
+        foreign: &[],
     };
     lanes(
         (a, b),
@@ -755,7 +809,7 @@ pub(crate) fn side_by_side(ways: &mut [Vec<Point>]) {
             let mut together = vec![i];
             for (j, other) in found.iter().enumerate().skip(i.saturating_add(1)) {
                 if done.get(j) == Some(&false)
-                    && (other.0 - at).abs() < 24.0
+                    && (other.0 - at).abs() < 31.0
                     && other.1 < high
                     && low < other.2
                 {
@@ -773,7 +827,7 @@ pub(crate) fn side_by_side(ways: &mut [Vec<Point>]) {
                     continue;
                 }
                 let new =
-                    (f64::from(u32::try_from(k).unwrap_or(0)) - (n - 1.0) / 2.0).mul_add(28.0, at);
+                    (f64::from(u32::try_from(k).unwrap_or(0)) - (n - 1.0) / 2.0).mul_add(32.0, at);
                 let Some(&(_, _, _, w, seg)) = found.get(j) else {
                     continue;
                 };

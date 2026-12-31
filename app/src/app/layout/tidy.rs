@@ -15,7 +15,7 @@ const GAP: f64 = 6.0;
 /// How near the corner of a shape a straight arrow may leave or arrive.
 const CORNER_ROOM: f64 = 8.0;
 /// How far a stretch is tried to either side.
-const NUDGES: [f64; 3] = [8.0, 16.0, 32.0];
+const NUDGES: [f64; 5] = [8.0, 16.0, 24.0, 32.0, 48.0];
 /// An arrow with more faults than this is not mended by moving one stretch.
 const SMALL: usize = 2;
 
@@ -255,16 +255,24 @@ pub(super) fn straighten(pieces: &mut [Piece], countable: bool, was: &Was) {
             let turns = promises::turns_of(&path);
             let (arrow, key) = (arrow.clone(), arrow.key.clone());
             let before = promises::broken_with(pieces, countable, &key);
-            if turns.len() <= 2 && before == 0 {
+            let tight = promises::tight_with(pieces, countable, &key);
+            if turns.len() <= 2 && before.count() == 0 && tight == 0 {
                 break;
             }
             let mut candidates = straight(from, to, &path);
             candidates.extend(unjogged(from, to, &turns));
             candidates.extend(headed(from, to, &turns));
-            if (1..=SMALL).contains(&before) {
+            if (1..=SMALL).contains(&before.count()) || tight > 0 {
                 candidates.extend(nudged(from, to, &turns));
             }
-            let found = best(pieces, countable, i, candidates, (&arrow, &solid), before);
+            let found = best(
+                pieces,
+                countable,
+                i,
+                candidates,
+                (&arrow, &solid),
+                (before, tight),
+            );
             let Some(new) = found else { break };
             if let Some(slot) = pieces.get_mut(i) {
                 *slot = new;
@@ -281,10 +289,10 @@ fn best(
     i: usize,
     candidates: Vec<Vec<Point>>,
     (arrow, solid): (&Piece, &[Rect]),
-    before: usize,
+    (before, tight): (promises::Faults, usize),
 ) -> Option<Piece> {
     let turns = |p: &Piece| promises::turns_of(&path_of(&p.mark)).len();
-    let mut best: Option<(usize, usize, Piece)> = None;
+    let mut best: Option<(promises::Faults, usize, usize, Piece)> = None;
     for way in candidates {
         let new = along(arrow, &way, solid);
         let bends = turns(&new);
@@ -292,10 +300,16 @@ fn best(
             slot.clone_from(&new);
         }
         let now = promises::broken_with(pieces, countable, &arrow.key);
-        let gains = now < before || (now == before && bends < turns(arrow));
-        if gains && best.as_ref().is_none_or(|b| (now, bends) < (b.0, b.1)) {
-            best = Some((now, bends, new));
-            if now == 0 && bends <= 2 {
+        let closer = promises::tight_with(pieces, countable, &arrow.key);
+        let gains = now < before
+            || (now == before && (closer < tight || (closer == tight && bends < turns(arrow))));
+        if gains
+            && best
+                .as_ref()
+                .is_none_or(|b| (now, closer, bends) < (b.0, b.1, b.2))
+        {
+            best = Some((now, closer, bends, new));
+            if now.count() == 0 && closer == 0 && bends <= 2 {
                 break;
             }
         }
@@ -303,5 +317,5 @@ fn best(
     if let Some(slot) = pieces.get_mut(i) {
         slot.clone_from(arrow);
     }
-    best.map(|(_, _, piece)| piece)
+    best.map(|(_, _, _, piece)| piece)
 }

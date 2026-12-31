@@ -15,6 +15,7 @@ use crate::scene::{fake_page, path_of};
 
 mod counts;
 mod large;
+mod lines;
 mod plans;
 
 pub(in crate::app::pen) use plans::{BROWSER, CASES};
