@@ -39,6 +39,9 @@ pub(crate) struct Answer {
     pub(crate) said: Option<String>,
     /// `said` is only a few words speech wasn't sure of.
     pub(crate) unsure: bool,
+    /// Each finished remark by itself, when `said` joins more than one.
+    #[serde(default)]
+    pub(crate) each: Vec<String>,
     /// The part of the agent's last sentences that was played.
     pub(crate) heard_of_you: String,
     /// What the person did on the board, and a note about it.

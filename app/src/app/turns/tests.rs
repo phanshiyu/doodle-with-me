@@ -169,6 +169,7 @@ fn said(text: &str, heard: &str) -> Told {
     Told {
         said: Some(text.to_owned()),
         unsure: false,
+        each: Vec::new(),
         heard_of_you: heard.to_owned(),
         answer_first: None,
         not_said: Vec::new(),
@@ -490,6 +491,7 @@ fn a_say_while_the_person_is_still_talking_returns_without_words() {
         Some(Told {
             said: None,
             unsure: false,
+            each: Vec::new(),
             heard_of_you: String::new(),
             answer_first: None,
             not_said: Vec::new(),
@@ -631,6 +633,7 @@ fn listen_gives_up_after_90_seconds() {
         Some(Told {
             said: None,
             unsure: false,
+            each: Vec::new(),
             heard_of_you: String::new(),
             answer_first: None,
             not_said: Vec::new(),
@@ -1327,5 +1330,6 @@ fn a_say_past_the_most_waiting_is_not_queued_and_is_not_a_cut_in() {
 }
 
 mod doubt;
+mod each;
 mod keeping;
 mod unread;

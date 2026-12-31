@@ -6,7 +6,7 @@ import { mumble } from "./mumble.ts";
 import { cough, listDragged, nod, noises, polite, putBack, talkAfter, tinyDrag } from "./others.ts";
 import { crowdedArrow, crowdedPutBack, crowdedReplan } from "./crowded.ts";
 import { legalTrap, reasonMissing, reasonNeeded } from "./hard.ts";
-import { crossing, flipped, growing, scraps } from "./slice3.ts";
+import { crossing, flipped, growing, scraps, several } from "./slice3.ts";
 import { arrows, replan, reuse, second, stale } from "./plans.ts";
 
 export const scenarios: readonly Scenario[] = [
@@ -17,6 +17,7 @@ export const scenarios: readonly Scenario[] = [
   growing,
   crossing,
   scraps,
+  several,
   remarkIsNoObjection,
   objectionRightAfterACutoff,
   replan,

@@ -413,6 +413,17 @@ struct Asking {
     since_ms: u64,
 }
 
+/// What a `listen`, a `say` or a hook is given of the words that waited.
+#[derive(Debug)]
+struct Handed {
+    /// All of it, joined.
+    text: String,
+    /// All of it is a few words speech wasn't sure of.
+    unsure: bool,
+    /// Each remark by itself, when there were several.
+    each: Vec<String>,
+}
+
 #[derive(Debug)]
 struct Given {
     call: u64,
@@ -1010,13 +1021,26 @@ impl Turns {
         (said, doubtful)
     }
 
+    /// The remarks one by one, in order, when there is more than one: what `each` says.
+    fn each_of(remarks: &VecDeque<Waiting>) -> Vec<String> {
+        if remarks.len() < 2 {
+            return Vec::new();
+        }
+        remarks.iter().map(|r| r.text.clone()).collect()
+    }
+
     /// Hands every waiting remark to a `listen` or a `say`.
-    fn hand_over(&mut self, call: u64, out: &mut Vec<Output>) -> Option<(String, bool)> {
+    fn hand_over(&mut self, call: u64, out: &mut Vec<Output>) -> Option<Handed> {
         let cut = std::mem::take(&mut self.cut);
         if self.waiting.is_empty() {
             return None;
         }
-        let said = Self::joined(&self.waiting);
+        let (text, unsure) = Self::joined(&self.waiting);
+        let said = Handed {
+            text,
+            unsure,
+            each: Self::each_of(&self.waiting),
+        };
         let remarks: Vec<Waiting> = self.waiting.drain(..).collect();
         if self.given.len() >= MOST_GIVEN {
             self.given.pop_front();
@@ -1032,16 +1056,19 @@ impl Turns {
     }
 
     /// What a `say` or `listen` is answered with.
-    fn told(&mut self, call: u64, said: Option<(String, bool)>) -> Told {
+    fn told(&mut self, call: u64, said: Option<Handed>) -> Told {
         let not_said = std::mem::take(&mut self.unsaid);
         if let Some(given) = self.given.back_mut().filter(|given| given.call == call) {
             given.not_said.clone_from(&not_said);
         }
         let heard_of_you = self.heard_of_you();
-        let (said, unsure) = said.map_or((None, false), |(said, unsure)| (Some(said), unsure));
+        let (said, unsure, each) = said.map_or((None, false, Vec::new()), |h| {
+            (Some(h.text), h.unsure, h.each)
+        });
         Told {
             said,
             unsure,
+            each,
             heard_of_you,
             answer_first: None,
             not_said,
@@ -1078,6 +1105,7 @@ impl Turns {
             told: Some(Told {
                 said: Some(said),
                 unsure,
+                each: Self::each_of(&self.waiting),
                 heard_of_you: parts.join(" "),
                 answer_first: None,
                 not_said: self.unsaid.clone(),

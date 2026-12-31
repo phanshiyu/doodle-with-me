@@ -166,6 +166,8 @@ pub(crate) struct Told {
     pub(crate) said: Option<String>,
     /// `said` is only a few words speech wasn't sure of.
     pub(crate) unsure: bool,
+    /// Each finished remark by itself, in order, when `said` joins more than one.
+    pub(crate) each: Vec<String>,
     /// The part of the agent's last sentences that was really played.
     pub(crate) heard_of_you: String,
     /// Words that already went out with another call and have had no answer. Not new ones.

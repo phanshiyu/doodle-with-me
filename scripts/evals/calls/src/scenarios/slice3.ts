@@ -142,3 +142,32 @@ export const scraps: Scenario = {
     await sleep(1_000);
   },
 };
+
+const REMARKS = ["Add a database.", "Add a cache.", "Add a queue.", "And a worker too."];
+
+export const several: Scenario = {
+  name: "several-remarks-come-one-by-one",
+  covers: ["live-4"],
+  about:
+    "While the agent is busy the person makes four remarks, a second or two apart. The agent's listen brings them joined in said and one by one in each, and the agent draws what each asks for. None may be forgotten.",
+  expect: NOTHING,
+  // Written before the first run: everything asked for is on the board, and nobody asks again.
+  limits: { never_share: 0, asked_again: 0, repeats: 0 },
+  async play(run) {
+    await opening(run, "Let's sketch an upload flow.");
+    await run.tool("say", { text: "Sure, I'll start with the server.", draw: [{ kind: "box", label: "Server", colour: "blue" }] });
+    await patiently(run);
+    // The agent is working, not listening, while they talk.
+    await run.speak({ pieces: REMARKS, gap: 1_500, kind: "ask", length: 700 });
+    await sleep(1_500);
+    const heard = await run.tool("listen", {});
+    const each = Array.isArray(heard["each"]) ? heard["each"] : [];
+    if (each.length < 2) throw new Error(`the remarks did not come one by one: ${JSON.stringify(heard)}`);
+    await sleep(1_300);
+    for (const label of ["Database", "Cache", "Queue", "Worker"]) {
+      await run.tool("say", { text: `Here is the ${label}.`, draw: [{ kind: "box", label, colour: "yellow" }] });
+    }
+    await run.until(() => run.has("Worker"), 30_000);
+    await patiently(run, 2_000);
+  },
+};

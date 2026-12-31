@@ -116,7 +116,14 @@ pub(crate) fn a_whole_call() -> Option<()> {
     let listen = mcp.tool("listen", &json!({}));
     page.say(QUEUE, 700);
     let heard = mcp.result(listen);
-    assert_eq!(heard, json!({ "said": "Add a queue.", "heard_of_you": "" }));
+    assert_eq!(
+        heard,
+        json!({
+            "said": "Add a queue.",
+            "heard_of_you": "",
+            "first": "say 2 to 6 words alone, no drawing, then the rest",
+        })
+    );
     let caption = page.message("caption");
     assert_eq!(caption.get("who"), Some(&json!("you")));
 

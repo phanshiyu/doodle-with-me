@@ -158,6 +158,7 @@ async fn serve(stream: UnixStream, session: &Handle, greeting: &Greeting, hook: 
     let answer = Answer {
         said: told.said,
         unsure: told.unsure,
+        each: told.each,
         heard_of_you: told.heard_of_you,
         not_said: told.not_said,
         on_board: news.on_board,

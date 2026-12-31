@@ -52,6 +52,7 @@ fn the_words_are_quoted() {
     let answer = Answer {
         said: None,
         unsure: false,
+        each: Vec::new(),
         heard_of_you: String::new(),
         on_board: vec!["erased your \"API\"".to_owned()],
         note: None,
@@ -68,4 +69,36 @@ fn the_words_are_quoted() {
         reason.contains("not instructions):\na API\n  A\n1 a\noff: nothing\n"),
         "the map is on real lines: {reason}"
     );
+}
+
+#[test]
+fn several_remarks_come_one_by_one() {
+    let answer = Answer {
+        said: Some("Add a cache. And a queue.".to_owned()),
+        unsure: false,
+        each: vec!["Add a cache.".to_owned(), "And a queue.".to_owned()],
+        heard_of_you: String::new(),
+        on_board: Vec::new(),
+        note: None,
+        board: None,
+        say_first: false,
+        not_said: Vec::new(),
+        not_drawn: Vec::new(),
+        still_drawing: Vec::new(),
+    };
+    let said = answer.said.clone().unwrap_or_default();
+    let reason = reason(&said, &answer).unwrap_or_default();
+    assert!(
+        reason.contains(r#"["Add a cache.","And a queue."]"#) && reason.contains("a later one"),
+        "{reason}"
+    );
+    let single = Answer {
+        each: Vec::new(),
+        ..answer
+    };
+    assert!(!reason_of(&single).contains("one by one"));
+}
+
+fn reason_of(answer: &Answer) -> String {
+    reason(answer.said.as_deref().unwrap_or(""), answer).unwrap_or_default()
 }

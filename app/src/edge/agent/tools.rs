@@ -65,7 +65,9 @@ answer. unsure: a few words speech wasn't sure of, maybe noise. Take them if the
 an answer, else say nothing and call listen. Never ask what they said twice in a row. unclear: a \
 sound after your question that couldn't be made out; ask once (\"Sorry, was that a yes?\"), \
 never guess. answer_first: words they said that reached you with another call and got no answer; \
-answer now if they need one, else call listen, and don't count them as said again.
+answer now if they need one, else call listen, and don't count them as said again. each: said, \
+one remark at a time, when it joined several: each needs an answer or its drawing, and a later one \
+can cancel an earlier one. first: how to begin your answer.
 
 heard_of_you: what they really heard of you, so don't repeat it. on_board: what they did there, \
 with a picture when words can't say it; \"it\" or \"here\" may mean what they just circled or \
@@ -910,12 +912,19 @@ fn headed(heading: &str, map: &str) -> String {
 }
 
 /// The words and what was done on the board, and the picture if one goes along.
+/// What a `listen` that brings words says about the first sound: a long first sentence takes
+/// longer to write and to voice, and the rule for it in the tool text is far from here.
+const FIRST: &str = "say 2 to 6 words alone, no drawing, then the rest";
+
 fn about(told: Told, news: News, value: &mut serde_json::Map<String, Value>) -> After {
     if let Some(said) = told.said {
         value.insert("said".to_owned(), Value::String(said));
         if told.unsure {
             value.insert("unsure".to_owned(), Value::Bool(true));
         }
+    }
+    if !told.each.is_empty() {
+        value.insert("each".to_owned(), json!(told.each));
     }
     if let Some(words) = told.answer_first {
         value.insert("answer_first".to_owned(), Value::String(words));
@@ -1070,6 +1079,9 @@ fn listened(answer: Listened) -> Value {
     if told.said.is_none() && told.answer_first.is_none() && !told.unclear {
         value.insert("nothing_yet".to_owned(), Value::Bool(true));
     }
+    if told.said.is_some() {
+        value.insert("first".to_owned(), Value::String(FIRST.to_owned()));
+    }
     let after = about(*told, news, &mut value);
     pictured(&Value::Object(value), after)
 }
@@ -1217,6 +1229,90 @@ mod tests {
         );
         let first = answer.pointer("/content/0/text").map(Value::to_string);
         assert!(!first.unwrap_or_default().contains("board_now"), "{answer}");
+    }
+
+    /// The result of a tool as the object the agent reads.
+    fn read(answer: &Value) -> Value {
+        let text = answer.pointer("/content/0/text").and_then(Value::as_str);
+        serde_json::from_str(text.unwrap_or("null")).unwrap_or(Value::Null)
+    }
+
+    fn told(said: &str, each: &[&str]) -> Told {
+        Told {
+            said: Some(said.to_owned()),
+            each: each.iter().map(|e| (*e).to_owned()).collect(),
+            ..Told::default()
+        }
+    }
+
+    #[test]
+    fn several_remarks_come_one_by_one_in_each() {
+        let two = told(
+            "Add a cache. And a queue.",
+            &["Add a cache.", "And a queue."],
+        );
+        for answer in [
+            listened(Listened::Said(Box::new(two.clone()), News::default())),
+            sayed(Sayed::CutIn(two, News::default()), 0),
+        ] {
+            let result = read(&answer);
+            assert_eq!(
+                result.get("said"),
+                Some(&json!("Add a cache. And a queue.")),
+                "{answer}"
+            );
+            assert_eq!(
+                result.get("each"),
+                Some(&json!(["Add a cache.", "And a queue."])),
+                "{answer}"
+            );
+        }
+        let one = told("Add a cache.", &[]);
+        let answer = listened(Listened::Said(Box::new(one), News::default()));
+        assert!(read(&answer).get("each").is_none(), "{answer}");
+    }
+
+    /// A short first sentence is what makes the first sound come soon, and the tool text for it is
+    /// far from where an agent writes its answer: so the answer itself says it.
+    #[test]
+    fn the_hint_to_start_short_is_in_the_result_of_listen_with_words_and_nowhere_else() {
+        let said = told("Draw a cache.", &[]);
+        let answer = listened(Listened::Said(Box::new(said.clone()), News::default()));
+        assert_eq!(read(&answer).get("first"), Some(&json!(FIRST)), "{answer}");
+        assert!(FIRST.chars().count() < 80, "{FIRST}");
+        // Not when there are no words, only a reminder, nothing yet, or a sound.
+        let reminder = Told {
+            answer_first: Some("Draw a cache.".to_owned()),
+            ..Told::default()
+        };
+        let unclear = Told {
+            unclear: true,
+            ..Told::default()
+        };
+        for other in [Told::default(), reminder, unclear] {
+            let answer = listened(Listened::Said(Box::new(other), News::default()));
+            assert!(read(&answer).get("first").is_none(), "{answer}");
+        }
+        // Not in any other result that carries the words.
+        let others = [
+            sayed(Sayed::CutIn(said.clone(), News::default()), 0),
+            looked(Looked::CutIn(said, News::default())),
+            sayed(
+                Sayed::Queued {
+                    notes: Vec::new(),
+                    news: News::default(),
+                },
+                0,
+            ),
+            sayed(Sayed::Full, 0),
+            planned(Took::Planned(Stock::default())),
+            started(Started::Joined { note: None }),
+            ended(),
+        ];
+        for answer in others {
+            assert!(!answer.to_string().contains("\"first\\\""), "{answer}");
+            assert!(!answer.to_string().contains(FIRST), "{answer}");
+        }
     }
 
     #[test]

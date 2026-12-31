@@ -169,6 +169,15 @@ fn reason(said: &str, answer: &Answer) -> Option<String> {
         )
     };
     let said = serde_json::to_string(said).ok()?;
+    let said = if answer.each.is_empty() {
+        said
+    } else {
+        let each = serde_json::to_string(&answer.each).ok()?;
+        format!(
+            "{said}, which were these remarks one by one, in order: {each}. Each needs an answer or \
+             its drawing, and a later one can cancel an earlier one"
+        )
+    };
     let heard = if heard_of_you.is_empty() {
         String::new()
     } else {
