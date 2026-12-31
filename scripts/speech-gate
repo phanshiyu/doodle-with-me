@@ -12,7 +12,7 @@ import hashlib, os, pathlib, re, sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APPROVED = ROOT / "docs" / "scores" / "approved.tsv"
 # Code that only tests or measures.
-APART = {"fake.rs", "tests.rs", "eval.rs", "measure.rs"}
+APART = {"fake.rs", "tests.rs", "eval.rs", "measure.rs", "random.rs", "replay.rs"}
 
 
 def files(part):
@@ -22,7 +22,7 @@ def files(part):
         chosen = [p for p in speech if voice in p.parents]
     else:
         turns = ROOT / "app" / "src" / "app" / "turns"
-        chosen = [p for p in speech if voice not in p.parents] + [turns / "mod.rs", turns / "words.rs"]
+        chosen = [p for p in speech if voice not in p.parents] + [p for p in turns.glob("*.rs") if p.name not in APART]
     return sorted([*chosen, ROOT / "speech" / "models.json"])
 
 

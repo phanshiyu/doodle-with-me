@@ -19,7 +19,7 @@ const CLEAR_ANGLE: f64 = 30.0;
 /// Words that name a person on a board. A second one beside the first is the same person drawn
 /// again, so it needs a reason.
 const PEOPLE: &[&str] = &[
-    "user", "viewer", "visitor", "customer", "client", "reader", "guest", "person", "admin",
+    "user", "viewer", "visitor", "customer", "reader", "guest", "person",
 ];
 
 /// One fault of the agent's own drawing.
@@ -173,13 +173,14 @@ fn arrows(things: &[Thing]) -> Vec<Own> {
     found
 }
 
-/// Whether this is a person: shaped like one, or a circle or box with only a person's word on it.
+/// Whether this stands for whoever uses the thing: only such a word on it, whatever its shape.
+/// Two people with names or roles of their own, such as Alice and Bob, are two people.
 fn is_person(thing: &Thing) -> bool {
     thing.mine
         && !thing.kind.joins()
         && (thing.form == Some(Form::Person)
-            || (matches!(thing.kind, ThingKind::Circle | ThingKind::Box)
-                && PEOPLE.contains(&thing.name.trim().to_lowercase().as_str())))
+            || matches!(thing.kind, ThingKind::Circle | ThingKind::Box))
+        && PEOPLE.contains(&thing.name.trim().to_lowercase().as_str())
 }
 
 /// A second person in a diagram of the agent's: the one drawn later is the fault.

@@ -134,7 +134,7 @@ fields are an erDiagram with columns. Copies of one thing are one stack with a c
 apart, inside an area, only to show how work or data is split (shards, primary and replicas). To \
 change a diagram, plan the same name again (the answer lists new, changed, moved, gone), then \
 show, move and erase accordingly, one thing to a sentence. Don't start a second diagram while \
-one is on the board, and don't draw a second person: add an arrow from the one there, in the plan. A plan that would put a part on \
+one is on the board, and don't draw the user twice (User and Viewer): add an arrow from the one there, in the plan. A plan that would put a part on \
 another, or an arrow through a part, is refused unless on_purpose says why.
 
 text is a part of Mermaid: flowchart LR or TB (subgraph id [Title] ... end; A[Service] \

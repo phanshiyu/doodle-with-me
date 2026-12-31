@@ -135,6 +135,15 @@ fn a_second_person_is_refused_without_a_reason_and_told_to_draw_an_arrow() {
 }
 
 #[test]
+fn people_with_names_of_their_own_are_two_people() {
+    let (mut scene, mut book, mut ids) = shown();
+    for name in ["User", "Alice", "Bob", "Admin"] {
+        let done = tried(&mut scene, &mut book, &mut ids, &[person(name)], &[]);
+        assert!(done.is_ok(), "{name}: {done:?}");
+    }
+}
+
+#[test]
 fn a_thing_with_no_place_goes_next_to_the_diagram_not_far_off() {
     let (mut scene, mut book, mut ids) = shown();
     for label in ["Cache", "Queue", "Worker"] {
