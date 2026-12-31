@@ -213,7 +213,7 @@ dependencies = [
 
 [[package]]
 name = "doodle-speech"
-version = "0.1.0-beta.12"
+version = "0.1.0-beta.13"
 dependencies = [
  "doodle_speech_protocol",
  "ort",
@@ -227,7 +227,7 @@ dependencies = [
 
 [[package]]
 name = "doodle-with-me"
-version = "0.1.0-beta.12"
+version = "0.1.0-beta.13"
 dependencies = [
  "axum",
  "doodle_speech_protocol",
@@ -245,7 +245,7 @@ dependencies = [
 
 [[package]]
 name = "doodle_speech_protocol"
-version = "0.1.0-beta.12"
+version = "0.1.0-beta.13"
 dependencies = [
  "serde",
  "serde_json",
