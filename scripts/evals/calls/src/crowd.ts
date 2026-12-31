@@ -245,7 +245,10 @@ export const crowd = (board: Board, skip: (arrow: Item) => boolean = () => false
         .map((s) => nearBox(s, thing.box, BY_THING))
         .filter((n) => n !== undefined);
       const run = near.reduce((sum, n) => sum + n.run, 0);
-      if (run > GRAZE) {
+      // The zone round a thing is a box, so its corners are further than the room kept: the
+      // closest the line comes has to be inside it too.
+      const closest = Math.min(...near.map((n) => n.gap));
+      if (run > GRAZE && closest < BY_THING) {
         beside += 1;
         if (worst.beside === "none") worst.beside = `${label(a)} by ${nameOf(thing)}`;
       }

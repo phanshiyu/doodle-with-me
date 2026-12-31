@@ -581,6 +581,9 @@ fn many_random_boards_stay_tidy() {
             let bad: Vec<Problem> = problems(&scene)
                 .into_iter()
                 .filter(|p| !(through(p) || p.rule == "missing" || p.what.contains("lie on")))
+                // These boards are laid by `place` alone: what a call does about lines that
+                // run too close, and what it refuses, is tested with `attempt`.
+                .filter(|p| !matches!(p.rule, "crowded" | "beside" | "round" | "near_words"))
                 .collect();
             if !bad.is_empty() {
                 let what: Vec<&str> = bad.iter().map(|p| p.what.as_str()).collect();
@@ -1890,4 +1893,5 @@ mod loose;
 
 mod silent_show;
 
+mod crowded;
 mod recheck;

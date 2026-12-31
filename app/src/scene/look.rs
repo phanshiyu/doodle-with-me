@@ -131,6 +131,36 @@ impl Scene {
         (tokens(&first.text), tokens(&later.text))
     }
 
+    #[cfg(test)]
+    /// As `look_tokens`, for the board as the pen leaves it, without the lines that run too close:
+    /// the evals that score the pen's own placing keep their floors, and count those lines
+    /// on their own.
+    pub(crate) fn look_tokens_without_close_lines(&mut self, plans: &Plans) -> (usize, usize) {
+        self.forget_all_names();
+        let (things, mut faults) = self.checked();
+        faults.retain(|f| {
+            !matches!(
+                f.problem.rule,
+                "crowded" | "beside" | "round" | "near_words"
+            )
+        });
+        let write = |scene: &Self| {
+            map::map(&map::Board {
+                things: &things,
+                only: None,
+                faults: &faults,
+                plans,
+                letters: &scene.letters,
+                placed: &scene.placed,
+                most: MOST_LISTED,
+            })
+        };
+        let first = write(self);
+        self.told_names(&first);
+        let later = write(self);
+        (tokens(&first.text), tokens(&later.text))
+    }
+
     /// Everything wrong with the board, the worst first.
     #[cfg(test)]
     pub(crate) fn problems(&self) -> Vec<Problem> {

@@ -12,7 +12,6 @@ use crate::domain::talk::Picture;
 mod allowed;
 mod cells;
 mod check;
-#[cfg(test)]
 mod crowd;
 mod detour;
 #[cfg(test)]

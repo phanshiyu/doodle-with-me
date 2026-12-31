@@ -711,6 +711,10 @@ fn fault(sorted: &Sorted<'_>, fault: &Fault, write: &mut Write<'_>) -> String {
         "words" => format!("{first} words missing: redraw shorter"),
         "loose_end" => format!("{first} loose: redraw"),
         "through" => format!("{first} runs through {second}"),
+        "crowded" => format!("{first} runs too close to {second}"),
+        "beside" => format!("{first} runs too close along {second}"),
+        "round" => format!("{first} runs through {second}, which it could go round"),
+        "near_words" => format!("{first} words too near {second}"),
         "out_of_view" => format!("{first} out of their view"),
         "ring" => format!(
             "{first} also rings {}: ring each alone",

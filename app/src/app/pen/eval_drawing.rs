@@ -6,7 +6,10 @@ use std::io::Write;
 use std::time::Instant;
 
 use super::*;
+use crate::domain::talk::Reason;
 use crate::scene::fake_page;
+
+use super::faults::Refused;
 
 /// One thing of a sentence, written short.
 #[derive(Clone, Copy)]
@@ -273,6 +276,12 @@ struct Score {
     name: &'static str,
     held_out: bool,
     faults: usize,
+    /// Lines too close, on the board a real call leaves: the pen's drawing with what the app puts
+    /// right by itself, and what it refuses sent again as told.
+    lines: usize,
+    /// Sentences the app would refuse for lines too close, as the board stands when each comes.
+    refused: usize,
+    sentences: usize,
     joined: usize,
     of: usize,
     /// How far things that were already there went when something was added, in pixels.
@@ -289,6 +298,73 @@ fn places(scene: &Scene) -> Vec<(String, Rect)> {
         .filter(|t| t.kind.solid())
         .map(|t| (t.id, t.rect))
         .collect()
+}
+
+fn is_close(why: &Refused) -> bool {
+    why.rules
+        .iter()
+        .all(|(rule, _)| matches!(*rule, "crowded" | "beside" | "round" | "near_words"))
+}
+
+/// The case as a real call takes it: what the app puts right by itself is put right, a sentence
+/// refused for lines too close is sent again with the one change the app named, and one refused
+/// for an older rule with a reason for each pair. The scripts were written for the pen alone, so
+/// what still is refused after that is drawn as it always was. Gives how many sentences the app
+/// would have refused for lines too close as the board stood, and how many lines too close are on
+/// the board at the end.
+fn taken(case: &Case) -> (usize, usize) {
+    let (mut scene, mut book) = (Scene::default(), Book::default());
+    let (mut shapes, mut refused) = (0_u32, 0_usize);
+    for (sentence, (text, asks)) in (1_u64..).zip(case.sentences) {
+        let wants: Vec<Want> = asks.iter().copied().map(want).collect();
+        let mut next = || {
+            shapes = shapes.saturating_add(1);
+            format!("s{shapes}")
+        };
+        let first = attempt(
+            &mut scene,
+            &mut book,
+            sentence,
+            text,
+            &wants,
+            &[],
+            &mut next,
+        );
+        if let Err(why) = first {
+            let again = if is_close(&why) {
+                refused = refused.saturating_add(1);
+                why.mends
+                    .first()
+                    .map(|mend| (mend.apply(&wants), Vec::new()))
+            } else {
+                let given = why
+                    .pairs
+                    .iter()
+                    .map(|[a, b]| Reason {
+                        things: [a.clone(), b.clone()],
+                        why: "the script draws it that way".to_owned(),
+                    })
+                    .collect();
+                Some((wants.clone(), given))
+            };
+            let done = again.and_then(|(changed, given)| {
+                attempt(
+                    &mut scene, &mut book, sentence, text, &changed, &given, &mut next,
+                )
+                .ok()
+            });
+            if done.is_none() {
+                place(&mut scene, &mut book, sentence, text, &wants, &mut next);
+            }
+        }
+        fake_page::draw(&mut scene);
+    }
+    let close = scene
+        .problems()
+        .iter()
+        .filter(|p| matches!(p.rule, "crowded" | "beside" | "round" | "near_words"))
+        .count();
+    (refused, close)
 }
 
 fn run(case: &Case) -> Score {
@@ -339,8 +415,9 @@ fn run(case: &Case) -> Score {
         }
     }
     let (things, problems) = (scene.things(), scene.problems());
+    let (refused, lines) = taken(case);
     let plans = book.plans(&scene);
-    let tokens = scene.look_tokens(&plans);
+    let tokens = scene.look_tokens_without_close_lines(&plans);
     let joined = case
         .joined
         .iter()
@@ -358,7 +435,13 @@ fn run(case: &Case) -> Score {
     Score {
         name: case.name,
         held_out: case.held_out,
-        faults: problems.len(),
+        faults: problems
+            .iter()
+            .filter(|p| !matches!(p.rule, "crowded" | "beside" | "round" | "near_words"))
+            .count(),
+        lines,
+        refused,
+        sentences: case.sentences.len(),
         joined,
         of: case.joined.len(),
         moved,
@@ -372,13 +455,15 @@ fn run(case: &Case) -> Score {
 fn eval_drawing() {
     let scores: Vec<Score> = CASES.iter().map(run).collect();
     let mut out = std::io::stdout();
-    let mut lines = vec!["case                     half      faults  joined  moved_px  silence_ms  time_ms  map_first  map_later".to_owned()];
+    let mut lines = vec!["case                     half      faults   lines  refused  joined  moved_px  silence_ms  time_ms  map_first  map_later".to_owned()];
     for s in &scores {
         lines.push(format!(
-            "{:<24} {:<9} {:>6}  {:>2}/{:<3}  {:>8.0}  {:>10}  {:>7.1}  {:>9}  {:>9}",
+            "{:<24} {:<9} {:>6}  {:>6}  {:>7}  {:>2}/{:<3}  {:>8.0}  {:>10}  {:>7.1}  {:>9}  {:>9}",
             s.name,
             if s.held_out { "held out" } else { "practice" },
             s.faults,
+            s.lines,
+            s.refused,
             s.joined,
             s.of,
             s.moved,
@@ -393,6 +478,18 @@ fn eval_drawing() {
     let names: Vec<&str> = worst.iter().take(2).map(|s| s.name).collect();
     lines.push(format!("worst: {}", names.join(", ")));
     assert!(writeln!(out, "\n{}", lines.join("\n")).is_ok());
+    // Written before the first run: under 3% of the sentences refused for lines too close, and no
+    // line too close left on the board a real call ends with.
+    let (refused, sentences) = scores.iter().fold((0_usize, 0_usize), |(r, n), s| {
+        (r.saturating_add(s.refused), n.saturating_add(s.sentences))
+    });
+    assert!(
+        refused.saturating_mul(100) < sentences.saturating_mul(3),
+        "{refused} of {sentences} sentences were refused for lines too close"
+    );
+    for s in &scores {
+        assert_eq!(s.lines, 0, "{}: lines too close", s.name);
+    }
     // The floor, which is what the scores doc reports: a change that does worse does not go in.
     for (s, (silence_ms, tokens)) in scores.iter().zip(FLOORS) {
         assert_eq!((s.faults, s.joined), (0, s.of), "{}", s.name);

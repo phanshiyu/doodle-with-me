@@ -5,8 +5,9 @@
 use crate::domain::page::Form;
 use crate::domain::talk::Reason;
 
+use super::crowd::{self, Close, crowded_by_agent};
 use super::things::{Thing, ThingKind};
-use super::{Point, check, cross};
+use super::{Point, check, cross, pixel};
 
 /// A reason is at least this many words.
 const LEAST_WORDS: usize = 2;
@@ -50,6 +51,11 @@ impl Own {
     pub(crate) fn is_new_in(&self, had: &[Self]) -> bool {
         !had.iter()
             .any(|old| old.key() == self.key() && self.along <= old.along.saturating_add(WORSE_BY))
+    }
+
+    /// Whether it is about a line that runs too close to something, not one that lies on it.
+    pub(crate) fn is_close(&self) -> bool {
+        matches!(self.rule, "crowded" | "beside" | "round" | "near_words")
     }
 
     /// Whether a reason about a pair of things can let it through. An arrow with an end on
@@ -225,10 +231,46 @@ fn people(things: &[Thing]) -> Vec<Own> {
     found
 }
 
+/// Lines of the agent's that run too close to another line, a thing or an area, or whose words
+/// are too near one. A pair that already lies along each other, or whose words already lie on the
+/// thing, is told once, as that.
+fn close(things: &[Thing], found: &[Own]) -> Vec<Own> {
+    let told = |x: &str, y: &str| {
+        found.iter().any(|f| {
+            matches!(f.rule, "along" | "words" | "through") && (f.is_pair(x, y) || f.is_pair(y, x))
+        })
+    };
+    let mut out = Vec::new();
+    for crowded in crowded_by_agent(things) {
+        let [x, y] = &crowded.ids;
+        if told(x, y) {
+            continue;
+        }
+        let mut ids = [
+            (x.clone(), crowded.names[0].clone()),
+            (y.clone(), crowded.names[1].clone()),
+        ];
+        ids.sort();
+        let [(first, first_name), (second, second_name)] = ids;
+        let mut fault = Own {
+            rule: crowd::rule(crowded.kind),
+            ids: vec![first, second],
+            names: vec![first_name, second_name],
+            what: crowd::describe(&crowded, things),
+            along: 0,
+        };
+        if matches!(crowded.kind, Close::Arrows | Close::Beside) {
+            fault.along = u32::try_from(pixel(crowded.run)).unwrap_or(0);
+        }
+        out.push(fault);
+    }
+    out
+}
+
 /// Every fault of the agent's own drawing on this board.
 pub(crate) fn own(things: &[Thing]) -> Vec<Own> {
     let mut found: Vec<Own> = Vec::new();
-    for fault in check(things, None, &[]) {
+    for fault in check::plain(things) {
         let ids = fault.ids.as_slice();
         let names = &fault.problem.names;
         let found_one = match (fault.problem.rule, ids, names.as_slice()) {
@@ -286,6 +328,7 @@ pub(crate) fn own(things: &[Thing]) -> Vec<Own> {
     }
     found.extend(arrows(things));
     found.extend(people(things));
+    found.extend(close(things, &found));
     found.sort_by(|a, b| a.key().cmp(&b.key()));
     found.dedup_by(|a, b| a.key() == b.key());
     found
@@ -313,6 +356,15 @@ pub(crate) fn named<'a>(things: &'a [Thing], name: &str) -> Option<&'a Thing> {
         .iter()
         .rev()
         .find(|t| t.name.trim().to_lowercase() == wanted)
+        .or_else(|| by_its_ends(things, &wanted))
+}
+
+/// An arrow said by its two ends, as a refusal names it: "Search service → Fare service".
+fn by_its_ends<'a>(things: &'a [Thing], wanted: &str) -> Option<&'a Thing> {
+    let wanted = wanted.replace("->", "\u{2192}");
+    things.iter().rev().find(|t| {
+        t.kind.joins() && crowd::by_ends(t, things).trim_matches('"').to_lowercase() == wanted
+    })
 }
 
 /// Whether a reason is a real sentence: not empty and not one word.

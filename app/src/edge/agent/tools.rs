@@ -98,10 +98,11 @@ sentences are never lost silently, and after noise the app says them again itsel
 one that returned queued.
 
 Nothing you draw may lie on anything: no box on another, no arrow through a thing that isn't \
-its end, no words on a thing, no arrows along or across each other. The app moves things clear \
-first. If it can't, the call is refused and nothing is said or drawn; the answer says where \
-there is room. Only if two things must overlap, add on_purpose: [{things: [a, b], why: a \
-sentence}].
+its end, no words on a thing, no arrows along or across each other, no line within 24 px of \
+another line or a thing it doesn't join. The app moves things clear first. If it can't, the call \
+is refused and nothing is said or drawn; the answer names both things and gives one change that \
+works (a cell to move one to with at). Only if two things must overlap or run that close, add \
+on_purpose: [{things: [a, b], why: a sentence}], an arrow named by its two ends.
 
 Never say what you do to the board (\"I'm moving this\"); they can see. Say what it means, or \
 leave text out and only draw. Tidy with a sentence about the subject or without text, and \
@@ -139,7 +140,7 @@ apart, inside an area, only to show how work or data is split (shards, primary a
 change a diagram, plan the same name again (the answer lists new, changed, moved, gone), then \
 show, move and erase accordingly, one thing to a sentence. Don't start a second diagram while \
 one is on the board, and don't draw the user twice (User and Viewer): add an arrow from the one there, in the plan. A plan that would put a part on \
-another, or an arrow through a part, is refused unless on_purpose says why.
+another, an arrow through a part, or two lines too close, is refused unless on_purpose says why.
 
 text is a part of Mermaid: flowchart LR or TB (subgraph id [Title] ... end; A[Service] \
 A[(Database)] A{Decision} A((Circle)) A([Start or end]) A[[Queue]] A{{Cache}} A@{ shape: person, \

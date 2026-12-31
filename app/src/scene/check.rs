@@ -3,6 +3,7 @@
 
 use crate::domain::talk::{Problem, Severity};
 
+use super::crowd::{self, crowded_by_agent};
 use super::gesture::{self, Meaning};
 use super::news::{called, everything, quoted, region};
 use super::things::{Thing, ThingKind};
@@ -217,6 +218,37 @@ fn arrows(found: &mut Found<'_>) {
     }
 }
 
+/// Arrows of the agent's that run too close to another line, a thing or an area, or whose words
+/// are too near one. What a plan's own parts do to each other is the layout's to keep, and is
+/// not told here.
+fn crowds(found: &mut Found<'_>) {
+    let things = found.things;
+    for crowded in crowded_by_agent(things) {
+        let [first, second] = &crowded.ids;
+        let (Some(a), Some(b)) = (
+            things.iter().find(|t| t.id == *first),
+            things.iter().find(|t| t.id == *second),
+        ) else {
+            continue;
+        };
+        if a.diagram.is_some() && a.diagram == b.diagram {
+            continue;
+        }
+        let severity = if crowded.kind == crowd::Close::Words {
+            Severity::Low
+        } else {
+            Severity::Medium
+        };
+        found.add(
+            crowd::rule(crowded.kind),
+            severity,
+            &[a, b],
+            crowd::describe(&crowded, things),
+            crowd::mend(&crowded),
+        );
+    }
+}
+
 /// The arrows among `things` that cross one another, by name: those that join things, not the
 /// lines a diagram is made of. With `only`, the pairs one of them is in.
 pub(crate) fn crossings(things: &[Thing], only: &[String]) -> Vec<(String, String)> {
@@ -274,6 +306,20 @@ pub(crate) fn check(
     view: Option<Rect>,
     absent: &[(String, String)],
 ) -> Vec<Fault> {
+    checked(things, view, absent, true)
+}
+
+/// As `check`, less the lines that run too close: those are told by `own`, with their lengths.
+pub(super) fn plain(things: &[Thing]) -> Vec<Fault> {
+    checked(things, None, &[], false)
+}
+
+fn checked(
+    things: &[Thing],
+    view: Option<Rect>,
+    absent: &[(String, String)],
+    close: bool,
+) -> Vec<Fault> {
     let mut found = Found {
         things,
         all: everything(things),
@@ -295,6 +341,9 @@ pub(crate) fn check(
     overlaps(&mut found);
     words(&mut found);
     arrows(&mut found);
+    if close {
+        crowds(&mut found);
+    }
     if let Some(view) = view {
         unseen(&mut found, view);
     }

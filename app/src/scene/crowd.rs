@@ -7,7 +7,8 @@
 //! of the agent's own drawing name them, and the evals count them.
 
 use super::detour::way_round;
-use super::things::{Thing, ThingKind};
+use super::own::quoted;
+use super::things::Thing;
 use super::{Point, Rect};
 
 /// The least room between two arrows that run the same way for `RUN` or more.
@@ -54,6 +55,7 @@ pub(crate) struct Crowded {
 }
 
 /// The counts of a board, for the evals.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct Measure {
     pub(crate) arrows: usize,
@@ -192,11 +194,11 @@ fn theirs(arrow: &Thing, area: &Thing, all: &[Thing]) -> bool {
 }
 
 /// An area: a titled box with things in it, not a list, whose lines are its own words.
-fn is_area(thing: &Thing) -> bool {
+const fn is_area(thing: &Thing) -> bool {
     thing.titled && thing.rows.is_empty() && thing.kind.solid()
 }
 
-fn is_arrow(thing: &Thing) -> bool {
+const fn is_arrow(thing: &Thing) -> bool {
     thing.kind.joins() && thing.path.len() >= 2
 }
 
@@ -209,6 +211,116 @@ fn sides(r: Rect) -> [(Point, Point); 4] {
         ((left, top), (left, bottom)),
         ((right, top), (right, bottom)),
     ]
+}
+
+/// The rule a closeness is called by, in a fault and in `look`.
+pub(crate) const fn rule(kind: Close) -> &'static str {
+    match kind {
+        Close::Arrows => "crowded",
+        Close::Beside => "beside",
+        Close::Through => "round",
+        Close::Words => "near_words",
+    }
+}
+
+/// An arrow by its two ends, such as "Search service → Fare service", or by its own name when an
+/// end is on nothing.
+pub(crate) fn by_ends(arrow: &Thing, things: &[Thing]) -> String {
+    let end = |id: &Option<String>| {
+        id.as_ref()
+            .and_then(|id| things.iter().find(|t| t.id == *id))
+            .map(|t| t.name.clone())
+    };
+    match (end(&arrow.ends[0]), end(&arrow.ends[1])) {
+        (Some(from), Some(to)) => quoted(&format!("{from} \u{2192} {to}")),
+        _ => quoted(&arrow.name),
+    }
+}
+
+/// What a thing is called in a sentence about a closeness: an arrow by its ends, anything else
+/// by its name.
+fn called(thing: &Thing, things: &[Thing]) -> String {
+    if is_arrow(thing) {
+        by_ends(thing, things)
+    } else {
+        quoted(&thing.name)
+    }
+}
+
+/// Whole pixels, for a sentence.
+fn px(length: f64) -> String {
+    format!("{:.0}", length.max(0.0))
+}
+
+/// What is wrong, as a sentence that says "would": the distance and the length for lines that
+/// run side by side, and the least that is asked.
+pub(crate) fn describe(found: &Crowded, things: &[Thing]) -> String {
+    let find = |id: &String| things.iter().find(|t| t.id == *id);
+    let (Some(arrow), Some(other)) = (find(&found.ids[0]), find(&found.ids[1])) else {
+        return format!(
+            "{} would be too close to {}",
+            quoted(&found.names[0]),
+            quoted(&found.names[1])
+        );
+    };
+    let (one, two) = (called(arrow, things), called(other, things));
+    match found.kind {
+        Close::Arrows => format!(
+            "{one} would run {} px from {two} for {} px; arrows that run together keep {} px apart, and {} where there is room",
+            px(found.gap),
+            px(found.run),
+            px(APART),
+            px(WISHED),
+        ),
+        Close::Beside if is_area(other) => format!(
+            "{one} would run {} px from the border of {two} for {} px; an arrow keeps {} px from the border of an area it doesn't join",
+            px(found.gap),
+            px(found.run),
+            px(BY_AREA),
+        ),
+        Close::Beside => format!(
+            "{one} would run {} px from {two} for {} px; an arrow keeps {} px from a thing it doesn't join",
+            px(found.gap),
+            px(found.run),
+            px(BY_THING),
+        ),
+        Close::Through => format!(
+            "{one} would run through the area {two}, which it has no part in, where a way round is not much longer"
+        ),
+        Close::Words => format!(
+            "the words on {one} would be within {} px of {two}; words keep {} px from other lines and things",
+            px(AROUND_WORDS),
+            px(AROUND_WORDS),
+        ),
+    }
+}
+
+/// What to change, for `look`, when nothing is known of the board's room.
+pub(crate) fn mend(found: &Crowded) -> String {
+    match found.kind {
+        Close::Arrows => "move one of their ends, or give one arrow another way with via",
+        Close::Beside => {
+            "move that thing or an end of the arrow, or give the arrow another way with via"
+        }
+        Close::Through => "give the arrow another way round with via, or move an end",
+        Close::Words => {
+            "put more room between the arrow's ends, or move the thing away from the words"
+        }
+    }
+    .to_owned()
+}
+
+/// Every closeness the agent answers for: those of its own arrows, and of its arrows with
+/// anybody's.
+pub(crate) fn crowded_by_agent(things: &[Thing]) -> Vec<Crowded> {
+    let mine = |id: &String| things.iter().any(|t| t.id == *id && t.mine);
+    crowded(things)
+        .into_iter()
+        .filter(|c| match c.kind {
+            Close::Arrows => mine(&c.ids[0]) || mine(&c.ids[1]),
+            _ => mine(&c.ids[0]),
+        })
+        .collect()
 }
 
 /// Every closeness on a board, for arrows of anybody.
@@ -253,7 +365,9 @@ pub(crate) fn crowded_with(things: &[Thing], apart: f64) -> Vec<Crowded> {
                 .fold((0.0_f64, f64::INFINITY), |(run, gap), (r, g)| {
                     (run + r, gap.min(g))
                 });
-            if near.0 > GRAZE {
+            // The zone round a thing is a box, so its corners are further than the room kept:
+            // the closest the line comes has to be inside it too.
+            if near.0 > GRAZE && near.1 < BY_THING {
                 add(Close::Beside, a, thing, near.1, near.0);
             }
         }
@@ -302,6 +416,7 @@ pub(crate) fn crowded_with(things: &[Thing], apart: f64) -> Vec<Crowded> {
 }
 
 /// The counts of a board.
+#[cfg(test)]
 pub(crate) fn measure(things: &[Thing]) -> Measure {
     let arrows: Vec<&Thing> = things.iter().filter(|t| is_arrow(t)).collect();
     let mut m = Measure {
@@ -349,7 +464,7 @@ pub(crate) fn measure(things: &[Thing]) -> Measure {
 
 #[cfg(test)]
 mod tests {
-    use super::super::things::Heads;
+    use super::super::things::{Heads, ThingKind};
     use super::*;
 
     fn thing(id: &str, kind: ThingKind, rect: Rect) -> Thing {
@@ -406,6 +521,38 @@ mod tests {
             );
             assert_eq!(measure(&board).close_pairs, usize::from(crowded_pair));
         }
+    }
+
+    #[test]
+    fn arrows_that_cross_at_a_clear_angle_are_not_crowded() {
+        let board = vec![
+            boxed("a", 0.0, 0.0),
+            boxed("b", 400.0, 400.0),
+            boxed("c", 0.0, 400.0),
+            boxed("d", 400.0, 0.0),
+            arrow("x", "a", "b", &[(100.0, 60.0), (400.0, 400.0)]),
+            arrow("y", "c", "d", &[(100.0, 400.0), (400.0, 60.0)]),
+        ];
+        assert!(crowded(&board).iter().all(|c| c.kind != Close::Arrows));
+    }
+
+    #[test]
+    fn an_arrow_is_told_by_its_two_ends_and_the_gap_and_length_are_said() {
+        let board = vec![
+            boxed("a", 0.0, 0.0),
+            boxed("b", 400.0, 0.0),
+            arrow("x", "a", "b", &[(100.0, 20.0), (400.0, 20.0)]),
+            arrow("y", "a", "b", &[(100.0, 30.0), (400.0, 30.0)]),
+        ];
+        let found = crowded(&board);
+        let said: Vec<String> = found.iter().map(|c| describe(c, &board)).collect();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said.iter().all(|s| s.starts_with(
+                "\"a \u{2192} b\" would run 10 px from \"a \u{2192} b\" for 300 px; "
+            )),
+            "{said:?}"
+        );
     }
 
     #[test]

@@ -27,7 +27,10 @@ pub(super) fn others(scene: &Scene, name: &str, shown: &[String]) -> Vec<Thing> 
 }
 
 /// The faults of a plan's parts against each other and against the rest of the board. Arrows that
-/// cross are left out: some graphs cannot be drawn without, and they are told, not refused.
+/// cross are left out: some graphs cannot be drawn without, and they are told, not refused. So are
+/// lines of the plan that run too close to each other or to a part of it: the layout keeps room
+/// where it can and is scored on it, but the agent has no way to mend what it cannot, short of
+/// leaving a line out. Against the rest of the board they count.
 pub(super) fn faults(pieces: &[Piece], others: &[Thing], graph: bool) -> Vec<Own> {
     let mut things = sketch(pieces).things();
     let inner = things.len();
@@ -35,6 +38,13 @@ pub(super) fn faults(pieces: &[Piece], others: &[Thing], graph: bool) -> Vec<Own
     own(&things)
         .into_iter()
         .filter(|fault| fault.rule != "crossing")
+        .filter(|fault| {
+            !fault.is_close()
+                || fault
+                    .ids
+                    .iter()
+                    .any(|id| things.iter().skip(inner).any(|t| t.id == *id))
+        })
         // The frames and lanes of a sequence or a chart are laid out by the template: only what
         // they do to the rest of the board is held against them.
         .filter(|fault| {

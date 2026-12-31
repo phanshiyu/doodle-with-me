@@ -6,8 +6,14 @@ use crate::domain::talk::Edit;
 use crate::scene::{MOST_LISTED, Plans, cells_of, own, pixel};
 
 /// What is wrong with the agent's own drawing, as sentences.
+/// What lies on what. A line that runs close to a list the person put there is told, but it is
+/// theirs, and not what these tests are about.
 fn lines_of(scene: &Scene) -> Vec<String> {
-    own(&scene.things()).into_iter().map(|f| f.what).collect()
+    own(&scene.things())
+        .into_iter()
+        .filter(|f| !f.is_close())
+        .map(|f| f.what)
+        .collect()
 }
 
 fn list_want() -> Want {

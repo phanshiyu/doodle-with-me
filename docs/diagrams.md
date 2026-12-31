@@ -65,7 +65,7 @@ Two arrows that cross at a clear angle are fine when a diagram can't be drawn wi
 
 ## Faults are errors
 
-What your agent draws must not lie on anything: no box on another, no arrow through a thing that isn't one of its ends, no words on a thing, no arrows along or across each other, no arrow with an end on nothing, and no second person in a diagram.
+What your agent draws must not lie on anything: no box on another, no arrow through a thing that isn't one of its ends, no words on a thing, no arrows along or across each other, no arrow with an end on nothing, and no second person in a diagram. Lines that run too close are faults too, as [room between lines](#room-between-lines) says.
 
 - **The app puts it right first**, without a word: free room nearby, another way for the arrow, another place for its words, and for a plan a fresh layout of the agent's own parts, or the whole diagram in free space. What you drew or moved never moves by itself.
 - **If it can't, the call is refused.** Nothing of that sentence is said or drawn, a plan is not taken, and the board is as it was. The answer names each fault with both things ("Storage" would lie on "Server") and says where there is room, in cells.
@@ -89,7 +89,14 @@ Arrows keep clear of each other and of things, so that two lines never read as o
 - A part with many arrows on one side grows, so that they stand apart. A part that is already on the board keeps its size.
 - Where the room is not there, the diagram is given more room first. If it still can't be had, the arrow takes the closest way that breaks nothing the agent answers for.
 
-The app checks this when it lays out a plan and when it tidies a move. Today it is a promise of the layout and a score. A call that draws lines closer than this is not refused yet.
+The app checks this when it lays out a plan and when it tidies a move. For what the agent draws outside a plan it is an error, like a box on a box:
+
+- **The app puts it right first**, without a word: another way for the arrow, free room nearby.
+- **If it can't, the call is refused.** Nothing is said or drawn. The answer names both lines (an arrow by its two ends, as in "Search service → Fare service"), says how close they are and for how long, and gives one change that was tried and works: a cell to move one thing to with `at`, or leaving the arrow out. Two arrows between the same two things are told to become one arrow with both sets of words.
+- **The only way through is a reason**, as for things that lie on each other: `on_purpose` with both names, the arrow again by its two ends.
+- **Never refused**: a fault that was on the board before the call, what you caused by dragging, arrows that meet at one side for under 40 px, arrows that cross at a clear angle, and the arrows of a plan that was taken, when they are shown.
+- **A plan's lines are the layout's job.** A plan is refused for its lines against the rest of the board, not against each other: the agent can't move a line inside a plan, so the layout is scored on them instead.
+- `look` names such a fault once, as an fyi, like the others. It leaves out what a plan's own parts do to each other.
 
 ## Room between things
 
