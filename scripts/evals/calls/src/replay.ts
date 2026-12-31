@@ -9,7 +9,7 @@ import { parseArgs } from "node:util";
 
 import { launch } from "./page.ts";
 import { Run } from "./run.ts";
-import type { Scenario } from "./scenario.ts";
+import { LINES, type Scenario } from "./scenario.ts";
 import { scenarios } from "./scenarios/index.ts";
 import { judge, passes, score, type Scores, type Verdict } from "./score.ts";
 
@@ -85,7 +85,7 @@ const play = async (scenario: Scenario, number: number): Promise<Row> => {
     if (how === "late") note = "took too long";
     const trace = run.trace();
     scores = score(trace, scenario.expect);
-    verdicts = judge(scores, scenario.limits);
+    verdicts = judge(scores, { ...LINES, ...scenario.limits });
     if (values.keep) {
       writeFileSync(join(root, `${called}.trace.json`), JSON.stringify(trace));
       await run.person.page.keyboard.press("Shift+Digit1");

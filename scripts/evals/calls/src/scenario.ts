@@ -14,3 +14,19 @@ export interface Scenario {
   readonly limits: Limits;
   readonly play: (run: Run) => Promise<void>;
 }
+
+/**
+ * What every scenario's board must keep to for lines, written before the scores were first run
+ * (beta 12): no two arrows under 24 px for 40 px or more, no arrow along a thing or the border of
+ * an area, none through an area it has no part in where a way round is not much longer, and no
+ * words within 8 px of another line or a thing. The wish of 32 px is judged on its own, as a
+ * share of the arrows, by the app's diagram eval.
+ */
+export const LINES: Limits = {
+  close_pairs: 0,
+  close_px: 0,
+  arrows_along: 0,
+  through_areas: 0,
+  words_near_lines: 0,
+  words_off_arrow: 0,
+};

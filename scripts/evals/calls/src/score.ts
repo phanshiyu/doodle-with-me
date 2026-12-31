@@ -19,6 +19,7 @@ import {
   units,
   type Unit,
 } from "./geometry.ts";
+import { crowd } from "./crowd.ts";
 import { answeredUnread, refusedForScraps } from "./answers.ts";
 import { field, flag, list, obj, text } from "./json.ts";
 import type { Act, Board, Call, Item, Trace } from "./trace.ts";
@@ -630,6 +631,8 @@ export const score = (trace: Trace, expect: Expect): Scores => {
   const old = stale(trace, expect);
   const refusal = refusing(trace, expect);
   const troubles = arrowTroubles(final, personTouched(trace, trace.end));
+  const touched = personTouched(trace, trace.end);
+  const close = crowd(final, (a) => [a.startId, a.endId].some((id) => id !== undefined && touched.has(id)));
   const texts = overlaps(final, personTouched(trace, trace.end)).filter((f) => f.kind === "words");
   return {
     overlap_s: overlapSeconds(trace),
@@ -640,6 +643,13 @@ export const score = (trace: Trace, expect: Expect): Scores => {
     arrow_words_on: { value: troubles.words.length, worst: troubles.words[0] ?? "none" },
     arrow_through: { value: troubles.through.length, worst: troubles.through[0] ?? "none" },
     doubled_arrows: { value: troubles.doubled.length, worst: troubles.doubled[0] ?? "none" },
+    close_pairs: { value: close.closePairs, worst: close.worst.close },
+    close_px: { value: Math.round(close.closePx), worst: close.worst.close },
+    under_32_pairs: { value: close.wishPairs, worst: close.worst.close },
+    arrows_along: { value: close.beside, worst: close.worst.beside },
+    through_areas: { value: close.avoidable, worst: close.worst.through },
+    words_near_lines: { value: close.nearWords, worst: close.worst.words },
+    words_off_arrow: { value: close.wordsOff, worst: close.worst.words },
     cut_back: cutBack(trace),
     refusals: refusal.count,
     refused_in_a_row: refusal.row,

@@ -13,6 +13,7 @@ import { Control } from "./app.ts";
 import { type Obj, field, isObj, list, num, parse, text } from "./json.ts";
 import { launch, Person } from "./page.ts";
 import { Run, sleep } from "./run.ts";
+import { LINES } from "./scenario.ts";
 import { judge, passes, score, type Verdict } from "./score.ts";
 
 /** Scores a live call may leave unjudged: they need a look the agent may never make. */
@@ -163,7 +164,7 @@ const oneRun = async (script: LiveScript, n: number): Promise<Outcome> => {
     writeFileSync(raw, `${lines.join("\n")}\n`);
     const trace = run.trace();
     const scores = score(trace, script.expect);
-    const verdicts = judge(scores, script.limits, UNJUDGED);
+    const verdicts = judge(scores, { ...LINES, ...script.limits }, UNJUDGED);
     writeFileSync(join(dir, "trace.json"), JSON.stringify(trace));
     const summary = { ok: passes(verdicts), cost, turns, seconds: Math.round((Date.now() - t0) / 1_000), verdicts };
     // JSON has no infinity: a thing that never came is written as "never".

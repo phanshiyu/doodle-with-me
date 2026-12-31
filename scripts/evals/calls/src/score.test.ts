@@ -498,6 +498,50 @@ const cases: readonly Case[] = [
     }),
     limits: { disturbed: 0 },
   },
+  {
+    name: "arrows side by side",
+    good: trace({
+      moments: [at(1_000, [...two, arrow("x", [260, 130], [400, 130]), arrow("y", [260, 162], [400, 162])])],
+    }),
+    bad: trace({
+      moments: [at(1_000, [...two, arrow("x", [260, 130], [400, 130]), arrow("y", [260, 146], [400, 146])])],
+    }),
+    limits: { close_pairs: 0, close_px: 0 },
+  },
+  {
+    name: "an arrow along a thing it does not join",
+    good: trace({
+      moments: [at(1_000, [...two, ...box("c", "Cache", 260, 260, 100, 60), arrow("x", [260, 140], [400, 140])])],
+    }),
+    bad: trace({
+      moments: [at(1_000, [...two, ...box("c", "Cache", 280, 160, 100, 60), arrow("x", [260, 140], [400, 140])])],
+    }),
+    limits: { arrows_along: 0 },
+  },
+  {
+    name: "an arrow through an area it has no part in",
+    good: trace({
+      moments: [
+        at(1_000, [...box("a", "Server", 100, 100), ...box("b", "Storage", 700, 100), ...box("area", "Other", 300, 300, 200, 100), arrow("x", [260, 140], [700, 140])]),
+      ],
+    }),
+    bad: trace({
+      moments: [
+        at(1_000, [...box("a", "Server", 100, 100), ...box("b", "Storage", 700, 100), ...box("area", "Other", 300, 60, 200, 160), ...box("in", "Inside", 340, 120, 100, 40), arrow("x", [260, 140], [700, 140])]),
+      ],
+    }),
+    limits: { through_areas: 0 },
+  },
+  {
+    name: "words near another arrow",
+    good: trace({
+      moments: [at(1_000, [...two, arrow("x", [260, 130], [400, 130]), label("lx", "x", "stores", 290, 112), arrow("y", [260, 175], [400, 175])])],
+    }),
+    bad: trace({
+      moments: [at(1_000, [...two, arrow("x", [260, 130], [400, 130]), label("lx", "x", "stores", 290, 112), arrow("y", [260, 138], [400, 138])])],
+    }),
+    limits: { words_near_lines: 0 },
+  },
 ];
 
 for (const c of cases) {
