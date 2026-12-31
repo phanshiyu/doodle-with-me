@@ -992,6 +992,11 @@ fn tidied(old: &Diagram, doc: &Doc, scene: &Scene, was: &Was, pieces: &mut Vec<P
     if !matches!(doc.body, Body::Flow(_) | Body::State(_) | Body::Tables(_)) {
         return false;
     }
+    // Another way for the graph to run: keeping every part where it is would change nothing.
+    if way(&old.doc).is_some_and(|was| way(doc).is_some_and(|now| was != now)) {
+        *pieces = again(old, doc, &gate::held(old, scene, was, None));
+        return true;
+    }
     let worse = rewired(old, pieces) && tangle(pieces, doc) > tangle(&old.pieces, doc);
     let large = much_changed(old, pieces);
     // One part more may leave a diagram that fitted too long to read, and it can then be folded.
@@ -1006,6 +1011,14 @@ fn tidied(old: &Diagram, doc: &Doc, scene: &Scene, was: &Was, pieces: &mut Vec<P
         return true;
     }
     false
+}
+
+/// Which way a graph reads, across or down, when it is a graph.
+const fn way(doc: &Doc) -> Option<doc::Direction> {
+    match &doc.body {
+        Body::Flow(graph) | Body::State(graph) | Body::Tables(graph) => Some(graph.direction),
+        _ => None,
+    }
 }
 
 /// Whether it is a graph without areas, the kind that can be folded into rows.

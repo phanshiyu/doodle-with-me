@@ -645,6 +645,36 @@ fn a_change_of_order_is_laid_out_afresh() {
     }
 }
 
+/// A new direction lays the diagram out afresh: parts that stood in a row now stand in a column.
+/// Keeping every part where it was would change nothing for the person.
+#[test]
+fn a_change_of_direction_is_laid_out_afresh() {
+    let chain = |way: &str| {
+        format!("flowchart {way}\n  U[User] --> G[Gateway]\n  G --> A[Auth]\n  G --> S[Store]")
+    };
+    let mut book = Book::default();
+    assert!(
+        book.plan(&Scene::default(), &planning("d", &chain("LR")))
+            .is_ok_and(|s| !s.relaid)
+    );
+    let at = |book: &Book, name: &str| piece(book, name).map(Piece::rect).unwrap_or_default();
+    let (user, gateway) = (at(&book, "User"), at(&book, "Gateway"));
+    assert!(
+        user.x < gateway.x && (user.centre().1 - gateway.centre().1).abs() < 1.0,
+        "{user:?} {gateway:?}"
+    );
+    let stock = book.plan(&Scene::default(), &planning("d", &chain("TB")));
+    assert!(stock.as_ref().is_ok_and(|s| s.relaid), "{stock:?}");
+    let (user, gateway) = (at(&book, "User"), at(&book, "Gateway"));
+    assert!(
+        user.y < gateway.y && (user.centre().0 - gateway.centre().0).abs() < 1.0,
+        "{user:?} {gateway:?}"
+    );
+    // The same plan again changes nothing.
+    let again = book.plan(&Scene::default(), &planning("d", &chain("TB")));
+    assert!(again.is_ok_and(|s| !s.relaid));
+}
+
 /// No two parts the layout places are said to be in the same cell.
 #[test]
 fn every_part_has_cells_of_its_own() {

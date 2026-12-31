@@ -19,7 +19,7 @@ const follow = async (run: Parameters<Scenario["play"]>[0], result: Obj): Promis
   for (const part of parts) await run.tool("say", { text: `Here is ${part}.`, draw: [{ kind: "show", target: part }] });
 };
 
-const showParts = async (run: Parameters<Scenario["play"]>[0], parts: readonly string[]): Promise<void> => {
+export const showParts = async (run: Parameters<Scenario["play"]>[0], parts: readonly string[]): Promise<void> => {
   for (const part of parts) await run.tool("say", { text: `Here is ${part}.`, draw: [{ kind: "show", target: part }] });
 };
 
