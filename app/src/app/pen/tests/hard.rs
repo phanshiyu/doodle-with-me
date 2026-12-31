@@ -586,3 +586,34 @@ fn the_parts_of_a_plan_with_a_reason_may_be_shown_on_each_other() {
     );
     assert!(shown.is_ok(), "{shown:?}");
 }
+
+#[test]
+fn a_crossing_the_plan_accepted_is_not_refused_when_its_arrows_are_shown() {
+    let (mut scene, mut book, mut ids) = (Scene::default(), Book::default(), numbered());
+    // Parts put in cells so that two arrows have to cross, which the plan tells and accepts.
+    let text = "flowchart LR\n  a@{ label: \"Alpha\", at: \"A1\" } -->|one| d@{ label: \"Delta\", at: \"C3\" }\n  b@{ label: \"Bravo\", at: \"A3\" } -->|two| c@{ label: \"Charlie\", at: \"C1\" }";
+    let stock = book.plan(&scene, &plan_of(text, Vec::new()));
+    assert!(
+        stock
+            .as_ref()
+            .is_ok_and(|s| s.problems.iter().any(|p| p.contains("cross"))),
+        "{stock:?}"
+    );
+    let show = |part: &str| {
+        want(Wanted::Show {
+            target: part.to_owned(),
+            diagram: None,
+        })
+    };
+    for part in [
+        "Alpha",
+        "Delta",
+        "Bravo",
+        "Charlie",
+        "Alpha -> Delta",
+        "Bravo -> Charlie",
+    ] {
+        let shown = tried(&mut scene, &mut book, &mut ids, &[show(part)], &[]);
+        assert!(shown.is_ok(), "{part}: {shown:?}");
+    }
+}

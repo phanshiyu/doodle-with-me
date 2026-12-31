@@ -115,6 +115,11 @@ fn judge(
         {
             continue;
         }
+        // Two arrows of one plan that cross: the plan took that in and said so, because some
+        // graphs can't be drawn without, so showing them in their places is not refused for it.
+        if fault.rule == "crossing" && of_one_plan(&fault, after) {
+            continue;
+        }
         let excused = if fault.rule == "loose_end" {
             loose_excused(&fault, after, &given)
         } else {
@@ -134,6 +139,20 @@ fn judge(
         }
     }
     verdict
+}
+
+/// Whether both things of a fault are parts of the same diagram.
+fn of_one_plan(fault: &Own, after: &[Thing]) -> bool {
+    let plan = |id: &String| {
+        after
+            .iter()
+            .find(|t| t.id == *id)
+            .and_then(|t| t.diagram.as_deref())
+    };
+    match fault.ids.as_slice() {
+        [a, b] => plan(a).is_some() && plan(a) == plan(b),
+        _ => false,
+    }
 }
 
 /// What to tell the agent when its call is refused: each fault with both things, where there is

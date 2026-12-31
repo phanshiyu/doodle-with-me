@@ -82,3 +82,25 @@ export const growing: Scenario = {
     await patiently(run, 2_000);
   },
 };
+
+const CROSSING = [
+  "flowchart LR",
+  '  a@{ label: "Alpha", at: "A1" } -->|one| d@{ label: "Delta", at: "C3" }',
+  '  b@{ label: "Bravo", at: "A3" } -->|two| c@{ label: "Charlie", at: "C1" }',
+].join("\n");
+
+export const crossing: Scenario = {
+  name: "plan-crossing-is-shown-not-refused",
+  covers: ["live-9"],
+  about: "A plan whose two arrows have to cross is taken with a note. Showing its parts and its arrows must not be refused for that crossing.",
+  expect: NOTHING,
+  // Written before the first run: no call refused, and everything the agent showed is on the board.
+  limits: { refusals: 0, never_share: 0, loose_arrows: 0 },
+  async play(run) {
+    const answer = await run.tool("plan", { name: "Cross", text: CROSSING });
+    if (!JSON.stringify(answer["problems"] ?? []).includes("cross")) throw new Error("the plan did not say that its arrows cross");
+    await showParts(run, ["Alpha", "Delta", "Bravo", "Charlie", "Alpha -> Delta", "Bravo -> Charlie"]);
+    await run.until(() => run.has("Alpha > Delta") && run.has("Bravo > Charlie"), 45_000);
+    await patiently(run, 2_000);
+  },
+};
