@@ -67,9 +67,16 @@ Scenarios play several at once because the Mac is mostly idle while a replay run
 | reason-is-needed | the rule | a plan puts two parts in one cell: refused once, then taken with a written reason |
 | reason-is-missing | the rule | the same plan with no reason: refused, nothing of it kept or drawn |
 | trap-legal-drawings-are-never-refused | trap | parts in an area, a ring, a label on its own arrow, an arrow between neighbours: none refused |
+| says-sent-before-the-words-are-read | live-8 | the agent's `say`, a second `say` and a `listen` arrive one after the other just as the person finishes: the second must come back as a cut-in, the `listen` must end at once with `answer_first` |
+| direction-change-lays-out-afresh | live-1 | the same flowchart planned left to right, then top to bottom, with a box the person dragged: the parts end up top to bottom, the dragged box stays, the answer says laid out afresh |
+| list-dragged-by-an-arrow-grows | live-2 | the person drags a list to lie just above an arrow, and the agent adds four lines: none refused |
+| plan-crossing-is-shown-not-refused | live-9 | a plan whose arrows have to cross, then every part and arrow shown: none refused |
+| unsure-scraps-do-not-refuse-the-sentence | live-3 | "Yes, do that." and six unsure scraps a second apart: no sentence comes back as a cut-in for the scraps |
+| several-remarks-come-one-by-one | live-4 | four remarks while the agent works: `each` lists them and all four are drawn |
+| same-diagram-under-a-new-name-is-refused | live-10 | the grown diagram planned under a new name with a long reason: refused, then planned under the old name |
 | trap-cough, trap-nod, trap-tiny-drag, trap-talk-after-a-finished-drawing, trap-noises-between | traps | the right result is that nothing changes |
 
-A to G are the faults of the first real call; the report of a run says which of them it reproduced. B, C and D came back in the second real call on a board that was not empty (lists round the plan, parts recoloured, several cut-offs), which the first scenarios for them missed; the `crowded-` ones are those. The agent in a replay is a script, so it cannot do what a model does on its own, such as starting a second diagram or drawing a second user unasked. Those are only reproduced by the live scripts. The replay shows whether the app lets them happen.
+`live-N` names a fault that live calls with real Claude showed before beta 11. A to G are the faults of the first real call; the report of a run says which of them it reproduced. B, C and D came back in the second real call on a board that was not empty (lists round the plan, parts recoloured, several cut-offs), which the first scenarios for them missed; the `crowded-` ones are those. The agent in a replay is a script, so it cannot do what a model does on its own, such as starting a second diagram or drawing a second user unasked. Those are only reproduced by the live scripts. The replay shows whether the app lets them happen.
 
 A loose arrow end (H) has no replay of its own: the app never draws an arrow between things that aren't there, so a script can't make one. `app/src/app/pen/tests/loose.rs` tries it: refused without a reason that says which end is free, accepted with one, and none left after 300 random moves, re-plans and cut-offs.
 
