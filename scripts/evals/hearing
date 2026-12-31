@@ -3,11 +3,16 @@
 to call. The rules are in docs/evals.md.
 
     scripts/eval hearing [--models DIR] [--runs N] [--shards N] [--label NAME]
-    scripts/eval hearing --events FILE... [--label NAME]
+    scripts/eval hearing --events FILE... [--label NAME] [--before CHECKOUT]
 
 `hearing` plays made-up clips (scripts/noise-clips.py) to a real doodle-speech in real time and
 plays what it says through the app's turn-taking. One run takes about half an hour with two
 shards. `--events` marks runs already recorded instead, one `--events` per run.
+
+Scores of different clips can't be compared, and `say` doesn't always make the same ones: the table
+holds a fingerprint of the clips, and a run on other clips is refused. `--before CHECKOUT` then
+takes the version before from the very same recordings: a git worktree of its tag, whose turn-taking
+marks them. It must have the same speech code, since only the turn-taking is run again.
 
 The table is docs/scores/hearing.tsv. It keeps the scores of the version before and of this one; the
 next run compares with the last one in it. When nothing got worse this also approves the hearing for
@@ -17,7 +22,7 @@ half only; the judge half decides.
 
 Run it when the Mac is free: speed is part of the score.
 """
-import argparse, collections, importlib.machinery, importlib.util, os, shutil, subprocess, sys, time
+import argparse, collections, hashlib, importlib.machinery, importlib.util, os, shutil, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CACHE = os.path.expanduser("~/Library/Caches/doodle-with-me-eval")
@@ -77,6 +82,27 @@ def clips_folder():
     return folder
 
 
+def clips_print():
+    """What tells one set of clips from another, as a number for the table."""
+    seen = hashlib.sha256()
+    folder = os.path.join(CACHE, "clips")
+    for name in sorted(os.listdir(folder)):
+        with open(os.path.join(folder, name), "rb") as f:
+            seen.update(name.encode() + b"\0" + hashlib.sha256(f.read()).digest())
+    return int(seen.hexdigest()[:12], 16)
+
+
+def speech_code(root):
+    """The speech code and models of a checkout, to tell whether two hear the same."""
+    seen = hashlib.sha256()
+    for folder, folders, names in os.walk(os.path.join(root, "speech")):
+        folders.sort()
+        for name in sorted(names):
+            with open(os.path.join(folder, name), "rb") as f:
+                seen.update(name.encode() + b"\0" + f.read())
+    return seen.digest()
+
+
 def record(args, number, folder):
     """One run of every clip through the speech process. Returns the event files and peak MB."""
     target = os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target"))
@@ -99,11 +125,14 @@ def record(args, number, folder):
     return files, peak
 
 
-def mark(files):
+def mark(files, root=ROOT):
     """The scores of one run: {(half, group, score): value}, and its faults."""
     env = dict(os.environ, DOODLE_NOISE=":".join(files))
-    out = run(heavy() + ["cargo", "test", "--locked", "-p", "doodle-with-me", "noise", "--",
-                         "--ignored", "--nocapture"], env=env, stdout=subprocess.PIPE).stdout
+    if root != ROOT:
+        env.pop("CARGO_TARGET_DIR", None)  # two checkouts must not share one
+    out = subprocess.run(heavy() + ["cargo", "test", "--locked", "-p", "doodle-with-me", "noise", "--",
+                                    "--ignored", "--nocapture"],
+                         cwd=root, check=True, text=True, env=env, stdout=subprocess.PIPE).stdout
     scores, faults, times = collections.Counter(), [], collections.defaultdict(list)
     for line in out.splitlines():
         kind, *fields = line.split("\t")
@@ -178,7 +207,7 @@ def worse(before, after):
         if not before or half != "judge" or what in NO_VERDICT or (group != "traps" and what in ONLY_TRAPS):
             continue
         key = (half, group, what)
-        if what == "clips":
+        if what in ("clips", "clips_print"):
             if before.get(key) != after.get(key):
                 found.append(f"{group}: not the same clips as before")
             continue
@@ -244,8 +273,11 @@ def main():
     parser.add_argument("--shards", type=int, default=2)
     parser.add_argument("--label")
     parser.add_argument("--events", action="append", nargs="+", help="the event files of one run")
+    parser.add_argument("--before", help="a checkout of the version before, to mark the same recordings")
     parser.add_argument("--peak-mb", type=int, default=0, help="with --events: the memory those runs took")
     args = parser.parse_args()
+    if args.before and speech_code(args.before) != speech_code(ROOT):
+        sys.exit("--before has other speech code, so its hearing can't be marked from these recordings")
     started = time.monotonic()
     os.makedirs(CACHE, exist_ok=True)
     mark_now = gate().fingerprint("hearing")
@@ -265,6 +297,8 @@ def main():
         runs.append(scores)
         faults += bad
     rows = spread(runs)
+    clips = ("judge", "speech", "clips_print")
+    rows[clips] = (clips_print(),) * 3
 
     path = os.path.join(ROOT, "docs", "scores", "hearing.tsv")
     old = read_table(path)
@@ -272,7 +306,14 @@ def main():
     versions = collections.OrderedDict(list(old.items())[-1:])
     versions[label] = rows
     counts = collections.OrderedDict()
-    if os.path.exists(path):
+    if args.before:
+        name = subprocess.run(["git", "describe", "--always", "--dirty"], cwd=args.before, check=True, text=True,
+                              stdout=subprocess.PIPE).stdout.strip()
+        again = spread([mark(files, os.path.abspath(args.before))[0] for files, _ in recorded])
+        again[clips] = rows[clips]
+        versions = collections.OrderedDict([(name, again), (label, rows)])
+        counts[name] = len(recorded)
+    elif os.path.exists(path):
         with open(path) as f:
             for line in f:
                 if line.startswith("# ") and line.rstrip().endswith(" runs"):

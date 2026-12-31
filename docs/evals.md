@@ -82,6 +82,8 @@ A loose arrow end (H) has no replay of its own: the app never draws an arrow bet
 
 **Live** runs `claude -p` (Opus at low effort) against a person who reacts to the board: if a thing they asked for or agreed to isn't there after 8 s of the agent being quiet, they ask where it is. Six scripts, three to practice on and three to judge with, three runs each: polite, mumbler, changer (practice); impatient, heaper, big (judge). The whole set (18 calls) takes about an hour and a half and about $12 of the allowance, so it runs on purpose, before a release.
 
+Beta 11 on 31 December 2026: 5 of 18 calls met every limit. Nothing lay on anything in any of them. The first round, before the fixes it led to, met 4 of 18. We measured the answer from the person's last words to the first sound: the middle one went from 5.2 to 4.4 s, the slowest of ten from 7.4 to 5.5 s. What still misses its limit is a large drawing (the last of eight things comes after about 45 s, since each is explained as it is drawn), the first sound for somebody who goes on mumbling, and twice two arrows that share a line.
+
 **Scores.** Each is worked out by code from the board over time and the tool calls, lower is better, and each names its worst case. The limits are written in each scenario file before it is run, and a score that could not be measured fails.
 
 - seconds that things of the agent's lie on each other or on words, when the person didn't cause it (a shape with a background that hides a smaller one counts)
@@ -173,5 +175,7 @@ The judge is never the model that drew it.
 - **Before a release:** everything, with real Claude. It uses up the owner's allowance, so it runs once on purpose, with a fixed set of cases. Each case runs three times.
 
 **The voice and the hearing can only get better.** `scripts/speech-gate` runs in the release workflow and stops it if the code or the models behind either one changed and nobody has compared them since. The comparison is `scripts/eval hearing` (about 90 minutes) and `scripts/eval voice` (about ten). Each one approves its part only when no score got worse than the version before by more than runs of one version differ among themselves. Scores that got worse aren't kept, so they can't become the new normal. What it can't tell is whether you like the voice, or how it does with real people in a real room.
+
+Two versions are compared on the same clips only. The clips are made with `say`, and it doesn't always make the same ones: on 31 December beta 11 looked worse than beta 10, until beta 10's own code got the same scores on the new clips. So the table keeps a fingerprint of the clips, and `scripts/eval hearing --before CHECKOUT` marks one set of recordings with both versions' turn-taking.
 
 The scores live in the repo as a small table for each version. `scripts/eval` runs them and says plainly what got better, what got worse and what is too close to call.

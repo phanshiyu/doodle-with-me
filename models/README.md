@@ -38,9 +38,9 @@ The last one breaks the rules on purpose, one at a time (35 of them, all noticed
 
 | Config | What it checks | Sentences, remarks, messages on the way, ticks to noise, hooks that die, `say`s cut in with a drawing | Situations |
 | --- | --- | --- | --- |
-| `Turns.cfg` | that nothing bad happens | 2, 2, 5, 3, 1, 1 | 12,859,178, no problems in 1 minute 43 seconds (31 December 2026) |
-| `Live.cfg` | that everything that should happen does | 1, 2, 4, 2, 1, 0 | 609,282, no problems in 22 minutes 43 seconds (31 December 2026) |
-| `Ink.cfg` | that every drawing ends, drawn or named as not drawn | 1, 2, 2, 1, 0, 1 | 211,105, no problems in 3 minutes 32 seconds (31 December 2026) |
+| `Turns.cfg` | that nothing bad happens | 2, 2, 5, 3, 1, 1 | 30,000,460, no problems in 4 minutes 7 seconds (31 December 2026) |
+| `Live.cfg` | that everything that should happen does | 1, 2, 4, 2, 1, 0 | 609,282, no problems in 22 minutes 43 seconds (31 December 2026), before the last change to the rules. After it there are 1,169,482, and that check was stopped after 75 minutes, unfinished |
+| `Ink.cfg` | that every drawing ends, drawn or named as not drawn | 1, 2, 2, 1, 0, 1 | 235,631, no problems in 3 minutes 41 seconds (31 December 2026) |
 
 So what should happen in the end is checked on smaller sizes only. At the size of `Turns.cfg` the old check of the end took more than 50 minutes on 30 December and was stopped.
 
