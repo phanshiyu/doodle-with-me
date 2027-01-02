@@ -15,7 +15,11 @@ cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 # Building has no limit; a test run that hangs is killed and names the test.
 cargo test --locked --workspace --no-run
-python3 -I scripts/limit 300 cargo test --locked --workspace
+# The tests inside the programs, the calls played against the built app, and the examples in the
+# docs each have their own limit: together they take about 300 s on GitHub's Macs.
+python3 -I scripts/limit 300 cargo test --locked --workspace --lib --bins
+python3 -I scripts/limit 300 cargo test --locked --workspace --test '*'
+python3 -I scripts/limit 300 cargo test --locked --workspace --doc
 if [ -n "${DOODLE_MODELS:-}" ]; then
   cargo test --locked --workspace --release --no-run
   python3 -I scripts/limit 300 cargo test --locked --workspace --release -- --ignored

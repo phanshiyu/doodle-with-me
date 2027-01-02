@@ -418,9 +418,16 @@ onCall("on a phone, Hang up stays on screen whatever the bar says", async (page,
     expect(hang?.x).toBeGreaterThanOrEqual(0);
     expect((hang?.x ?? 0) + (hang?.width ?? 0)).toBeLessThanOrEqual(390);
   };
-  app.send({ type: "call", state: "waiting" });
-  await expect(page.getByText("Waiting for your agent…")).toBeVisible();
-  await fits();
+  const statuses = [
+    [{ state: "getting_ready", waiting_for: "microphone" }, "Getting ready…"],
+    [{ state: "working", what: "running" }, "Claude is running a command"],
+    [{ state: "cant_hear", why: "silent" }, "I can't hear any words"],
+  ] as const;
+  for (const [status, words] of statuses) {
+    app.send({ type: "status", status, times: 1 });
+    await expect(page.getByText(words)).toBeVisible();
+    await fits();
+  }
   await page.evaluate(() => {
     for (const track of window.streams.at(-1)?.getTracks() ?? []) track.dispatchEvent(new Event("ended"));
   });

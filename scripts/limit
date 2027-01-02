@@ -2,7 +2,8 @@
 """limit SECONDS COMMAND...: kills the command and everything it started after SECONDS.
 
 A hung test would otherwise hold the machine's one build slot. The test runner prints the name of
-a test that runs long, so the output above the message says which it was.
+a test that runs long, so the output above the message says which it was. Time in which this
+process was itself stopped (SIGSTOP, or the computer asleep) doesn't count.
 """
 import os, signal, subprocess, sys
 
@@ -19,8 +20,13 @@ def stop(*_):
 
 signal.signal(signal.SIGTERM, lambda *_: (stop(), sys.exit(143)))
 try:
-    sys.exit(child.wait(seconds))
-except subprocess.TimeoutExpired:
+    # Counted in short waits, as one long wait would go on counting while this is stopped.
+    left = seconds
+    while left > 0:
+        try:
+            sys.exit(child.wait(min(left, 1.0)))
+        except subprocess.TimeoutExpired:
+            left -= 1.0
     stop()
     print(f"limit: killed after {seconds:.0f} s: {' '.join(command)}", file=sys.stderr, flush=True)
     sys.exit(124)
