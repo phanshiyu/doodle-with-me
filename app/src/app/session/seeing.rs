@@ -351,6 +351,7 @@ impl<O: Outside> Session<O> {
             reply.send(answer).ok();
             return;
         };
+        live.agent_is_here();
         if live.seeing.untold_cut {
             // They cut in and the agent hasn't heard it yet: that comes first.
             live.seeing.cut_looks.push((call, reply));

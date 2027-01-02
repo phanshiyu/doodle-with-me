@@ -1,30 +1,14 @@
 import { useEffect } from "react";
-import type { Caption, State, Store } from "../store/store";
+import type { Caption, Store } from "../store/store";
 
 const STAYS_MS = 8000;
 
-const DOING: Record<NonNullable<State["doing"]>, string> = {
-  reading: "Claude is reading files",
-  searching: "Claude is searching",
-  running: "Claude is running a command",
-  thinking: "Claude is thinking",
-};
-
-export function Captions({
-  store,
-  captions,
-  doing,
-}: {
-  store: Store;
-  captions: readonly Caption[];
-  doing: State["doing"];
-}) {
+export function Captions({ store, captions }: { store: Store; captions: readonly Caption[] }) {
   return (
     <div className="captions" role="log" aria-label="Captions">
       {captions.map((caption) => (
         <Line key={caption.id} store={store} caption={caption} />
       ))}
-      {doing === null ? null : <p className="doing">{DOING[doing]}</p>}
     </div>
   );
 }

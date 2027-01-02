@@ -12,8 +12,21 @@ export interface Scenario {
   readonly expect: Expect;
   /** The most each score may be for the scenario to pass. A score that is missing fails. */
   readonly limits: Limits;
+  /** How long the stand-in speech takes to load, in ms. Quick when left out. */
+  readonly loadingMs?: number;
   readonly play: (run: Run) => Promise<void>;
 }
+
+/**
+ * What every scenario's status must keep to, written before the first run (beta 14): "go ahead"
+ * never comes before speech and the agent are ready, no stretch of more than 2 s after the join
+ * without a status that says something, and no status (but hearing) gone in under 350 ms.
+ */
+export const TURN: Limits = {
+  go_ahead_early: 0,
+  status_gap_s: 2,
+  status_flicker: 0,
+};
 
 /**
  * What every scenario's board must keep to for lines, written before the scores were first run

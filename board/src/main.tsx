@@ -32,9 +32,7 @@ link.on("status", (line) => {
 
 link.on("message", (message) => {
   if (message.type === "caption") store.caption(message.who, message.text);
-  if (message.type === "doing") store.set({ doing: message.what });
-  // The line goes when the voice starts, and with the call.
-  if (message.type === "say" || message.type === "call") store.set({ doing: null });
+  if (message.type === "status") store.takeTurn(message.status, message.times, Date.now());
   if (message.type !== "call") return;
   const since = message.state === "open" ? (store.get().since ?? Date.now()) : undefined;
   store.set({ call: message.state, since });

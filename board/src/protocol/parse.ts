@@ -1,5 +1,5 @@
 import { MAX_RATE, MIN_RATE } from "./binary";
-import type { Change, Mark, Stepped, Stroke, ToApp, ToPage, WireElement, Word } from "./messages";
+import type { Change, Mark, Status, Stepped, Stroke, ToApp, ToPage, WireElement, Word } from "./messages";
 
 type Fields = Readonly<Record<string, unknown>>;
 type Read<T> = (value: unknown) => T;
@@ -158,6 +158,26 @@ const board = (value: unknown): Extract<ToPage, { type: "board" }> => {
   return { type: "board", shapes, ...(skipped > 0 ? { skipped } : {}) };
 };
 
+const activity = oneOf("reading", "searching", "running", "thinking", "drawing");
+
+const status: Read<Status> = (value) => {
+  const f = fields(value);
+  const state = oneOf("getting_ready", "go_ahead", "hearing", "working", "talking", "cant_hear", "muted")(f["state"]);
+  switch (state) {
+    case "getting_ready":
+      return { state, waiting_for: oneOf("microphone", "speech", "agent")(f["waiting_for"]) };
+    case "working":
+      return { state, what: activity(f["what"]) };
+    case "cant_hear":
+      return { state, why: oneOf("speech_gone")(f["why"]) };
+    case "go_ahead":
+    case "hearing":
+    case "talking":
+    case "muted":
+      return { state };
+  }
+};
+
 const toPage: Read<ToPage> = (value) => {
   const f = fields(value);
   const type = oneOf<ToPage["type"]>(
@@ -169,7 +189,7 @@ const toPage: Read<ToPage> = (value) => {
     "resume",
     "stop",
     "caption",
-    "doing",
+    "status",
     "look",
     "image",
   )(f["type"]);
@@ -197,8 +217,8 @@ const toPage: Read<ToPage> = (value) => {
       return { type, sentence: count(f["sentence"]), ...(f["kept"] === undefined ? {} : { kept: flag(f["kept"]) }) };
     case "caption":
       return { type, who: oneOf("you", "agent")(f["who"]), text: text(f["text"]) };
-    case "doing":
-      return { type, what: oneOf("reading", "searching", "running", "thinking")(f["what"]) };
+    case "status":
+      return { type, status: status(f["status"]), times: count(f["times"]) };
     case "look":
       return { type, id: count(f["id"]), ...(f["parts"] === undefined ? {} : { parts: list(list(text))(f["parts"]) }) };
     case "image":

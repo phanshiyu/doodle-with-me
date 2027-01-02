@@ -4,7 +4,7 @@
 import type { Browser } from "@playwright/test";
 
 import { App, type Control } from "./app.ts";
-import { type Obj, field, flag } from "./json.ts";
+import { type Obj, field, flag, num, obj, text } from "./json.ts";
 import { Person } from "./page.ts";
 import { present } from "./score.ts";
 import type { Act, Call, Trace } from "./trace.ts";
@@ -48,8 +48,8 @@ export class Run {
   /** The call's clock, in ms. */
   now = (): number => Date.now() - this.t0;
 
-  static async begin(browser: Browser, binary: string, speech: string, root: string, name: string): Promise<Run> {
-    const app = new App(binary, speech, root, name);
+  static async begin(browser: Browser, binary: string, speech: string, root: string, name: string, loadingMs = 0): Promise<Run> {
+    const app = new App(binary, speech, root, name, loadingMs > 0 ? { DWM_READY_MS: String(loadingMs) } : {});
     await app.open();
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ["microphone"] });
     const t0 = Date.now();
@@ -172,8 +172,20 @@ export class Run {
         const spoke = this.control.speech.find((e) => e.ev === "speak" && e.sentence === v.sentence);
         return { spoken: (spoke?.at ?? v.at) - this.t0, t: v.at - this.t0, text: spoke?.text ?? "", sentence: v.sentence };
       });
+    const statuses = this.person.seen.flatMap((s) => {
+      if (s.kind !== "received" || field(s.message, "type") !== "status") return [];
+      const status = obj(field(s.message, "status"));
+      const state = text(status["state"]);
+      const detail = text(status["what"] ?? status["waiting_for"] ?? status["why"]);
+      return [{ t: s.t, state, detail, times: num(field(s.message, "times")) }];
+    });
+    const joined = this.person.seen.find((s) => s.kind === "sent" && field(s.message, "type") === "join")?.t;
+    const ready = this.control.speech.find((e) => e.ev === "ready");
     return {
       name: this.name,
+      statuses,
+      joined,
+      ready: ready === undefined ? undefined : ready.at - this.t0,
       moments: this.person.history,
       calls: this.calls,
       acts: this.acts,

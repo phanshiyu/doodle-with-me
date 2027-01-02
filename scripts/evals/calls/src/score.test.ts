@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { act, arrow, at, box, call, form, label, trace, words } from "./boards.ts";
+import { act, arrow, at, box, call, form, label, shown, trace, words } from "./boards.ts";
 import { NOTHING, judge, passes, present, score, type Expect, type Limits, type Scores } from "./score.ts";
 import type { Trace } from "./trace.ts";
 
@@ -541,6 +541,36 @@ const cases: readonly Case[] = [
       moments: [at(1_000, [...two, arrow("x", [260, 130], [400, 130]), label("lx", "x", "stores", 290, 112), arrow("y", [260, 138], [400, 138])])],
     }),
     limits: { words_near_lines: 0 },
+  },
+  {
+    name: "go ahead before speech is ready",
+    good: trace({ joined: 1_000, ready: 4_000, calls: [call("listen", {}, 2_000)], statuses: [shown(1_100, "getting_ready"), shown(4_100, "go_ahead")] }),
+    bad: trace({ joined: 1_000, ready: 4_000, calls: [call("listen", {}, 2_000)], statuses: [shown(1_100, "getting_ready"), shown(3_000, "go_ahead")] }),
+    limits: { go_ahead_early: 0 },
+  },
+  {
+    name: "go ahead before the agent is there",
+    good: trace({ joined: 1_000, ready: 1_000, calls: [call("listen", {}, 5_000)], statuses: [shown(1_100, "getting_ready"), shown(5_100, "go_ahead")] }),
+    bad: trace({ joined: 1_000, ready: 1_000, calls: [call("listen", {}, 5_000)], statuses: [shown(1_100, "getting_ready"), shown(2_000, "go_ahead")] }),
+    limits: { go_ahead_early: 0 },
+  },
+  {
+    name: "a stretch with no status",
+    good: trace({ joined: 1_000, ready: 1_000, calls: [call("listen", {}, 1_500)], statuses: [shown(1_100, "getting_ready"), shown(1_600, "go_ahead")], end: 9_000 }),
+    bad: trace({ joined: 1_000, ready: 1_000, calls: [call("listen", {}, 1_500)], statuses: [shown(5_000, "go_ahead")], end: 9_000 }),
+    limits: { status_gap_s: 2 },
+  },
+  {
+    name: "still getting ready when everything is there",
+    good: trace({ joined: 1_000, ready: 4_000, calls: [call("listen", {}, 2_000)], statuses: [shown(1_100, "getting_ready"), shown(4_100, "go_ahead")], end: 9_000 }),
+    bad: trace({ joined: 1_000, ready: 4_000, calls: [call("listen", {}, 2_000)], statuses: [shown(1_100, "getting_ready"), shown(9_000, "go_ahead")], end: 9_500 }),
+    limits: { status_gap_s: 2 },
+  },
+  {
+    name: "a status that flickers",
+    good: trace({ statuses: [shown(1_000, "go_ahead"), shown(1_500, "working"), shown(1_700, "hearing"), shown(1_800, "working"), shown(2_400, "talking")] }),
+    bad: trace({ statuses: [shown(1_000, "go_ahead"), shown(1_200, "working"), shown(2_400, "talking")] }),
+    limits: { status_flicker: 0 },
   },
 ];
 

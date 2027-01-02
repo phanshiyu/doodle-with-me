@@ -104,7 +104,7 @@ export class Player {
         break;
       case "board":
       case "caption":
-      case "doing":
+      case "status":
       case "look":
       case "image":
         break;

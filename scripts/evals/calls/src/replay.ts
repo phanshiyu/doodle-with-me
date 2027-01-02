@@ -9,7 +9,7 @@ import { parseArgs } from "node:util";
 
 import { launch } from "./page.ts";
 import { Run } from "./run.ts";
-import { LINES, type Scenario } from "./scenario.ts";
+import { LINES, TURN, type Scenario } from "./scenario.ts";
 import { scenarios } from "./scenarios/index.ts";
 import { judge, passes, score, type Scores, type Verdict } from "./score.ts";
 
@@ -70,7 +70,7 @@ const play = async (scenario: Scenario, number: number): Promise<Row> => {
   let verdicts: readonly Verdict[] = [];
   let scores: Scores = {};
   try {
-    run = await Run.begin(browser, binary, speech, root, called);
+    run = await Run.begin(browser, binary, speech, root, called, scenario.loadingMs);
     const going = scenario.play(run);
     // If it is still running when the time is up, what it does after that is nobody's business.
     going.catch(() => undefined);
@@ -85,7 +85,7 @@ const play = async (scenario: Scenario, number: number): Promise<Row> => {
     if (how === "late") note = "took too long";
     const trace = run.trace();
     scores = score(trace, scenario.expect);
-    verdicts = judge(scores, { ...LINES, ...scenario.limits });
+    verdicts = judge(scores, { ...LINES, ...TURN, ...scenario.limits });
     if (values.keep) {
       writeFileSync(join(root, `${called}.trace.json`), JSON.stringify(trace));
       await run.person.page.keyboard.press("Shift+Digit1");

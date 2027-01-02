@@ -8,6 +8,7 @@ mod handle;
 mod heap;
 mod live;
 mod seeing;
+mod status;
 #[cfg(test)]
 mod tests;
 

@@ -121,7 +121,20 @@ export interface WireElement {
 }
 
 /** The kind of thing the agent is busy with. Only ever the kind. */
-export type Activity = "reading" | "searching" | "running" | "thinking";
+export type Activity = "reading" | "searching" | "running" | "thinking" | "drawing";
+
+/** What the call is still waiting for before it can listen. */
+export type Need = "microphone" | "speech" | "agent";
+
+/** Whose turn it is, as the app decides it. What only the page knows it says itself. */
+export type Status =
+  | { state: "getting_ready"; waiting_for: Need }
+  | { state: "go_ahead" }
+  | { state: "hearing" }
+  | { state: "working"; what: Activity }
+  | { state: "talking" }
+  | { state: "cant_hear"; why: "speech_gone" }
+  | { state: "muted" };
 
 export type ToPage =
   // `skipped` counts shapes that could not be read. It is not part of what the app sends.
@@ -133,7 +146,8 @@ export type ToPage =
   | { type: "resume"; sentence: number }
   | { type: "stop"; sentence: number; kept?: boolean }
   | { type: "caption"; who: Who; text: string }
-  | { type: "doing"; what: Activity }
+  // `times`: how often this state has been shown in this call.
+  | { type: "status"; status: Status; times: number }
   | { type: "look"; id: number; parts?: string[][] }
   | { type: "image"; id: string; data: string };
 

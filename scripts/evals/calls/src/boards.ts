@@ -1,6 +1,6 @@
 // Small hand-made boards, for testing the scores themselves.
 
-import type { Act, Board, Call, Item, Moment, Trace } from "./trace.ts";
+import type { Act, Board, Call, Item, Moment, Shown, Trace } from "./trace.ts";
 
 const baseItem: Item = {
   id: "",
@@ -87,11 +87,17 @@ export const trace = (parts: Partial<Trace>): Trace => ({
   acts: [],
   voices: [],
   stops: [],
+  statuses: [],
+  joined: undefined,
+  ready: undefined,
   end: 60_000,
   ...parts,
 });
 
 export const act = (a: Act): Act => a;
+
+/** A status the page was told, when. */
+export const shown = (t: number, state: string, detail = ""): Shown => ({ t, state, detail, times: 1 });
 
 /** A shape the page builds out of plain ones, with words that may say something else. */
 export const form = (id: string, kind: "database" | "storage" | "queue" | "cache", label: string, x: number, y: number, width = 200, height = 120): Board => {

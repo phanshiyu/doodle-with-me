@@ -336,6 +336,51 @@ pub(crate) enum Activity {
     Searching,
     Running,
     Thinking,
+    /// A sentence with a drawing is on its way, or the pen is at it.
+    Drawing,
+}
+
+/// What the call is still waiting for before it can listen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Need {
+    Microphone,
+    Speech,
+    Agent,
+}
+
+/// Why the call can't hear the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Trouble {
+    /// Speech died and is not coming back.
+    SpeechGone,
+}
+
+/// The one thing the call bar says about whose turn it is. The app decides it; the page shows it.
+/// What only the page knows (the line is lost, the call is over) the page says itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum Status {
+    /// From Join until the microphone runs, speech is loaded and the agent is there.
+    GettingReady {
+        waiting_for: Need,
+    },
+    /// The person's turn: the agent is listening and nothing is queued.
+    GoAhead,
+    /// Speech reports that somebody is talking.
+    Hearing,
+    /// The agent is at work, and it is not its voice.
+    Working {
+        what: Activity,
+    },
+    /// The agent's voice is playing.
+    Talking,
+    /// The person can't be heard.
+    CantHear {
+        why: Trouble,
+    },
+    Muted,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -379,9 +424,11 @@ pub(crate) enum ToPage {
         who: Who,
         text: String,
     },
-    /// What the agent is busy with while nothing is being said, until its voice starts.
-    Doing {
-        what: Activity,
+    /// Whose turn it is. `times` counts how often this state has been shown in this call, so that
+    /// the page can make a sound the first time and a hint the first two.
+    Status {
+        status: Status,
+        times: u32,
     },
     /// Asks for a picture of the board, answered with `picture` and the same number.
     Look {

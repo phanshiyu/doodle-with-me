@@ -18,6 +18,7 @@ export class Microphone {
   #stream: MediaStream | undefined;
   #context: AudioContext | undefined;
   #heardAt = 0;
+  #hushUntil = 0;
   #generation = 0;
 
   constructor(link: Link, store: Store) {
@@ -79,6 +80,11 @@ export class Microphone {
     look();
   }
 
+  /** For a moment the sound goes out as silence, so that a sound of the page's own is not heard as the person. */
+  hush(ms: number): void {
+    this.#hushUntil = performance.now() + ms;
+  }
+
   /** Muted sound still goes out, as silence, so the app's count of time keeps running. */
   mute(on: boolean): void {
     for (const track of this.#stream?.getAudioTracks() ?? []) track.enabled = !on;
@@ -95,9 +101,14 @@ export class Microphone {
   }
 
   #send(frame: Int16Array): void {
+    const now = performance.now();
+    if (now < this.#hushUntil) {
+      this.#link.sendSound(new Int16Array(frame.length));
+      this.#store.set({ youTalking: false });
+      return;
+    }
     this.#link.sendSound(frame);
     const power = frame.reduce((sum, sample) => sum + (sample / 32768) ** 2, 0) / frame.length;
-    const now = performance.now();
     if (Math.sqrt(power) > TALKING) this.#heardAt = now;
     this.#store.set({ youTalking: this.#heardAt > 0 && now - this.#heardAt < TALK_HOLD_MS });
   }

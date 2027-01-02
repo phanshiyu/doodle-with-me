@@ -60,6 +60,15 @@ export interface Moment {
   readonly changed: readonly string[];
 }
 
+/** One status the call bar was told to show, with the time the page got it. */
+export interface Shown {
+  readonly t: number;
+  readonly state: string;
+  /** What the agent does, when the state is `working`; what it waits for, when `getting_ready`. */
+  readonly detail: string;
+  readonly times: number;
+}
+
 export interface Trace {
   readonly name: string;
   /** The board after every change the page made, with its time. */
@@ -70,5 +79,10 @@ export interface Trace {
   readonly voices: readonly { readonly spoken: number; readonly t: number; readonly text: string; readonly sentence: number }[];
   /** When the app told the page to stop, and which sentence. */
   readonly stops: readonly { readonly t: number; readonly sentence: number }[];
+  /** Every status the page was told, in order. */
+  readonly statuses: readonly Shown[];
+  /** When the page sent `join`, and when speech said it was ready. */
+  readonly joined: number | undefined;
+  readonly ready: number | undefined;
   readonly end: number;
 }

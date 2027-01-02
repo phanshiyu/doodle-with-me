@@ -83,7 +83,10 @@ export class App {
   private readonly binary: string;
   private readonly speechProgram: string;
 
-  constructor(binary: string, speechProgram: string, root: string, name: string) {
+  private readonly extra: Readonly<Record<string, string>>;
+
+  constructor(binary: string, speechProgram: string, root: string, name: string, extra: Readonly<Record<string, string>> = {}) {
+    this.extra = extra;
     this.binary = binary;
     this.speechProgram = speechProgram;
     this.folder = join(root, name);
@@ -115,6 +118,7 @@ export class App {
           TMPDIR: this.path("tmp"),
           CLAUDE_CODE_SESSION_ID: `replay-${String(process.pid)}`,
           DWM_CONTROL: this.control.where,
+          ...this.extra,
         },
         stdio: ["pipe", "pipe", openSync(this.path("app.log"), "a")],
       },

@@ -11,7 +11,14 @@
     {"type": "stop", "sentence": 9, "kept": true},
     {"type": "say", "sentence": 9, "text": "", "rate": 24000, "words": [], "length_ms": 0, "strokes": [], "kept": true},
     {"type": "caption", "who": "you", "text": "Put a queue there."},
-    {"type": "doing", "what": "reading"},
+    {"type": "status", "status": {"state": "getting_ready", "waiting_for": "speech"}, "times": 1},
+    {"type": "status", "status": {"state": "go_ahead"}, "times": 1},
+    {"type": "status", "status": {"state": "hearing"}, "times": 3},
+    {"type": "status", "status": {"state": "working", "what": "reading"}, "times": 1},
+    {"type": "status", "status": {"state": "working", "what": "drawing"}, "times": 2},
+    {"type": "status", "status": {"state": "talking"}, "times": 1},
+    {"type": "status", "status": {"state": "cant_hear", "why": "speech_gone"}, "times": 1},
+    {"type": "status", "status": {"state": "muted"}, "times": 1},
     {"type": "look", "id": 3, "parts": [["s1", "s3"]]}
   ],
   "to_app": [
