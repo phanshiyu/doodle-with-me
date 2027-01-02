@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
 
-use super::status::{Facts, Person, Ready, Shown, Work, status};
+use super::level::Level;
+use super::status::{Ears, Facts, Person, Ready, Shown, Work, status};
 use crate::app::pen::{self, Planned};
 use crate::app::turns::{Draws, Input, Output};
 use crate::domain::arrange::Answer;
@@ -67,6 +68,90 @@ enum Agent {
     Here { tool: Option<Activity> },
 }
 
+/// How long the page must have sent sound louder than its mark for talking, with speech hearing
+/// no words in it, before the bar says so.
+const SILENT_MS: u64 = 3_000;
+/// The same once speech has heard somebody in this call: then it is most likely only noise.
+const NOISY_MS: u64 = 10_000;
+/// A pause this long starts the count again, so that single noises never add up.
+const APART_MS: u64 = 3_000;
+/// The bar stops saying it after this long without loud sound.
+const OVER_MS: u64 = 10_000;
+
+/// Talking that brings no new words for this long is noise, or a microphone that stalled, and the
+/// bar says what the agent does instead.
+const WORDLESS_MS: u64 = 4_000;
+
+/// Sound that was loud enough to be talking and that speech has heard nothing in.
+#[derive(Debug, Default)]
+pub(super) struct Unheard {
+    /// How much of it there was in this stretch, in milliseconds.
+    pub(super) ms: u64,
+    last_ms: u64,
+    /// It has gone on long enough to say so.
+    pub(super) silent: bool,
+    /// Speech has heard somebody in this call, so it works.
+    heard: bool,
+    /// The agent has been told, once for the call.
+    pub(super) told: bool,
+}
+
+impl Unheard {
+    /// More of it. `true` when it has now gone on long enough to say so.
+    pub(super) const fn add(&mut self, ms: u64, now_ms: u64) -> bool {
+        if now_ms.saturating_sub(self.last_ms) > APART_MS {
+            self.ms = 0;
+        }
+        self.last_ms = now_ms;
+        self.ms = self.ms.saturating_add(ms);
+        let enough = if self.heard { NOISY_MS } else { SILENT_MS };
+        if self.silent || self.ms < enough {
+            return false;
+        }
+        self.silent = true;
+        true
+    }
+
+    /// The bar stops saying it when the sound has stopped.
+    pub(super) const fn fade(&mut self, now_ms: u64) {
+        if self.silent && now_ms.saturating_sub(self.last_ms) > OVER_MS {
+            self.clear();
+        }
+    }
+
+    /// Whether the agent has to hear about it. Noise in a call that worked is not worth it.
+    pub(super) const fn worth_telling(&self, gone: bool) -> bool {
+        self.silent && !self.told && (gone || !self.heard)
+    }
+
+    /// What to tell the agent, once: the person's microphone sends sound and speech hears nothing
+    /// in it.
+    pub(super) fn tell(&mut self, gone: bool) -> Option<String> {
+        if !self.worth_telling(gone) {
+            return None;
+        }
+        self.told = true;
+        let note = if gone {
+            "Speech has stopped, so nothing the person says can be heard. Tell them, and that the call has to be started again."
+        } else {
+            "The person's microphone sends sound, but speech hears no words in it. Tell them you can't hear them, and ask them to check their microphone."
+        };
+        Some(note.to_owned())
+    }
+
+    /// Speech is new: what came before is no longer unheard.
+    pub(super) const fn clear(&mut self) {
+        self.ms = 0;
+        self.silent = false;
+    }
+
+    /// Speech has heard somebody.
+    pub(super) const fn hear(&mut self) {
+        self.clear();
+        self.heard = true;
+    }
+}
+
 /// A hook waiting to hear whether its tool may run.
 struct Hook {
     reply: oneshot::Sender<Option<Held>>,
@@ -93,8 +178,8 @@ pub(super) struct Live {
     pub(super) samples: u64,
     page: Option<(u64, mpsc::Sender<PageOut>)>,
     joined: bool,
-    ready: bool,
-    lost: Option<SpeechLost>,
+    pub(super) ready: bool,
+    pub(super) lost: Option<SpeechLost>,
     /// The page or speech is going, so a stop now is not the person cutting in.
     losing: bool,
     starting: Vec<(oneshot::Sender<Started>, u64)>,
@@ -103,6 +188,10 @@ pub(super) struct Live {
     hooks: HashMap<u64, Hook>,
     /// Whether the person is muted, and whether speech says they are talking.
     person: Person,
+    /// When there was last a sign of somebody talking: speech said so, or words came.
+    talked_ms: u64,
+    pub(super) unheard: Unheard,
+    level: Level,
     agent: Agent,
     /// What the call bar has been told about whose turn it is.
     shown: Shown,
@@ -132,6 +221,9 @@ impl Live {
             says: HashMap::new(),
             hooks: HashMap::new(),
             person: Person::default(),
+            talked_ms: 0,
+            unheard: Unheard::default(),
+            level: Level::default(),
             agent: Agent::Absent,
             shown: Shown::default(),
             seeing: Seeing::default(),
@@ -246,16 +338,7 @@ impl<O: Outside> Session<O> {
                     }
                 }
             }
-            Msg::Microphone { page, samples } => {
-                if let Some(live) = &mut self.live
-                    && live.page.as_ref().is_some_and(|(p, _)| *p == page)
-                {
-                    let count = u64::try_from(samples.len()).unwrap_or(0);
-                    live.samples = live.samples.saturating_add(count);
-                    live.call.speech.microphone(samples);
-                    self.turn(Input::Tick);
-                }
-            }
+            Msg::Microphone { page, samples } => self.microphone(page, samples),
             Msg::Speech(event) => self.speech(event),
             Msg::HookAsks { hook, reply, about } => match &mut self.live {
                 Some(live) => {
@@ -284,6 +367,52 @@ impl<O: Outside> Session<O> {
         self.answer_start();
         self.answer_looks();
         self.say_whose_turn();
+    }
+
+    /// The page has sent this much sound louder than its own mark for talking. If speech has
+    /// heard no words in it for long enough, the bar says so and the agent is told once.
+    fn loud(&mut self, ms: u64) {
+        let sounding = self.facts().is_some_and(|facts| facts.work.sounding);
+        let now = self.now_ms();
+        let Some(live) = &mut self.live else { return };
+        let gone = live.lost.is_some();
+        // Muted sound is silence, and the agent's own voice may come back into the microphone.
+        // While speech loads the bar says "getting ready".
+        if live.person.muted || sounding || !(live.ready || gone) {
+            return;
+        }
+        if !live.unheard.add(ms, now) {
+            return;
+        }
+        tracing::warn!(
+            unheard_ms = live.unheard.ms,
+            speech_gone = gone,
+            "the microphone sends sound and speech hears no words in it"
+        );
+        if live.unheard.worth_telling(gone) {
+            self.turn(Input::EndListen);
+        }
+    }
+
+    /// Sound from the person's microphone.
+    fn microphone(&mut self, page: u64, samples: Vec<i16>) {
+        if let Some(live) = &mut self.live
+            && live.page.as_ref().is_some_and(|(p, _)| *p == page)
+        {
+            let count = u64::try_from(samples.len()).unwrap_or(0);
+            live.samples = live.samples.saturating_add(count);
+            if let Some(report) = live.level.add(&samples) {
+                tracing::info!(
+                    step = "sound",
+                    rms = report.rms,
+                    peak = report.peak,
+                    unheard_ms = live.unheard.ms,
+                    "levels of the microphone, in the last 10 seconds"
+                );
+            }
+            live.call.speech.microphone(samples);
+            self.turn(Input::Tick);
+        }
     }
 
     /// The agent gave up on a call.
@@ -321,14 +450,24 @@ impl<O: Outside> Session<O> {
         }
         Some(Facts {
             joined: live.joined && live.page.is_some(),
-            speech_gone: live.lost.is_some(),
+            ears: if live.lost.is_some() {
+                Ears::Gone
+            } else if live.unheard.silent {
+                Ears::Deaf
+            } else {
+                Ears::Fine
+            },
             listening: !live.listens.is_empty(),
             ready: Ready {
                 microphone: live.samples > 0,
                 speech: live.ready,
                 agent: matches!(live.agent, Agent::Here { .. }),
             },
-            person: live.person,
+            person: Person {
+                talking: live.person.talking
+                    && self.now_ms().saturating_sub(live.talked_ms) < WORDLESS_MS,
+                ..live.person
+            },
             work: Work {
                 // What the turns don't know of is over, whatever the page has or hasn't said.
                 sounding: sounding && !quiet,
@@ -344,6 +483,9 @@ impl<O: Outside> Session<O> {
 
     fn say_whose_turn(&mut self) {
         let now = self.now_ms();
+        if let Some(live) = &mut self.live {
+            live.unheard.fade(now);
+        }
         let wanted = self.facts().as_ref().and_then(status);
         let Some(live) = &mut self.live else { return };
         if let Some((status, times)) = live.shown.next(wanted, now)
@@ -554,6 +696,7 @@ impl<O: Outside> Session<O> {
         let Some(live) = &mut self.live else { return };
         live.joined = false;
         live.person = Person::default();
+        live.talked_ms = 0;
         live.shown.forget_page();
         if let Some((_, old)) = live.page.take() {
             old.try_send(PageOut::Moved).ok();
@@ -621,6 +764,7 @@ impl<O: Outside> Session<O> {
                 live.person.talking &= !on;
             }
             FromPage::HangUp {} => {}
+            FromPage::Loud { ms } => self.loud(ms),
             FromPage::Progress {
                 sentence,
                 played_ms,
@@ -703,11 +847,17 @@ impl<O: Outside> Session<O> {
     }
 
     fn speech(&mut self, event: SpeechEvent) {
+        let now = self.now_ms();
         let Some(live) = &mut self.live else { return };
         match event {
-            SpeechEvent::Ready => live.ready = true,
+            SpeechEvent::Ready => {
+                live.ready = true;
+                live.unheard.clear();
+            }
             SpeechEvent::Talking { at_ms } => {
                 live.person.talking = !live.person.muted;
+                live.talked_ms = now;
+                live.unheard.hear();
                 self.turn(Input::Talking { at_ms });
             }
             SpeechEvent::Quiet { at_ms } => {
@@ -740,7 +890,6 @@ impl<O: Outside> Session<O> {
             } => self.voice(sentence, rate, words, length_ms),
             SpeechEvent::Sound { sentence, samples } => {
                 let dead = self.turns.is_dead(sentence);
-                let now = self.now_ms();
                 let Some(live) = &mut self.live else { return };
                 let Some(voicing) = live.voicing.get_mut(&sentence) else {
                     return;
@@ -781,6 +930,7 @@ impl<O: Outside> Session<O> {
             }
             SpeechEvent::Restarted => {
                 live.ready = false;
+                live.unheard.clear();
                 live.person.talking = false;
                 self.lose(Input::SpeechLost);
             }
@@ -897,6 +1047,7 @@ impl<O: Outside> Session<O> {
             Output::Hooked { hook, told } => self.hooked(hook, told),
             Output::Taken { until_ms } => live.call.speech.taken(until_ms),
             Output::Hearing { text } => {
+                live.talked_ms = now;
                 taken = live.send(PageOut::Message(ToPage::Caption {
                     who: Who::You,
                     text,

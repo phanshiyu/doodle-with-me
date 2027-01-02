@@ -10,11 +10,13 @@ import { field, isObj, list, num, obj, parse, text, type Obj } from "./json.ts";
 import { norm } from "./score.ts";
 import type { Board, Item, Moment } from "./trace.ts";
 
-export const launch = (): Promise<Browser> =>
+/** `sound` is a WAV file for the pretend microphone to play over and over: without one it beeps. */
+export const launch = (sound?: string): Promise<Browser> =>
   chromium.launch({
     args: [
       "--use-fake-ui-for-media-stream",
       "--use-fake-device-for-media-stream",
+      ...(sound === undefined ? [] : [`--use-file-for-fake-audio-capture=${sound}`]),
       "--autoplay-policy=no-user-gesture-required",
     ],
   });

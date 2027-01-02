@@ -28,16 +28,27 @@ const WORK: Record<Activity, string> = {
   reading: "Claude is reading files",
   searching: "Claude is searching",
   running: "Claude is running a command",
-  drawing: "Claude is working on the drawing",
+  drawing: "Claude is drawing",
 };
 
 const WAITING_FOR = {
-  microphone: "waiting for the microphone",
-  speech: "waiting for speech to load",
+  microphone: "I can't hear you yet: waiting for the microphone",
+  speech: "I can't hear you yet: speech is still loading",
   agent: "waiting for your agent",
 } as const;
 
+const CANT_HEAR = {
+  speech_gone: "Speech has stopped. Hang up and start again.",
+  silent: "Your microphone is sending sound, but speech hears no words in it.",
+} as const;
+
 const LOST_MICROPHONE = new Set<State["microphone"]>(["refused", "missing", "failed", "lost"]);
+
+/** What is said while speech can't hear is lost, so that is said from the start. */
+const gettingReady = (need: keyof typeof WAITING_FOR, long: boolean): Pick<Face, "hint"> => {
+  if (long) return { hint: WAITING_FOR[need] };
+  return need === "agent" ? {} : { hint: "I can't hear you yet" };
+};
 
 /**
  * The one status the call bar shows, from what the page knows and what the app last said. The app
@@ -56,7 +67,7 @@ export function face(state: State, now: number): Face {
     case "getting_ready":
       return {
         ...plain("ready", "Getting ready…"),
-        ...(now - turn.since >= NAMES_AFTER_MS ? { hint: WAITING_FOR[status.waiting_for] } : {}),
+        ...gettingReady(status.waiting_for, now - turn.since >= NAMES_AFTER_MS),
       };
     case "go_ahead":
       return { kind: "go", words: "Go ahead, I'm listening", chime: turn.times === 1 };
@@ -77,7 +88,7 @@ export function face(state: State, now: number): Face {
         ...(turn.times <= CUT_IN_HINT_TIMES ? { hint: "talk any time to cut in" } : {}),
       };
     case "cant_hear":
-      return { ...plain("cant", "I can't hear any words"), hint: "Speech has stopped. Hang up and start again." };
+      return { ...plain("cant", "I can't hear any words"), hint: CANT_HEAR[status.why] };
     case "muted":
       return plain("muted", "You're muted");
   }

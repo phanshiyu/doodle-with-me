@@ -13,7 +13,7 @@ describe("the examples the app tests against", () => {
   });
   test("there is one of every message", () => {
     expect(new Set(examples.to_page.map((m) => m.type)).size).toBe(11);
-    expect(new Set(examples.to_app.map((m) => m.type)).size).toBe(12);
+    expect(new Set(examples.to_app.map((m) => m.type)).size).toBe(13);
   });
 });
 

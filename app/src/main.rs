@@ -2,7 +2,8 @@
 //! whiteboard. `doodle-with-me hook` is what the agent runs before each tool call, and `setup`,
 //! `check`, `remove` and `calls` are what the person runs.
 //!
-//! Only MCP messages go to stdout. The log goes to stderr and never holds what anyone said.
+//! Only MCP messages go to stdout. The log goes to stderr and to a small file, and never holds what
+//! anyone said or drew.
 
 mod edge {
     pub(crate) mod agent;
@@ -29,7 +30,7 @@ mod infra {
 mod domain;
 
 use std::ffi::OsString;
-use std::io::{BufRead, Read};
+use std::io::{BufRead, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, TryLockError};
@@ -309,6 +310,26 @@ fn session_id() -> Option<String> {
     std::env::var("CLAUDE_CODE_SESSION_ID").ok()
 }
 
+/// A line of the log goes to stderr and to the log file. The file may be missing, and neither
+/// failing is a reason to stop.
+struct Tee {
+    file: Option<files::LogWriter>,
+}
+
+impl Write for Tee {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if let Some(file) = &mut self.file {
+            file.write_all(bytes).ok();
+        }
+        std::io::stderr().write_all(bytes).ok();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn main() -> ExitCode {
     let mode = arguments(std::env::args_os().skip(1));
     if mode == Some(Mode::Hook) {
@@ -324,11 +345,18 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         };
     }
+    // The server that starts at login has nowhere for stderr to go, so the log is a file too.
+    let log = std::env::home_dir()
+        .filter(|home| home.is_absolute())
+        .and_then(|home| files::Log::open(&domain::home::logs(&home)).ok());
     tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
+        .with_writer(move || Tee {
+            file: log.as_ref().map(files::Log::writer),
+        })
         .with_max_level(tracing::Level::INFO)
         .with_ansi(false)
         .init();
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting");
     let options = match mode {
         Some(Mode::Bridge(options)) => return ended(run(serve_http(options))),
         Some(Mode::Serve(options)) => options,

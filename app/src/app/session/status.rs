@@ -36,12 +36,24 @@ pub(super) struct Work {
     pub(super) drawing: bool,
 }
 
+/// Whether speech is hearing the person.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Ears {
+    #[default]
+    Fine,
+    /// Speech died and is not coming back.
+    Gone,
+    /// The microphone sends sound that is loud enough to be talking, and speech has heard no
+    /// words in it.
+    Deaf,
+}
+
 /// Everything the answer depends on, and nothing else.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Facts {
     /// The page has joined.
     pub(super) joined: bool,
-    pub(super) speech_gone: bool,
+    pub(super) ears: Ears,
     /// A `listen` is open.
     pub(super) listening: bool,
     pub(super) ready: Ready,
@@ -60,7 +72,7 @@ pub(super) const fn status(facts: &Facts) -> Option<Status> {
     if !facts.joined {
         return None;
     }
-    if facts.speech_gone {
+    if matches!(facts.ears, Ears::Gone) {
         return Some(Status::CantHear {
             why: Trouble::SpeechGone,
         });
@@ -82,6 +94,11 @@ pub(super) const fn status(facts: &Facts) -> Option<Status> {
     }
     if facts.person.muted {
         return Some(Status::Muted);
+    }
+    if matches!(facts.ears, Ears::Deaf) {
+        return Some(Status::CantHear {
+            why: Trouble::Silent,
+        });
     }
     if facts.person.talking {
         return Some(Status::Hearing);
@@ -194,7 +211,7 @@ mod tests {
     /// Everything ready, and the agent listening to nobody in particular.
     const READY: Facts = Facts {
         joined: true,
-        speech_gone: false,
+        ears: Ears::Fine,
         listening: false,
         ready: Ready {
             microphone: true,
@@ -271,7 +288,7 @@ mod tests {
             (
                 "speech gone for good",
                 with(|f| {
-                    f.speech_gone = true;
+                    f.ears = Ears::Gone;
                     f.ready.speech = false;
                 }),
                 Some(Status::CantHear {
@@ -293,6 +310,52 @@ mod tests {
                     f.ready.speech = false;
                 }),
                 Some(getting(Need::Speech)),
+            ),
+        ]);
+    }
+
+    #[test]
+    fn sound_that_speech_hears_no_words_in() {
+        check(vec![
+            (
+                "loud sound and no words",
+                with(|f| f.ears = Ears::Deaf),
+                Some(Status::CantHear {
+                    why: Trouble::Silent,
+                }),
+            ),
+            (
+                "loud sound and no words, while the agent listens",
+                with(|f| {
+                    f.ears = Ears::Deaf;
+                    f.listening = true;
+                }),
+                Some(Status::CantHear {
+                    why: Trouble::Silent,
+                }),
+            ),
+            (
+                "muted: nothing is said to be missed",
+                with(|f| {
+                    f.ears = Ears::Deaf;
+                    f.person.muted = true;
+                }),
+                Some(Status::Muted),
+            ),
+            (
+                "speech is still loading, so it says so and not that",
+                with(|f| {
+                    f.ears = Ears::Deaf;
+                    f.ready.speech = false;
+                }),
+                Some(getting(Need::Speech)),
+            ),
+            (
+                "speech is gone, and that is what it says",
+                with(|f| f.ears = Ears::Gone),
+                Some(Status::CantHear {
+                    why: Trouble::SpeechGone,
+                }),
             ),
         ]);
     }
@@ -433,12 +496,18 @@ mod tests {
             Some(Activity::Running),
             Some(Activity::Thinking),
         ];
-        for bits in 0_u32..(1 << 11) {
+        for bits in 0_u32..(1 << 12) {
             let bit = |n: u32| bits & (1 << n) != 0;
             for tool in tools {
                 let facts = Facts {
                     joined: bit(0),
-                    speech_gone: bit(1),
+                    ears: if bit(11) {
+                        Ears::Deaf
+                    } else if bit(1) {
+                        Ears::Gone
+                    } else {
+                        Ears::Fine
+                    },
                     listening: bit(2),
                     ready: Ready {
                         microphone: bit(3),
@@ -465,7 +534,7 @@ mod tests {
                         && !facts.person.talking
                         && !facts.person.muted;
                     assert!(
-                        every && idle && facts.listening && !facts.speech_gone,
+                        every && idle && facts.listening && facts.ears == Ears::Fine,
                         "{facts:?}"
                     );
                 }

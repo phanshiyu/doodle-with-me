@@ -104,3 +104,72 @@ async fn a_cut_memory_brings_the_names_again() {
 }
 
 mod drawing;
+
+mod unheard {
+    use super::super::live::Unheard;
+
+    /// Half a second of loud sound, told every half second from `from_ms` on.
+    fn noise(unheard: &mut Unheard, from_ms: u64, times: u64) -> bool {
+        let mut now_ms = from_ms;
+        let mut said = false;
+        for _ in 0..times {
+            said |= unheard.add(500, now_ms);
+            now_ms = now_ms.saturating_add(500);
+        }
+        said
+    }
+
+    #[test]
+    fn the_agent_is_told_once_for_the_call() {
+        let mut unheard = Unheard::default();
+        assert!(!noise(&mut unheard, 1_000, 5));
+        assert_eq!(unheard.tell(false), None);
+        assert!(noise(&mut unheard, 3_500, 1));
+        assert!(unheard.tell(false).is_some());
+        assert_eq!(unheard.tell(false), None);
+        // A new speech process, and it goes on: it is the same call.
+        unheard.clear();
+        assert!(noise(&mut unheard, 4_000, 6));
+        assert_eq!(unheard.tell(false), None);
+    }
+
+    #[test]
+    fn single_noises_never_add_up() {
+        let mut unheard = Unheard::default();
+        for now_ms in (4_000..200_000).step_by(4_000) {
+            assert!(!unheard.add(500, now_ms));
+        }
+        assert!(!unheard.silent);
+    }
+
+    #[test]
+    fn noise_in_a_call_that_worked_takes_longer_and_is_not_told() {
+        let mut unheard = Unheard::default();
+        unheard.hear();
+        assert!(!noise(&mut unheard, 1_000, 19));
+        assert!(noise(&mut unheard, 10_500, 1));
+        assert_eq!(unheard.tell(false), None);
+        assert!(unheard.tell(true).is_some());
+    }
+
+    #[test]
+    fn it_is_over_when_the_sound_is() {
+        let mut unheard = Unheard::default();
+        assert!(noise(&mut unheard, 1_000, 6));
+        unheard.fade(13_000);
+        assert!(unheard.silent);
+        unheard.fade(14_000);
+        assert!(!unheard.silent);
+    }
+
+    #[test]
+    fn what_it_says_depends_on_why() {
+        let words = |gone| {
+            let mut unheard = Unheard::default();
+            noise(&mut unheard, 1_000, 6);
+            unheard.tell(gone).unwrap_or_default()
+        };
+        assert!(words(true).contains("stopped"));
+        assert!(words(false).contains("hears no words"));
+    }
+}

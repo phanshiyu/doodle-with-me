@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use crate::domain::home::LOG;
 use crate::infra::speech;
 
 use super::claude::Server;
@@ -196,6 +197,47 @@ fn sound() -> (Found, Found) {
     )
 }
 
+/// How many of the log's last warnings `check` prints.
+const WARNINGS: usize = 5;
+
+/// The last warnings and errors of the log, newest last, read from the older file and the newer.
+pub(super) fn warnings(logs: &Path, most: usize) -> Vec<String> {
+    let read = |name: String| std::fs::read_to_string(logs.join(name)).unwrap_or_default();
+    let both = format!("{}{}", read(format!("{LOG}.1")), read(LOG.to_owned()));
+    let found: Vec<&str> = both
+        .lines()
+        .filter(|line| line.contains(" WARN ") || line.contains(" ERROR "))
+        .collect();
+    let from = found.len().saturating_sub(most);
+    found
+        .get(from..)
+        .unwrap_or_default()
+        .iter()
+        .map(|line| (*line).to_owned())
+        .collect()
+}
+
+/// Names the log, and says what it last complained about.
+fn log(machine: &Machine, talk: &mut Talk<'_>) {
+    let path = machine.logs.join(LOG);
+    if !path.is_file() {
+        talk.say(&format!(
+            "log      nothing is written yet; it will be {}",
+            path.display()
+        ));
+        return;
+    }
+    let last = warnings(&machine.logs, WARNINGS);
+    if last.is_empty() {
+        talk.say(&format!("log      {}: no warnings", path.display()));
+        return;
+    }
+    talk.say(&format!("log      {}: the last warnings", path.display()));
+    for line in last {
+        talk.say(&format!("           {line}"));
+    }
+}
+
 pub(super) fn run(machine: &Machine, talk: &mut Talk<'_>) -> bool {
     let mut all = true;
     let mut report = |talk: &mut Talk<'_>, what: &str, found: Found| match found {
@@ -223,5 +265,6 @@ pub(super) fn run(machine: &Machine, talk: &mut Talk<'_>) -> bool {
     report(talk, "skill", skill(machine));
     talk.out.flush().ok();
     report(talk, "speech models", voice(machine));
+    log(machine, talk);
     all
 }

@@ -36,6 +36,7 @@ npx doodle-with-me --stdio    # Claude Code starts the program itself
 The server is the usual way. It also works where a company lets Claude Code reach tool servers at an address on your own computer but not start one.
 
 - macOS starts the small server when you log in, and may show a "background item added" notice. It listens on 127.0.0.1 only. Setup gives Claude Code its address and a secret. The hook and the skill are the same either way.
+- The server writes a small log, and so does each app it starts: `~/Library/Logs/doodle-with-me/doodle-with-me.log`, 1 MB, with one older file, for you only. It holds steps, versions, errors and the loudness of the microphone as numbers, never a word or a drawing. `doodle-with-me check` names it and prints its last warnings. [More](whose-turn.md).
 - The server is only a door. For each Claude Code session it starts the ordinary app, in the folder that session is in, and passes messages along. macOS itself says which process is calling and where it is, so nobody has to be trusted to say so. The app ends when its session does.
 - It turns away anything without the secret, anything a web page sends (`Origin`), and any name but 127.0.0.1 and localhost.
 - The secret is in a file only you can read, and in Claude Code's own settings.

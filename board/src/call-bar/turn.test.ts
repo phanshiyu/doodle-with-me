@@ -27,9 +27,10 @@ describe("the one status of the call bar, for every state", () => {
     ["reading", told({ state: "working", what: "reading" }), "working", "Claude is reading files"],
     ["searching", told({ state: "working", what: "searching" }), "working", "Claude is searching"],
     ["running", told({ state: "working", what: "running" }), "working", "Claude is running a command"],
-    ["drawing", told({ state: "working", what: "drawing" }), "working", "Claude is working on the drawing"],
+    ["drawing", told({ state: "working", what: "drawing" }), "working", "Claude is drawing"],
     ["talking", told({ state: "talking" }), "talking", "Claude is talking"],
-    ["can't hear", told({ state: "cant_hear", why: "speech_gone" }), "cant", "I can't hear any words"],
+    ["speech is gone", told({ state: "cant_hear", why: "speech_gone" }), "cant", "I can't hear any words"],
+    ["sound but no words", told({ state: "cant_hear", why: "silent" }), "cant", "I can't hear any words"],
     ["muted", told({ state: "muted" }), "muted", "You're muted"],
     ["lost line", { ...told({ state: "go_ahead" }), line: "lost" }, "lost", "Lost the line. Redialling…"],
     ["connecting", { ...told({ state: "go_ahead" }), line: "connecting" }, "lost", "Lost the line. Redialling…"],
@@ -51,6 +52,11 @@ describe("the one status of the call bar, for every state", () => {
     expect(face(state({ ...all, call: "open", line: "open" }), NOW).kind).toBe("nomic");
   });
 
+  test("it says plainly why it can't hear", () => {
+    expect(face(state(told({ state: "cant_hear", why: "speech_gone" })), NOW).hint).toMatch(/speech has stopped/iu);
+    expect(face(state(told({ state: "cant_hear", why: "silent" })), NOW).hint).toMatch(/sending sound, but speech hears no words/iu);
+  });
+
   test("the soft sound is for the first go ahead only", () => {
     expect(face(state(told({ state: "go_ahead" }, 0, 1)), NOW).chime).toBe(true);
     expect(face(state(told({ state: "go_ahead" }, 0, 2)), NOW).chime).toBe(false);
@@ -62,10 +68,11 @@ describe("what waits on the clock", () => {
   const waiting = { state: "getting_ready", waiting_for: "speech" } as const;
 
   test("getting ready names what it waits for after 3 s", () => {
-    expect(face(state(told(waiting, 2_999)), NOW).hint).toBeUndefined();
-    expect(face(state(told(waiting, 3_000)), NOW).hint).toBe("waiting for speech to load");
+    expect(face(state(told(waiting, 2_999)), NOW).hint).toBe("I can't hear you yet");
+    expect(face(state(told({ state: "getting_ready", waiting_for: "agent" }, 2_999)), NOW).hint).toBeUndefined();
+    expect(face(state(told(waiting, 3_000)), NOW).hint).toBe("I can't hear you yet: speech is still loading");
     expect(face(state(told({ state: "getting_ready", waiting_for: "microphone" }, 3_000)), NOW).hint).toBe(
-      "waiting for the microphone",
+      "I can't hear you yet: waiting for the microphone",
     );
     expect(face(state(told({ state: "getting_ready", waiting_for: "agent" }, 3_000)), NOW).hint).toBe(
       "waiting for your agent",

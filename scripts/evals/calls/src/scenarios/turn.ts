@@ -37,3 +37,18 @@ export const speechLoadsSlowly: Scenario = {
     await listening;
   },
 };
+
+export const nothingHeardIsSaid: Scenario = {
+  name: "nothing-heard-is-said",
+  covers: ["turn"],
+  about: "The microphone sends a steady tone, louder than the page's mark for talking, and speech hears no words in it. After 3 s of it the bar says it can't hear, and the agent's waiting listen ends with a note, once; a second listen is not told again.",
+  expect: NOTHING,
+  // Written before the first run: the bar says so within 6 s of the join, and the agent is told
+  // exactly once.
+  limits: { silence_said_s: 6, silence_told: 0 },
+  sound: "loud",
+  async play(run) {
+    await run.listen(12_000);
+    await run.listen(6_000);
+  },
+};

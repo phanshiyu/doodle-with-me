@@ -355,6 +355,9 @@ pub(crate) enum Need {
 pub(crate) enum Trouble {
     /// Speech died and is not coming back.
     SpeechGone,
+    /// The microphone sends sound that is loud enough to be somebody talking, and speech hears no
+    /// words in it.
+    Silent,
 }
 
 /// The one thing the call bar says about whose turn it is. The app decides it; the page shows it.
@@ -453,6 +456,11 @@ pub(crate) enum FromPage {
         on: bool,
     },
     HangUp {},
+    /// How much sound, in milliseconds, has gone out since the last of these that was louder than
+    /// the page's own mark for talking. Numbers only; the page decides nothing by them.
+    Loud {
+        ms: u64,
+    },
     Progress {
         sentence: u64,
         played_ms: u64,
@@ -518,6 +526,8 @@ pub(crate) const MOST_MESSAGE: usize = 4 << 20;
 pub(crate) const MOST_PICTURES: usize = MOST_MESSAGE / 2;
 /// The most pictures one answer may carry.
 const MOST_PARTS: usize = 3;
+/// The most sound one `loud` report may say it has sent.
+const MOST_LOUD_MS: u64 = 60_000;
 /// The longest pasted image, as a data URL.
 pub(crate) const MOST_IMAGE: usize = MOST_MESSAGE / 4 * 3;
 
@@ -550,6 +560,8 @@ impl FromPage {
                 let together: usize = pngs.iter().map(String::len).sum();
                 pngs.len() <= MOST_PARTS && together <= MOST_PICTURES
             }
+            // A page reports every half second or so; a minute is more than any real report.
+            Self::Loud { ms } => *ms <= MOST_LOUD_MS,
             Self::ImageLost { id: file } => id(file),
             Self::Image { id: file, data } => {
                 id(file) && data.len() <= MOST_IMAGE && data.starts_with("data:image/")

@@ -16,9 +16,10 @@ export class Chime {
     }
   }
 
-  play(): void {
+  /** Plays it once, and lets the sound card go. Says whether there was a sound. */
+  play(): boolean {
     const context = this.#context;
-    if (context?.state !== "running") return;
+    if (context?.state !== "running") return false;
     const start = context.currentTime;
     const gain = context.createGain();
     gain.gain.setValueAtTime(0.0001, start);
@@ -32,10 +33,15 @@ export class Chime {
     tone.connect(gain);
     tone.start(start);
     tone.stop(start + CHIME_MS / 1_000);
+    tone.onended = (): void => {
+      this.close();
+    };
+    return true;
   }
 
   close(): void {
-    void this.#context?.close();
+    const context = this.#context;
     this.#context = undefined;
+    void context?.close();
   }
 }

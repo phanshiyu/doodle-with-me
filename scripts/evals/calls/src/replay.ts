@@ -7,11 +7,14 @@ import { join, resolve } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
 
+import type { Browser } from "@playwright/test";
+
 import { launch } from "./page.ts";
 import { Run } from "./run.ts";
 import { LINES, TURN, type Scenario } from "./scenario.ts";
 import { scenarios } from "./scenarios/index.ts";
 import { judge, passes, score, type Scores, type Verdict } from "./score.ts";
+import { writeWav } from "./wav.ts";
 
 /** The longest a scenario may take before it counts as failed. */
 const MOST_MS = 150_000;
@@ -59,7 +62,19 @@ interface Row {
 }
 
 const began = Date.now();
-const browser = await launch();
+// The pretend microphone is silent, so that nothing but what a scenario says reaches the app. A
+// scenario about sound that speech hears no words in has a browser with a tone.
+const silence = join(root, "silence.wav");
+const tone = join(root, "tone.wav");
+writeWav(silence, false);
+writeWav(tone, true);
+const browser = await launch(silence);
+let loud: Promise<Browser> | undefined;
+const browserFor = (scenario: Scenario): Promise<Browser> | Browser => {
+  if (scenario.sound !== "loud") return browser;
+  loud ??= launch(tone);
+  return loud;
+};
 
 /** One scenario, start to end, in a page and an app of its own. */
 const play = async (scenario: Scenario, number: number): Promise<Row> => {
@@ -70,7 +85,7 @@ const play = async (scenario: Scenario, number: number): Promise<Row> => {
   let verdicts: readonly Verdict[] = [];
   let scores: Scores = {};
   try {
-    run = await Run.begin(browser, binary, speech, root, called, scenario.loadingMs);
+    run = await Run.begin(await browserFor(scenario), binary, speech, root, called, scenario.loadingMs);
     const going = scenario.play(run);
     // If it is still running when the time is up, what it does after that is nobody's business.
     going.catch(() => undefined);
@@ -123,6 +138,7 @@ try {
   await Promise.all(Array.from({ length: Math.min(atOnce, chosen.length) }, worker));
 } finally {
   await browser.close();
+  await (await loud)?.close();
   if (values.keep) process.stdout.write(`kept in ${root}\n`);
   else rmSync(root, { recursive: true, force: true });
 }

@@ -110,7 +110,7 @@ interface LiveProps {
 function Live({ state, chime, microphone, onJoin, onReconnect, onMute, onHangUp }: LiveProps) {
   const now = useNow();
   const shown = face(state, now);
-  useChime(shown, state.turn?.at, chime, microphone);
+  useChime(shown, state.turn?.at, state.youTalking, chime, microphone);
   const trouble = problem(state.microphone, state.joined ? "Reconnect" : "Join");
   if (!state.joined) {
     return (
@@ -159,13 +159,15 @@ function Turn({ shown }: { shown: Face }) {
     <div className={`turn ${shown.kind}`} role="status" aria-live="polite">
       <span className="mark" aria-hidden="true" />
       <span className="say">
-        <span className="words">{shown.words}</span>
-        {shown.seconds !== undefined && (
-          <span className="seconds" aria-hidden="true">
-            {" "}
-            {shown.seconds} s
-          </span>
-        )}
+        <span className="words">
+          {shown.words}
+          {shown.seconds !== undefined && (
+            <span className="seconds" aria-hidden="true">
+              {" "}
+              {shown.seconds} s
+            </span>
+          )}
+        </span>
         {shown.hint !== undefined && <span className="hint">{shown.hint}</span>}
       </span>
     </div>
@@ -186,15 +188,24 @@ function useNow(): number {
   return now;
 }
 
-/** The first time it is the person's turn: a soft sound, and the microphone held quiet while it plays. */
-function useChime(shown: Face, at: number | undefined, chime: Chime, microphone: Microphone): void {
+/**
+ * The first time it is the person's turn: a soft sound, and the microphone held quiet while it
+ * plays. Somebody who is already talking doesn't need it, and would lose a word to it.
+ */
+function useChime(
+  shown: Face,
+  at: number | undefined,
+  talking: boolean,
+  chime: Chime,
+  microphone: Microphone,
+): void {
   const last = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (!shown.chime || at === undefined || last.current === at) return;
     last.current = at;
-    microphone.hush(CHIME_MS + 150);
-    chime.play();
-  }, [shown.chime, at, chime, microphone]);
+    if (talking) return;
+    if (chime.play()) microphone.hush(CHIME_MS + 150);
+  }, [shown.chime, at, talking, chime, microphone]);
 }
 
 function Voice({ name, who, talking }: { name: string; who: string; talking: boolean }) {

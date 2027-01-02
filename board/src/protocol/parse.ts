@@ -169,7 +169,7 @@ const status: Read<Status> = (value) => {
     case "working":
       return { state, what: activity(f["what"]) };
     case "cant_hear":
-      return { state, why: oneOf("speech_gone")(f["why"]) };
+      return { state, why: oneOf("speech_gone", "silent")(f["why"]) };
     case "go_ahead":
     case "hearing":
     case "talking":
@@ -232,6 +232,7 @@ const toApp: Read<ToApp> = (value) => {
     "join",
     "mute",
     "hang_up",
+    "loud",
     "progress",
     "played",
     "stopped",
@@ -248,6 +249,8 @@ const toApp: Read<ToApp> = (value) => {
       return { type };
     case "mute":
       return { type, on: flag(f["on"]) };
+    case "loud":
+      return { type, ms: size(f["ms"]) };
     case "progress":
     case "stopped":
       return {

@@ -1,5 +1,6 @@
 // Scores of what the call bar said about whose turn it is, from the statuses the page was told.
 
+import { text } from "./json.ts";
 import type { Metric } from "./score.ts";
 import type { Trace } from "./trace.ts";
 
@@ -59,4 +60,21 @@ export const statusFlicker = (trace: Trace): Metric => {
     return next.t - s.t < FLICKER_MS ? [`${s.state} for ${String(Math.round(next.t - s.t))} ms at ${secs(s.t)} s`] : [];
   });
   return { value: quick.length, worst: quick[0] ?? "none" };
+};
+
+/** The note the agent is given once when sound is loud and speech hears no words. */
+const SILENCE_NOTE = /hears no words|speech has stopped/iu;
+
+/** Seconds from the join to the bar saying it can't hear: sound that is loud, and no words in it. */
+export const silenceSaid = (trace: Trace): Metric => {
+  if (trace.joined === undefined) return { value: undefined, worst: "the page never joined" };
+  const said = trace.statuses.find((s) => s.state === "cant_hear" && s.detail === "silent");
+  if (said === undefined) return { value: undefined, worst: "the bar never said it can't hear" };
+  return { value: round(said.t - trace.joined), worst: `said at ${secs(said.t)} s` };
+};
+
+/** 0 when the agent was told once, and otherwise how many times it was told, or 1 if never. */
+export const silenceTold = (trace: Trace): Metric => {
+  const told = trace.calls.filter((c) => SILENCE_NOTE.test(text(c.result["note"])));
+  return { value: told.length === 1 ? 0 : Math.max(1, told.length), worst: `told ${told.length.toString()} times` };
 };

@@ -284,8 +284,9 @@ async fn read(
                     }
                     translate::event(message, line.base.load(Ordering::Acquire) / 16)
                 }
-                Err(error) => {
-                    tracing::warn!(%error, "speech said something unknown");
+                Err(_) => {
+                    // Not what it said: that may be words.
+                    tracing::warn!(bytes = json.len(), "speech said something unknown");
                     None
                 }
             },

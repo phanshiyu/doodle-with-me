@@ -572,6 +572,35 @@ const cases: readonly Case[] = [
     bad: trace({ statuses: [shown(1_000, "go_ahead"), shown(1_200, "working"), shown(2_400, "talking")] }),
     limits: { status_flicker: 0 },
   },
+  {
+    name: "sound with no words that nobody says",
+    good: trace({ joined: 1_000, statuses: [shown(1_100, "getting_ready"), shown(4_600, "cant_hear", "silent")] }),
+    bad: trace({ joined: 1_000, statuses: [shown(1_100, "getting_ready"), shown(9_000, "cant_hear", "silent")] }),
+    limits: { silence_said_s: 6 },
+  },
+  {
+    name: "sound with no words that is never said",
+    good: trace({ joined: 1_000, statuses: [shown(4_600, "cant_hear", "silent")] }),
+    bad: trace({ joined: 1_000, statuses: [shown(4_600, "go_ahead")] }),
+    limits: { silence_said_s: 6 },
+  },
+  {
+    name: "the agent is told of sound nobody hears once",
+    good: trace({ calls: [call("listen", {}, 1_000, { note: "The person's microphone sends sound, but speech hears no words in it." }), call("listen", {}, 9_000, {})] }),
+    bad: trace({ calls: [call("listen", {}, 1_000, { note: "a" }), call("listen", {}, 9_000, {})] }),
+    limits: { silence_told: 0 },
+  },
+  {
+    name: "the agent is told twice",
+    good: trace({ calls: [call("listen", {}, 1_000, { note: "The person's microphone sends sound, but speech hears no words in it." })] }),
+    bad: trace({
+      calls: [
+        call("listen", {}, 1_000, { note: "The person's microphone sends sound, but speech hears no words in it." }),
+        call("say", {}, 9_000, { note: "The person's microphone sends sound, but speech hears no words in it." }),
+      ],
+    }),
+    limits: { silence_told: 0 },
+  },
 ];
 
 for (const c of cases) {

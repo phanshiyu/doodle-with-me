@@ -5,6 +5,10 @@ import workletUrl from "./worklet.ts?worker&url";
 /** Loudness above which the call bar shows that you're talking. It decides nothing else. */
 const TALKING = 0.02;
 const TALK_HOLD_MS = 300;
+/** What goes out is 16 kHz sound. */
+const SAMPLES_PER_MS = 16;
+/** The page tells the app how much sound was this loud once it has this much. */
+export const REPORT_LOUD_MS = 500;
 
 const why = (error: unknown): "refused" | "missing" | "failed" => {
   const name = error instanceof DOMException ? error.name : "";
@@ -19,6 +23,8 @@ export class Microphone {
   #context: AudioContext | undefined;
   #heardAt = 0;
   #hushUntil = 0;
+  /** Milliseconds of sound above the mark for talking that the app hasn't been told of. */
+  #loudMs = 0;
   #generation = 0;
 
   constructor(link: Link, store: Store) {
@@ -109,7 +115,14 @@ export class Microphone {
     }
     this.#link.sendSound(frame);
     const power = frame.reduce((sum, sample) => sum + (sample / 32768) ** 2, 0) / frame.length;
-    if (Math.sqrt(power) > TALKING) this.#heardAt = now;
+    if (Math.sqrt(power) > TALKING) {
+      this.#heardAt = now;
+      this.#loudMs += frame.length / SAMPLES_PER_MS;
+      if (this.#loudMs >= REPORT_LOUD_MS) {
+        this.#link.send({ type: "loud", ms: Math.round(this.#loudMs) });
+        this.#loudMs = 0;
+      }
+    }
     this.#store.set({ youTalking: this.#heardAt > 0 && now - this.#heardAt < TALK_HOLD_MS });
   }
 }

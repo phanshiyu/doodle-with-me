@@ -14,6 +14,8 @@ export interface Scenario {
   readonly limits: Limits;
   /** How long the stand-in speech takes to load, in ms. Quick when left out. */
   readonly loadingMs?: number;
+  /** What the page's microphone hears. Silence when left out. */
+  readonly sound?: "loud";
   readonly play: (run: Run) => Promise<void>;
 }
 

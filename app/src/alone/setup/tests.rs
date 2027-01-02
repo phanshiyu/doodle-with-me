@@ -115,6 +115,7 @@ impl Home {
         claude.program = self.0.join("stand-in/claude").into_os_string();
         Machine {
             support: self.support(),
+            logs: self.0.join("Library/Logs/doodle-with-me"),
             claude,
             login: Login {
                 folder: self.0.join("Library/LaunchAgents"),
@@ -630,4 +631,21 @@ fn espeak_is_asked_for_only_when_kokoro_can_be_used() {
     assert!(needs_espeak(None), "it is the default voice's spare");
     assert!(needs_espeak(Some("kokoro-heart")));
     assert!(!needs_espeak(Some("chatterbox")));
+}
+
+#[test]
+fn check_reads_the_last_warnings_of_both_log_files() {
+    let home = Home::new("log");
+    let logs = home.0.join("Library/Logs/doodle-with-me");
+    assert!(fs::create_dir_all(&logs).is_ok());
+    let older = "2027-01-02T01:00:00Z  WARN speech died; starting it again\n2027-01-02T01:00:01Z  INFO step=call_opened\n";
+    let newer = "2027-01-02T02:00:00Z ERROR speech is gone why=\"models\"\n2027-01-02T02:00:01Z  INFO step=call_ended\n2027-01-02T02:00:02Z  WARN speech died; starting it again\n";
+    assert!(fs::write(logs.join("doodle-with-me.log.1"), older).is_ok());
+    assert!(fs::write(logs.join("doodle-with-me.log"), newer).is_ok());
+    let last = check::warnings(&logs, 2);
+    assert_eq!(last.len(), 2);
+    assert!(last.first().is_some_and(|line| line.contains("ERROR")));
+    assert!(last.last().is_some_and(|line| line.contains("WARN")));
+    assert_eq!(check::warnings(&logs, 10).len(), 3);
+    assert_eq!(check::warnings(&home.0.join("nowhere"), 5).len(), 0);
 }

@@ -44,6 +44,8 @@ struct Given {
     /// The pictures that went with it.
     pictures: Vec<String>,
     taken_back: Vec<String>,
+    /// That speech can't hear the person.
+    deaf: bool,
 }
 
 /// Who was told what the person did.
@@ -226,11 +228,13 @@ impl<O: Outside> Session<O> {
             return News::default();
         };
         live.seeing.changed(told.lines.len());
+        let deaf = live.unheard.tell(live.lost.is_some());
         let recap = live.seeing.forgotten || live.seeing.changes >= MANY_CHANGES;
         if told.lines.is_empty()
             && not_drawn.is_empty()
             && still_drawing.is_empty()
             && they_rearranged.is_empty()
+            && deaf.is_none()
             && !recap
         {
             return News::default();
@@ -250,8 +254,12 @@ impl<O: Outside> Session<O> {
         } else {
             &[]
         };
-        let note = (told.needs_picture && ready.is_empty())
-            .then(|| "Words can't say it all; call look with picture true to see it.".to_owned());
+        let told_deaf = deaf.is_some();
+        let note = deaf.or_else(|| {
+            (told.needs_picture && ready.is_empty()).then(|| {
+                "Words can't say it all; call look with picture true to see it.".to_owned()
+            })
+        });
         let pictures = live.seeing.fresh(ready);
         if live.seeing.given.len() >= MOST_GIVEN {
             live.seeing.given.pop_front();
@@ -263,6 +271,7 @@ impl<O: Outside> Session<O> {
             named: board.as_ref().map_or_else(Vec::new, |m| m.named.clone()),
             pictures: pictures.iter().map(|p| p.png.clone()).collect(),
             taken_back: not_drawn.clone(),
+            deaf: told_deaf,
         });
         News {
             on_board: {
@@ -325,6 +334,7 @@ impl<O: Outside> Session<O> {
         };
         if let Some(given) = live.seeing.given.remove(at) {
             live.seeing.forgotten |= given.recapped;
+            live.unheard.told &= !given.deaf;
             // A picture that never arrived has not been sent.
             live.seeing.sent.retain(|png| !given.pictures.contains(png));
             self.scene.untell(given.changes);

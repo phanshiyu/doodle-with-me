@@ -9,7 +9,7 @@ import { legalTrap, reasonMissing, reasonNeeded } from "./hard.ts";
 import { lineMended, lineReason } from "./lines.ts";
 import { copy, crossing, flipped, growing, scraps, several } from "./slice3.ts";
 import { arrows, replan, reuse, second, stale } from "./plans.ts";
-import { speechLoadsSlowly } from "./turn.ts";
+import { nothingHeardIsSaid, speechLoadsSlowly } from "./turn.ts";
 
 export const scenarios: readonly Scenario[] = [
   polite,
@@ -46,4 +46,5 @@ export const scenarios: readonly Scenario[] = [
   talkAfter,
   noises,
   speechLoadsSlowly,
+  nothingHeardIsSaid,
 ];

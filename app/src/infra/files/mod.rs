@@ -6,7 +6,11 @@ use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
+mod log;
+
 use serde::Serialize;
+
+pub(crate) use log::{Log, Writer as LogWriter};
 
 use crate::domain::page::{Shape, Who};
 use crate::domain::ports::Journal;

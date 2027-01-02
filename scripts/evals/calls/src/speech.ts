@@ -117,6 +117,7 @@ control.on("data", (chunk) => {
 
 // A real speech process takes a while to load its models: a test may ask for that.
 const loadingMs = Number(process.env["DWM_READY_MS"] ?? "0");
+
 app.on("connect", () => {
   setTimeout(() => {
     toApp({ type: "ready", ears: "script", words: "script", voice: "script" });

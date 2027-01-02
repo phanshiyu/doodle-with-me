@@ -133,7 +133,7 @@ export type Status =
   | { state: "hearing" }
   | { state: "working"; what: Activity }
   | { state: "talking" }
-  | { state: "cant_hear"; why: "speech_gone" }
+  | { state: "cant_hear"; why: "speech_gone" | "silent" }
   | { state: "muted" };
 
 export type ToPage =
@@ -155,6 +155,8 @@ export type ToApp =
   | { type: "join" }
   | { type: "mute"; on: boolean }
   | { type: "hang_up" }
+  // `ms` of sound louder than the page's mark for talking, since the last one of these.
+  | { type: "loud"; ms: number }
   | { type: "progress"; sentence: number; played_ms: number; finished: string[] }
   | { type: "played"; sentence: number }
   | { type: "stopped"; sentence: number; played_ms: number; finished: string[] }

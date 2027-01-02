@@ -17,7 +17,7 @@ mod tests;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
-use crate::domain::home::support;
+use crate::domain::home::{logs, support};
 
 use claude::Claude;
 use local::Login;
@@ -78,6 +78,8 @@ impl Talk<'_> {
 struct Machine {
     /// Our own folder.
     support: PathBuf,
+    /// The folder of the log the server and the app keep.
+    logs: PathBuf,
     claude: Claude,
     login: Login,
     /// This program.
@@ -135,6 +137,7 @@ fn machine() -> Result<Machine, String> {
         .map_err(|error| format!("cannot tell which folder this is: {error}"))?;
     Ok(Machine {
         support: support(&home),
+        logs: logs(&home),
         claude: Claude::at(&home, config_dir()),
         login: Login::at(&home),
         program,

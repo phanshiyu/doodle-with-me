@@ -6,6 +6,7 @@
 
 mod handle;
 mod heap;
+mod level;
 mod live;
 mod seeing;
 mod status;

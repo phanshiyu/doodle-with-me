@@ -18,6 +18,7 @@
     {"type": "status", "status": {"state": "working", "what": "drawing"}, "times": 2},
     {"type": "status", "status": {"state": "talking"}, "times": 1},
     {"type": "status", "status": {"state": "cant_hear", "why": "speech_gone"}, "times": 1},
+    {"type": "status", "status": {"state": "cant_hear", "why": "silent"}, "times": 2},
     {"type": "status", "status": {"state": "muted"}, "times": 1},
     {"type": "look", "id": 3, "parts": [["s1", "s3"]]}
   ],
@@ -25,6 +26,7 @@
     {"type": "join"},
     {"type": "mute", "on": true},
     {"type": "hang_up"},
+    {"type": "loud", "ms": 500},
     {"type": "progress", "sentence": 7, "played_ms": 800, "finished": []},
     {"type": "played", "sentence": 7},
     {"type": "stopped", "sentence": 7, "played_ms": 900, "finished": ["s2"]},

@@ -23,7 +23,7 @@ import { crowd } from "./crowd.ts";
 import { answeredUnread, refusedForScraps } from "./answers.ts";
 import { field, flag, list, obj, text } from "./json.ts";
 import type { Act, Board, Call, Item, Trace } from "./trace.ts";
-import { goAheadEarly, statusFlicker, statusGap } from "./whose.ts";
+import { goAheadEarly, silenceSaid, silenceTold, statusFlicker, statusGap } from "./whose.ts";
 
 /** What the scenario knows that the code could not: the right answer, written before the run. */
 export interface Expect {
@@ -687,6 +687,8 @@ export const score = (trace: Trace, expect: Expect): Scores => {
     go_ahead_early: goAheadEarly(trace),
     status_gap_s: statusGap(trace),
     status_flicker: statusFlicker(trace),
+    silence_said_s: silenceSaid(trace),
+    silence_told: silenceTold(trace),
   };
 };
 
